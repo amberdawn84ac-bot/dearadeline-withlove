@@ -1231,6 +1231,60 @@ async def list_classrooms(student_id: str, _user=Depends(verify_student_access))
         await conn.close()
 
 
+@router.get("/{student_id}/records/saved-work")
+async def list_saved_classroom_work(
+    student_id: str, _user=Depends(verify_student_access)
+):
+    """Show a learner's saved classroom attempts without awarding credit."""
+    conn = await get_db_conn()
+    try:
+        rows = await conn.fetch(
+            """SELECT e.id, e.content, e."createdAt", x."planItemId", x.title,
+                      a.status, a.review
+               FROM "EvidenceAttempt" e
+               JOIN "StudentExperience" x
+                 ON x.id=e."lessonId" AND x."studentId"=e."studentId"
+               LEFT JOIN "ClassroomAssessment" a
+                 ON a."attemptId"=e.id AND a."studentId"=e."studentId"
+               WHERE e."studentId"=$1 AND e."canonicalRevision"=$2
+                 AND x."planItemId" IS NOT NULL
+               ORDER BY e."createdAt" DESC, e.id DESC LIMIT 100""",
+            student_id,
+            CLASSROOM_VERSION,
+        )
+        records = []
+        prefix = f"{CLASSROOM_VERSION}:"
+        for row in rows:
+            if not row["planItemId"].startswith(prefix):
+                continue
+            content = row["content"]
+            if isinstance(content, str):
+                content = json.loads(content)
+            if not isinstance(content, dict) or not content.get("scene_id"):
+                continue
+            review = row["review"]
+            if isinstance(review, str):
+                review = json.loads(review)
+            review = review if isinstance(review, dict) else {}
+            records.append({
+                "id": row["id"],
+                "item_id": row["planItemId"][len(prefix):],
+                "scene_id": content["scene_id"],
+                "title": row["title"],
+                "saved_at": row["createdAt"].isoformat(),
+                "text": content.get("text") or None,
+                "review_status": row["status"],
+                "review_message": review.get("message"),
+                "next_steps": [
+                    finding["next_step"] for finding in (review.get("findings") or [])
+                    if isinstance(finding, dict) and finding.get("next_step")
+                ],
+            })
+        return records
+    finally:
+        await conn.close()
+
+
 class CoachRequest(BaseModel):
     scene_id: str
     message: str = Field(min_length=1, max_length=4000)

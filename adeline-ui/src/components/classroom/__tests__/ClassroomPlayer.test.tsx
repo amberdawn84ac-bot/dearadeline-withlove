@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ClassroomPlayer from '../ClassroomPlayer';
 import type { ClassroomScene, ClassroomState } from '@/lib/classroom-client';
 const mocks = vi.hoisted(() => ({ submit: vi.fn(), review: vi.fn(), talk: vi.fn(), materials: vi.fn() }));
@@ -18,6 +18,21 @@ const state: ClassroomState = { phase: 'ready', title: 'Mixtures', classroom: {
     roster: [{ id: 'adeline', name: 'Adeline', role: 'teacher', persona: 'Warm mentor.' }] },
   scenes: [scene, { ...scene, id: 'two', title: 'Apply it elsewhere' }],
 } };
+
+beforeEach(() => window.localStorage.clear());
+
+it('resumes the remembered page for the same learner and lesson', () => {
+  window.localStorage.setItem('adeline:scene:child:unit', 'two');
+  render(<ClassroomPlayer state={state} studentId="child" itemId="unit" grade="8" />);
+  expect(screen.getByText('Apply it elsewhere')).toBeInTheDocument();
+});
+
+it('does not resume past an unanswered required page', () => {
+  window.localStorage.setItem('adeline:scene:child:unit', 'two');
+  const locked = { ...state, classroom: { ...state.classroom!, scenes: [{ ...scene, response_required: true }, state.classroom!.scenes[1]] } };
+  render(<ClassroomPlayer state={locked} studentId="child" itemId="unit" grade="8" />);
+  expect(screen.getByText('Compare two mixtures')).toBeInTheDocument();
+});
 
 describe('Fresh classroom', () => {
   afterEach(() => vi.unstubAllGlobals());

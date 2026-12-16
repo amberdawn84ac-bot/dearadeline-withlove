@@ -85,7 +85,7 @@ function StudentExperience({ student, itemId }: { student: NonNullable<ReturnTyp
     <Link href="/dashboard" className="mb-6 inline-block font-semibold">← Today</Link>
     {error && <p role="alert" className="mb-5 rounded-xl bg-red-50 p-4 text-red-800">{error}</p>}
     {waitingToRetry && <p role="status" className="mb-5">You can try again after {new Date(retryTime).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.</p>}
-    {state?.phase === 'ready' && state.classroom ? <ClassroomPlayer state={state} studentId={student.id} itemId={itemId} grade={student.gradeLevel ?? '8'} /> : <section className="mx-auto max-w-3xl rounded-3xl border border-[#d9cfbc] bg-[#fffdf7] p-7 md:p-10">
+    {state?.phase === 'ready' && state.classroom ? <ClassroomPlayer key={`${student.id}:${itemId}`} state={state} studentId={student.id} itemId={itemId} grade={student.gradeLevel ?? '8'} /> : <section className="mx-auto max-w-3xl rounded-3xl border border-[#d9cfbc] bg-[#fffdf7] p-7 md:p-10">
       <p className="text-xs uppercase tracking-[.2em]">Dear Adeline</p><h1 className="mt-3 text-4xl">{isEstuary ? ESTUARY_TITLE : 'What do you want to explore or learn about?'}</h1>
       {!state && isEstuary && <div className="mt-7 space-y-4">
         <p>Investigate why water can settle into layers, then use what you find to plan an estuary field measurement.</p>

@@ -9,6 +9,7 @@ import {
   listActivities,
 } from "@/lib/brain-client";
 import type { ActivityEntry, LessonPortfolioItem } from "@/lib/brain-client";
+import SavedClassroomWork from "@/components/classroom/SavedClassroomWork";
 import { useStudent } from "@/lib/useStudent";
 
 const TRACK_LABELS: Record<string, string> = {
@@ -162,6 +163,8 @@ export default function PortfolioPage() {
             <p className="text-3xl font-bold text-[#9A3F4A]">{trackCount}</p>
           </div>
         </div>
+
+        {studentId && <div className="px-6 pb-6"><SavedClassroomWork key={studentId} studentId={studentId} /></div>}
 
         {/* Content */}
         <div className="px-6">

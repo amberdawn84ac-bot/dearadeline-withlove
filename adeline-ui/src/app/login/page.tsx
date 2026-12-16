@@ -39,13 +39,13 @@ function LoginContent() {
   const [pendingInvite, setPendingInvite] = useState(invitationCode);
 
   useEffect(() => {
-    if (audience === 'parent') return;
+    if (audience === 'parent' || mode === 'register') return;
     fetch('/api/student-auth', { cache: 'no-store' })
       .then((response) => {
         if (response.ok) router.replace('/dashboard');
       })
       .catch(() => undefined);
-  }, [audience, router]);
+  }, [audience, mode, router]);
 
   useEffect(() => {
     if (invitationCode) {
@@ -167,7 +167,7 @@ function LoginContent() {
               className="m-0 text-[38px] leading-none font-normal text-[#294832]"
               style={{ fontFamily: 'var(--font-emilys-candy), "Emilys Candy", cursive' }}
             >
-              {mode === 'login' ? 'Come on in!' : 'Create your player'}
+              {audience === 'parent' ? (mode === 'register' ? 'Create your family account' : 'Parent sign-in') : (mode === 'login' ? 'Learner sign-in' : 'Create your player')}
             </h1>
           </div>
         </div>
@@ -185,13 +185,13 @@ function LoginContent() {
             onClick={() => { setMode('register'); setError(''); }}
             className={`min-h-[43px] rounded-[11px] border-0 font-black ${mode === 'register' ? 'bg-[#fffdf7] text-[#294832] shadow-sm' : 'bg-transparent text-[#667064]'}`}
           >
-            New player
+            {audience === 'parent' ? 'Create family account' : 'New player'}
           </button>
         </div>
 
         <button
           type="button"
-          onClick={() => { setAudience(audience === 'student' ? 'parent' : 'student'); setError(''); }}
+          onClick={() => { setAudience(audience === 'student' ? 'parent' : 'student'); setMode('login'); setError(''); }}
           className="mb-5 w-full border-0 bg-transparent text-xs font-black text-[#49654e] underline underline-offset-4"
         >
           {audience === 'student' ? 'I am a parent or guardian' : 'Back to learner sign in'}
@@ -310,6 +310,7 @@ function LoginContent() {
           </button>
         </form>
 
+        {audience === 'parent' && <p className="mt-4 text-center text-sm"><Link href="/privacy" className="font-bold underline">Children’s Privacy Notice</Link></p>}
         <p className="mt-6 text-center text-[11px] leading-relaxed text-[#73786f]">
           {audience === 'parent' ? 'One family account securely connects siblings while preserving each learner’s own plan and evidence.' : 'One student identity keeps learning, projects, games, portfolio work, and graduation progress together.'}
         </p>

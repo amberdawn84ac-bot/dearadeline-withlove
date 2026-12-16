@@ -35,7 +35,21 @@ function SortingActivity({ scene, response, onChange, disabled }: { scene: Class
 
 export default function ClassroomPlayer({ state, studentId, itemId, grade }: { state: ClassroomState; studentId: string; itemId: string; grade: string }) {
   const classroom = state.classroom!;
-  const [index, setIndex] = useState(0);
+  const positionKey = `adeline:scene:${studentId}:${itemId}`;
+  const [index, setIndex] = useState(() => {
+    if (typeof window === 'undefined') return 0;
+    const requested = new URLSearchParams(window.location.search).get('scene');
+    let remembered: string | null = null;
+    try { remembered = window.localStorage.getItem(positionKey); } catch { /* Storage can be disabled. */ }
+    const target = requested ?? remembered;
+    if (!target) return 0;
+    const candidate = classroom.scenes.findIndex(scene => scene.id === target);
+    const locked = classroom.scenes.findIndex(scene => scene.response_required && !state.responses?.[scene.id]);
+    return candidate < 0 ? 0 : locked >= 0 ? Math.min(candidate, locked) : candidate;
+  });
+  useEffect(() => {
+    try { window.localStorage.setItem(positionKey, classroom.scenes[index].id); } catch { /* Storage can be disabled. */ }
+  }, [positionKey, classroom.scenes, index]);
   const [focus, setFocus] = useState<string | null>(null);
   const [narratedNode, setNarratedNode] = useState<string | null>(null);
   const [highlightId, setHighlightId] = useState<string | null>(null);
@@ -223,7 +237,7 @@ export default function ClassroomPlayer({ state, studentId, itemId, grade }: { s
   </div>;
   const responseForm = !hasLab && <fieldset className="space-y-3" disabled={saving}><legend className="mb-3 font-semibold">{scene.question?.prompt ?? (scene.sorting ? 'Check your classifications' : scene.portfolio_title ?? 'Record your work')}</legend>
     {scene.question ? scene.question.choices.map(choice => <label key={choice.id} className="flex cursor-pointer gap-3 rounded-xl border border-[#c9bfa9] bg-white p-4 has-[:checked]:border-[#183d32] has-[:checked]:bg-[#e7efdf]"><input type="radio" name={`answer-${scene.id}`} value={choice.id} checked={response === choice.id} onChange={() => { setResponse(choice.id); setFeedback(null); }} />{choice.label}</label>) : !scene.sorting && <textarea aria-label="Your response" rows={5} value={response} onChange={e => { setResponse(e.target.value); setFeedback(null); }} className="w-full rounded-xl border border-[#c9bfa9] bg-white p-4" />}
-    <button onClick={save} disabled={!response.trim() || saving || !sortingComplete} className="min-h-11 rounded-xl bg-[#183d32] px-5 py-3 text-white disabled:opacity-50">{saving ? 'Saving…' : scene.question || scene.sorting ? 'Check and save' : scene.portfolio_title ? 'Save to portfolio' : 'Save my work'}</button>
+    <button onClick={save} disabled={!response.trim() || saving || !sortingComplete} className="min-h-11 rounded-xl bg-[#183d32] px-5 py-3 text-white disabled:opacity-50">{saving ? 'Saving…' : scene.question || scene.sorting ? 'Check and save' : scene.portfolio_title ? 'Save my evidence' : 'Save my work'}</button>
   </fieldset>;
   const activity = <div className={focus === 'activity' ? 'rounded-2xl ring-2 ring-[#bba978] ring-offset-4' : ''}>
     {scene.sorting && <SortingActivity scene={scene} response={response} disabled={saving} onChange={value => { setResponse(value); setFeedback(null); }} />}
@@ -273,6 +287,7 @@ export default function ClassroomPlayer({ state, studentId, itemId, grade }: { s
           </article>)}
         </section>}
         {feedback && <p role="status" className="rounded-xl bg-[#e7efdf] p-4">{feedback.correct === undefined ? '' : feedback.correct ? 'That matches the evidence. ' : 'Try another explanation. '}{feedback.review}</p>}
+        {saved[scene.id] && !dirty && <Link href="/dashboard/portfolio#saved-work" className="inline-flex min-h-11 items-center font-semibold underline">View saved work</Link>}
         {feedback?.items && <ul aria-label="Classification feedback" className="space-y-3">{feedback.items.map(item => { const label = scene.sorting?.items.find(i => i.id === item.item_id)?.label ?? scene.interaction?.steps?.find(step => step.id === item.item_id)?.label ?? scene.interaction?.pairs?.find(pair => pair.id === item.item_id)?.prompt ?? matterMenu.find(([id]) => id === item.item_id)?.[1] ?? item.item_id; return <li key={item.item_id} className="rounded-xl border border-[#d9cfbc] p-4"><b>{label}:</b> {item.correct ? 'Matches. ' : 'Reconsider. '}{item.explanation}</li>; })}</ul>}
         {error && <p role="alert" className="text-red-800">{error}</p>}
         {scene.type !== 'slide' && <details><summary className="cursor-pointer font-semibold">What to show</summary><ul className="mt-3 list-disc space-y-2 pl-5">{scene.success_criteria.map(c => <li key={c}>{c}</li>)}</ul></details>}

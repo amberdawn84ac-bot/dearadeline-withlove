@@ -93,6 +93,18 @@ export type ClassroomTurn = { key: string; question: string; answer: string; tea
 export const talkToClassroom = (student: string, item: string, scene_id: string, message: string, submission_key: string) => request<ClassroomTurn>(student, item, { scene_id, message, submission_key }, '/conversation');
 export const listClassrooms = (student: string) => request<Array<{ item_id: string; title: string; phase: string }>>(student, '');
 
+export type SavedClassroomRecord = {
+  id: string; item_id: string; scene_id: string; title: string; saved_at: string; text: string | null;
+  review_status: 'reviewed' | 'needs_review' | 'unmapped' | null;
+  review_message: string | null; next_steps: string[];
+};
+
+export async function listSavedClassroomWork(student: string): Promise<SavedClassroomRecord[]> {
+  const rows = await request<SavedClassroomRecord[] | null>(student, 'records', undefined, '/saved-work');
+  if (!rows) throw new ClassroomRequestError('Saved classroom work is temporarily unavailable.');
+  return rows;
+}
+
 export const getSceneMaterials = (student: string, item: string, scene_id: string) => request<SceneMaterial[]>(student, item, { scene_id }, '/materials');
 
 export async function reviewClassroomResponse(student: string, item: string, submission_key: string): Promise<LearningReview> {

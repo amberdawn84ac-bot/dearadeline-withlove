@@ -77,6 +77,7 @@ export default function FamilyRoomPage() {
       <div className="grid gap-6 lg:grid-cols-[.9fr_1.1fr]">
         <form onSubmit={submit} className="h-fit rounded-2xl border border-[#E7DAC3] bg-white p-5 space-y-4">
           <h2 className="text-lg font-bold">Share with the family</h2>
+          <p className="mt-2 text-sm">A project invitation is shared. Each learner still saves their own work and has it reviewed separately.</p>
           <div className="grid grid-cols-3 gap-2">{(Object.keys(KIND_META) as Kind[]).map(value => {
             const Icon = KIND_META[value].icon;
             return <button key={value} type="button" onClick={() => setKind(value)} className={`rounded-xl border p-2 text-xs font-bold ${kind === value ? 'border-[#2F4731] bg-[#edf4ea]' : 'border-[#E7DAC3]'}`}><Icon className="mx-auto mb-1" size={17} />{KIND_META[value].label}</button>;

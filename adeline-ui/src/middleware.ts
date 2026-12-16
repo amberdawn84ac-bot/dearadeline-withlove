@@ -10,7 +10,7 @@ import { createServerClient } from '@supabase/ssr';
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
-const PUBLIC_PATHS = ['/', '/login', '/signup', '/pricing', '/style-guide', '/privacy', '/coppa-pending', '/coppa-verify'];
+const PUBLIC_PATHS = ['/', '/sample-lesson', '/login', '/signup', '/pricing', '/style-guide', '/privacy', '/coppa-pending', '/coppa-verify'];
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;

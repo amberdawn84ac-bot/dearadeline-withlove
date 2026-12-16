@@ -104,7 +104,7 @@ describe('durable Today and experience reopening', () => {
 
   it('loads only fresh classrooms, never the retired lesson planner', async () => {
     render(<TodayPage />);
-    expect(await screen.findByText('Matter and measurement')).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'Continue Matter and measurement' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Matter and measurement/ })).toHaveAttribute('href', '/dashboard/lesson/fresh-1');
     expect(screen.getByRole('link', { name: /Start exploring/ })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /marine biology family lab/i })).toHaveAttribute('href', '/dashboard/lesson/reference-estuary-salinity');
@@ -113,6 +113,14 @@ describe('durable Today and experience reopening', () => {
     expect(brain.peekLearningPlan).not.toHaveBeenCalled();
     expect(brain.getSavedTodayPlan).not.toHaveBeenCalled();
     expect(brain.getLearningPlan).not.toHaveBeenCalled();
+  });
+
+  it('offers a sample and a new topic when there is no saved lesson', async () => {
+    vi.mocked(classroom.listClassrooms).mockResolvedValue([]);
+    render(<TodayPage />);
+    expect(await screen.findByRole('link', { name: /try a sample lesson/i })).toHaveAttribute('href', '/dashboard/lesson/reference-estuary-salinity');
+    expect(screen.getByRole('link', { name: /start exploring a new topic/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /continue your last lesson/i })).not.toBeInTheDocument();
   });
 
   it('reopens a ready experience with zero build/author requests', async () => {
