@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useCallback, useState } from 'react';
 import { Palette } from 'lucide-react';
+import Studio from './Studio';
 import Bookshelf from '@/components/reading-nook/Bookshelf';
 import { AddBookDialog } from '@/components/reading-nook/AddBookDialog';
 import { useStudent } from '@/lib/useStudent';
@@ -93,6 +94,7 @@ export default function ReadingNookPage() {
                     {addingClassic === book.id ? 'Adding…' : 'Add to list'}
                   </button>
                 </div>
+              <Studio book={book} />
               </article>
             ))}
           </div>
