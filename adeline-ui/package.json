@@ -22,6 +22,7 @@
     "@xyflow/react": "^12.12.0",
     "ai": "^7.0.143",
     "clsx": "^2.1.1",
+    "jszip": "3.10.2",
     "epubjs": "^0.3.93",
     "framer-motion": "^14.3.0",
     "lucide-react": "^1.58.0",
