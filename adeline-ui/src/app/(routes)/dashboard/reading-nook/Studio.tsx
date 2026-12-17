@@ -2,9 +2,10 @@
 import {useRef,useState} from 'react'
 
 type Part={start:number,heading:string,outline:string,scene:string,text?:string,image?:string}
-type Plan={title:string,guide:string,blurb:string,parts:Part[],cover?:string}
+export type Plan={title:string,guide:string,blurb:string,parts:Part[],cover?:string}
 const defaults={age:'Ages 6–9',mode:'Modernize vocabulary and syntax',count:10,style:'Soft watercolor and pencil on cream paper',art:'Cover and every section',notes:'Preserve the author’s voice and historical setting.',credit:'Dear Adeline Classics',trim:'6in 9in'}
-type Book={title:string,id:string,author:string,sourceUrl:string}
+export type Brief=typeof defaults
+export type Book={title:string,id:string,author:string,sourceUrl:string}
 
 export function edition(book:Book,b:typeof defaults,p:Plan){
   const escape=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
@@ -14,6 +15,18 @@ export function edition(book:Book,b:typeof defaults,p:Plan){
 }
 
 export default function Studio({book}:{book:Book}){
+  const [stock,setStock]=useState(.002252)
+  async function publish(format:string){
+    if(!plan)return
+    warn('');status('Preparing files…')
+    try{
+      const {epub,printFiles}=await import('./publish')
+      const file=format==='epub'?await epub(book,brief,plan):await printFiles(book,brief,plan,stock)
+      const link=document.createElement('a')
+      link.href=URL.createObjectURL(file);link.download=book.id+'.'+format;link.click()
+      setTimeout(()=>URL.revokeObjectURL(link.href),60000)
+    }catch(e){warn(e instanceof Error?e.message:'Export failed')}finally{status('')}
+  }
   const dialog=useRef<HTMLDialogElement>(null)
   const [brief,setBrief]=useState(defaults)
   const [plan,setPlan]=useState<Plan>()
@@ -63,13 +76,13 @@ export default function Studio({book}:{book:Book}){
   const field='block w-full border rounded-lg p-2 bg-white font-normal mb-3'
   return <>
     <button className="mt-3 text-sm font-bold text-[#915509]" onClick={open}>Create edition →</button>
-    <dialog ref={dialog} onCancel={e=>{if(busy)e.preventDefault()}} className="m-auto rounded-3xl w-[94vw] max-w-2xl bg-[#FFFAEF] p-6 text-[#2F4731] backdrop:bg-black/50">
+    <dialog onClose={()=>setPassword("")} ref={dialog} onCancel={e=>{if(busy)e.preventDefault()}} className="m-auto rounded-3xl w-[94vw] max-w-2xl bg-[#FFFAEF] p-6 text-[#2F4731] backdrop:bg-black/50">
       <fieldset disabled={!!busy} className="min-w-0 space-y-3">
         <button className="float-right" onClick={()=>dialog.current?.close()}>Close ×</button>
         <small>DEAR ADELINE · CLASSICS STUDIO</small>
         <h2 className="text-2xl font-serif">{book.title}</h2>
         <p className="text-xs">One draft per book in this browser. Save edits before closing. Generation uses paid credits. Keep this window open during production.</p>
-        <label>Studio password<input type="password" className={field} value={password} onChange={e=>setPassword(e.target.value)}/></label>
+        <label>OpenAI API key or configured studio password<input autoComplete="off" type="password" className={field} value={password} onChange={e=>setPassword(e.target.value)}/></label><p className="text-xs">Your key passes through Dear Adeline to OpenAI for paid requests. It is cleared when you close this dialog. Drafts and illustrations remain on this device.</p>
         {!plan ? <>
           {Object.entries({age:'Who will read it?',mode:'How much should change?',count:'How many sections or story spreads?',art:'Which illustrations?',style:'Art direction and character details',notes:'What should we preserve, change or add?',credit:'Edition credit',trim:'Print size'}).map(([k,label])=>{
             const key=k as keyof typeof defaults
@@ -95,6 +108,12 @@ export default function Studio({book}:{book:Book}){
               link.href=URL.createObjectURL(new Blob([edition(book,brief,plan)],{type:'text/html'}))
               link.download=book.id+'-edition.html';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),60000)
             }}>Download illustrated HTML · Print to PDF</button>}
+            {complete&&<>
+              <button className={button} onClick={()=>publish('epub')}>EPUB</button>
+              <label>Paper thickness per page (inches)<input className={field} type="number" step="any" value={stock} onChange={e=>setStock(Number(e.target.value))}/></label>
+              <button disabled={!(stock>0&&stock<.02)} className={button} onClick={()=>publish('zip')}>Paperback PDFs · interior + wrap</button>
+              <p className="text-xs">Confirm thickness with your printer. The wrap has ⅛ inch bleed and a blank spine. Check minimum page count, source accuracy and print proof before publication.</p>
+            </>}
             <button onClick={()=>{if(confirm('Erase this draft and all generated artwork?'))void run('reset')}}>Start over</button>
           </div>
         </>}
