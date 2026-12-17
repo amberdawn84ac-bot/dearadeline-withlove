@@ -3,10 +3,10 @@ import { CURATED_PUBLIC_DOMAIN_BOOKS } from '@/data/learningVault'
 export const maxDuration = 300
 export async function POST(req: Request) {
   const secret = process.env.CLASSICS_STUDIO_PASSWORD
-  const key = process.env.OPENAI_API_KEY
+  const token=req.headers.get('authorization')?.replace(/^Bearer /,'')
+  const key=secret && token===secret ? process.env.OPENAI_API_KEY : token?.startsWith('sk-') ? token : undefined
   const fail = (error:string) => Response.json({error},{status:400})
-  if (!secret || !key) return fail('Studio setup requires CLASSICS_STUDIO_PASSWORD and OPENAI_API_KEY.')
-  if (req.headers.get('authorization') !== 'Bearer '+secret) return fail('Check your studio password.')
+  if(!key)return fail('Enter a valid OpenAI key or configured studio password.')
   const {id,step,brief,plan,index,previous} = await req.json()
   const book = CURATED_PUBLIC_DOMAIN_BOOKS.find(b=>b.id===id)
   const number = book?.sourceUrl.match(/gutenberg.org\/ebooks\/(\d+)$/)?.[1]
