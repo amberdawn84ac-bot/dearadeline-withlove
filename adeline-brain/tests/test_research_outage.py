@@ -8,6 +8,7 @@ from app.tools import researcher
 
 @pytest.mark.asyncio
 async def test_exhausted_credits_open_circuit_without_repeated_api_calls(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
     monkeypatch.setattr(researcher, '_embedding_retry_at', 0)
     response = httpx.Response(429, request=httpx.Request('POST', 'https://provider.test'))
     client = MagicMock()
@@ -41,3 +42,24 @@ async def test_nightly_job_stops_and_reports_dependency_failure(monkeypatch):
         await seed_thin_tracks()
     search.assert_awaited_once()
     assert search.await_args.kwargs['raise_on_unavailable'] is True
+
+
+@pytest.mark.asyncio
+async def test_rejected_key_stops_repeated_calls(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", ' "Bearer test" ')
+    monkeypatch.setattr(researcher, "_embedding_retry_at", 0)
+    response = httpx.Response(401, request=httpx.Request("POST", "https://provider.test"))
+    client = MagicMock()
+    client.embeddings.create = AsyncMock(side_effect=openai.AuthenticationError(
+        "Unauthorized", response=response, body=None
+    ))
+    manager = MagicMock()
+    manager.__aenter__ = AsyncMock(return_value=client)
+    manager.__aexit__ = AsyncMock(return_value=False)
+    with patch("openai.AsyncOpenAI", return_value=manager) as factory:
+        with pytest.raises(researcher.ResearchUnavailable, match="401"):
+            await researcher._embed("test")
+        with pytest.raises(researcher.ResearchUnavailable, match="paused"):
+            await researcher._embed("test")
+        factory.assert_called_once_with(api_key="test", max_retries=0)
+    client.embeddings.create.assert_awaited_once()
