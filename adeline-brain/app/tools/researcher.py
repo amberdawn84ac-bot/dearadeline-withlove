@@ -196,11 +196,21 @@ async def _embed(text: str) -> list[float]:
     """Do not retry exhausted billing quota for every document/query."""
     global _embedding_retry_at
     if time.time() < _embedding_retry_at:
-        raise ResearchUnavailable("Research embeddings are paused after a provider quota error.")
+        raise ResearchUnavailable("Research embeddings are paused after a provider error.")
+    key = (os.getenv("OPENAI_API_KEY") or "").strip()
+    if len(key) >= 2 and key[0] == key[-1] and key[0] in ("'", '"'):
+        key = key[1:-1].strip()
+    if key.lower().startswith("bearer "):
+        key = key[7:].strip()
+    if not key:
+        raise ResearchUnavailable("Research needs OPENAI_API_KEY in the backend environment.")
     try:
-        async with openai.AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"), max_retries=0) as client:
+        async with openai.AsyncOpenAI(api_key=key, max_retries=0) as client:
             resp = await client.embeddings.create(model=EMBED_MODEL, input=text[:8000])
             return resp.data[0].embedding
+    except openai.AuthenticationError:
+        _embedding_retry_at = time.time() + 300
+        raise ResearchUnavailable("OpenAI rejected the backend API key (401). Check OPENAI_API_KEY.") from None
     except openai.RateLimitError as exc:
         body = exc.body if isinstance(exc.body, dict) else {}
         error = body.get("error", body)
