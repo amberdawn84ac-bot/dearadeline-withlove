@@ -134,6 +134,18 @@ async def lifespan(app: FastAPI):
     app.state.ready = True
     await start_privacy_cleanup()
     await startup_seed_scheduler()
+    if os.getenv("RAILWAY_ENVIRONMENT_ID"):
+        async def check_research():
+            from app.tools.researcher import _embed, ResearchUnavailable
+            try:
+                vector = await asyncio.wait_for(_embed("test"), timeout=10)
+                logger.info("[ResearchCheck] embedding dimensions=%d", len(vector))
+            except ResearchUnavailable as exc:
+                logger.warning("[ResearchCheck] %s", exc)
+            except Exception as exc:
+                logger.warning("[ResearchCheck] %s", type(exc).__name__)
+
+        app.state.research_check = asyncio.create_task(check_research())
     yield
     logger.info("[adeline-brain] Shutting down...")
     app.state.ready = False
