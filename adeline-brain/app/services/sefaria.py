@@ -147,8 +147,7 @@ async def cache_to_hippocampus(ref: str, text_data: Dict, track: str) -> Optiona
     Uses hippocampus.upsert_document() so the pgvector type is handled correctly.
     """
     from app.connections.pgvector_client import hippocampus
-    from openai import AsyncOpenAI
-    import os
+    from app.services.embeddings import embed_text
 
     try:
         # Build chunk with Hebrew + English
@@ -157,13 +156,8 @@ async def cache_to_hippocampus(ref: str, text_data: Dict, track: str) -> Optiona
             chunk += f"Hebrew: {text_data['hebrew']}\n\n"
         chunk += f"English: {text_data['english']}"
 
-        # Generate embedding
-        client = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-        resp = await client.embeddings.create(
-            model="text-embedding-3-small",
-            input=chunk,
-        )
-        embedding = resp.data[0].embedding
+        # Same model and circuit as live research.
+        embedding = await embed_text(chunk)
 
         # Upsert via the hippocampus client (handles pgvector type correctly)
         doc_id = await hippocampus.upsert_document(
