@@ -63,3 +63,73 @@ def test_search_areas_deadlines_and_age(monkeypatch):
     assert not _trusted("https://4-h.org.example.com")
     assert not _trusted("javascript://example.edu")
     assert _category("Art scholarship", "") == "SCHOLARSHIP"
+
+
+def test_personalization_never_sends_raw_interests():
+    from app.api.opportunities import _buckets
+    buckets = _buckets({"state": "Oklahoma", "gradeLevel": "7", "interests": ["horses", "coding", "paid work"]})
+    assert set(buckets) == {"oklahoma|7|AGRICULTURE", "oklahoma|7|SCIENCE_MATH"}
+
+
+@pytest.mark.asyncio
+async def test_account_board_postgres(monkeypatch):
+    import os
+    from contextlib import asynccontextmanager
+    from unittest.mock import AsyncMock, Mock
+    from fastapi import HTTPException, Response
+    from app.api import opportunities as scout, activities
+
+    if os.getenv("PGDATABASE") != "adeline_test":
+        pytest.skip("Requires disposable CI database")
+    import asyncpg
+    conn = await asyncpg.connect()
+    tx = conn.transaction()
+    await tx.start()
+    try:
+        await conn.execute('''CREATE SCHEMA scout_test;
+            SET LOCAL search_path TO scout_test;
+            CREATE TABLE "User"(id text PRIMARY KEY, "parentId" text, name text,
+                state text, "gradeLevel" text, role text, interests text[]);
+            INSERT INTO "User" VALUES
+                ('p',null,'Parent',null,null,'PARENT',null),
+                ('s','p','Child','Oklahoma','8','STUDENT',ARRAY['horses']),
+                ('other',null,'Other',null,null,'PARENT',null)''')
+        await conn.execute(scout._SCHEMA)
+
+        @asynccontextmanager
+        async def connection():
+            yield conn
+
+        monkeypatch.setattr(scout, "_connection", connection)
+        item = scout._fallbacks("Oklahoma", 8)[0]
+        plan = scout.Plan(owner="s", item=item, rules="Grade 8", decision="Eligible")
+        with pytest.raises(HTTPException) as denied:
+            await scout.save_plan(plan, "other")
+        assert denied.value.status_code == 403
+        await scout.save_plan(plan, "s")
+        assert await scout.board(Response(), "other") == []
+        child = (await scout.board(Response(), "p"))[0]
+        assert child["managed"] and child["plans"][0]["decision"] == "Unchecked"
+        with pytest.raises(HTTPException) as stale:
+            await scout.save_plan(plan, "s")
+        assert stale.value.status_code == 409
+        plan.revision = 1
+        await scout.save_plan(plan, "p")
+        assert (await scout.board(Response(), "s"))[0]["plans"][0]["decision"] == "Eligible"
+        plan.revision = 2
+        plan.project = True
+        plan.evidence = "I evaluated three designs by comparing material costs and loads."
+        plan.action = "assess"
+        report = Mock()
+        report.model_dump.return_value = {"sealed": True}
+        assess = AsyncMock(return_value=report)
+        monkeypatch.setattr(activities, "report_activity", assess)
+        await scout.save_plan(plan, "s")
+        plan.revision = 4
+        with pytest.raises(HTTPException) as duplicate:
+            await scout.save_plan(plan, "s")
+        assert duplicate.value.status_code == 409
+        assess.assert_awaited_once()
+    finally:
+        await tx.rollback()
+        await conn.close()

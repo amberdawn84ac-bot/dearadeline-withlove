@@ -6,15 +6,18 @@ and returns clearly labelled directory fallbacks when live search is unavailable
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+import logging
+import json
+from contextlib import asynccontextmanager
+from datetime import date, datetime, timezone
 import hashlib
 import re
 import time
 from typing import Literal, Optional
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -119,8 +122,12 @@ def _category(title: str, snippet: str) -> str:
 
 
 def _trusted(url: str) -> bool:
+    if "\\" in url or any(c.isspace() for c in url):
+        return False
     try:
         parsed = urlparse(url)
+        if parsed.port not in (443, None):
+            return False
         if parsed.scheme != "https" or parsed.username is not None:
             return False
         host = parsed.hostname or ""
@@ -348,3 +355,265 @@ async def get_opportunities(
         "profile": {"grade": grade, "state": state, "location": search_location},
         "safety_note": "A parent should review eligibility, fees, travel, contracts, and any request for personal information before applying.",
     }
+
+
+# Only the API service accesses these tables. Ownership is checked on every request.
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS opportunity_plans (
+    owner_id text NOT NULL REFERENCES "User"(id) ON DELETE CASCADE,
+    link text NOT NULL,
+    revision integer NOT NULL DEFAULT 1,
+    data jsonb NOT NULL,
+    PRIMARY KEY (owner_id, link)
+);
+ALTER TABLE opportunity_plans ENABLE ROW LEVEL SECURITY;
+CREATE TABLE IF NOT EXISTS opportunity_digest (
+    bucket text PRIMARY KEY,
+    checked timestamptz NOT NULL DEFAULT now(),
+    hits jsonb NOT NULL
+);
+ALTER TABLE opportunity_digest ENABLE ROW LEVEL SECURITY;
+"""
+_ready = False
+_schema_lock = asyncio.Lock()
+
+
+async def _setup(conn):
+    global _ready
+    if _ready:
+        return
+    async with _schema_lock:
+        if not _ready:
+            async with conn.transaction():
+                await conn.execute("SELECT pg_advisory_xact_lock(81934322)")
+                await conn.execute(_SCHEMA)
+            _ready = True
+
+
+@asynccontextmanager
+async def _connection():
+    from app.config import get_db_conn
+    conn = await get_db_conn()
+    try:
+        await _setup(conn)
+        yield conn
+    finally:
+        await conn.close()
+
+
+def _topics(profile):
+    interests = profile["interests"] or []
+    words = " ".join(interests) if isinstance(interests, list) else str(interests)
+    words = words.lower()
+    aliases = {
+        "AGRICULTURE": ("farm", "equestrian", "rodeo", "vet", "chicken", "animal"),
+        "SCIENCE_MATH": ("tech", "computer", "coding", "programming"),
+        "LEADERSHIP": ("politics", "government", "president", "law"),
+        "ART_DESIGN": ("drawing", "painting", "illustration"),
+        "CLUBS": ("fishing", "sports", "cheer"),
+    }
+    found = [k for k, terms in CATEGORY_TERMS.items()
+             if any(re.search(r"\b" + re.escape(t), words) for t in (*terms, *aliases.get(k, ())))]
+    grade = _grade_number(profile["gradeLevel"])
+    return [k for k in found if grade >= 9 or k != "PAID_WORK"][:3] or [""]
+
+
+def _buckets(profile):
+    state = (profile["state"] or "Oklahoma").strip()
+    grade = _grade_number(profile["gradeLevel"])
+    return {f"{state.lower()}|{grade}|{topic}": (state, grade, topic) for topic in _topics(profile)}
+
+
+async def daily_scout():
+    """One search per shared state, grade and topic. Never send student names or raw interests."""
+    async with _connection() as conn:
+        rows = await conn.fetch("""SELECT state, "gradeLevel", interests
+            FROM "User" WHERE role='STUDENT'""")
+        targets = {key: args for row in rows for key, args in _buckets(row).items()}
+        await conn.execute("DELETE FROM opportunity_digest WHERE checked < now() - interval '7 days'")
+    count = 0
+    for key, (state, grade, topic) in targets.items():
+        try:
+            async with _connection() as conn:
+                recent = await conn.fetchval("""SELECT 1 FROM opportunity_digest
+                    WHERE bucket=$1 AND checked > now() - interval '20 hours'""", key)
+            if recent:
+                continue
+            hits = await asyncio.wait_for(asyncio.to_thread(_live_search, state, state, grade, topic), 22)
+            if hits:
+                async with _connection() as conn:
+                    await conn.execute("""INSERT INTO opportunity_digest(bucket,hits) VALUES($1,$2::jsonb)
+                        ON CONFLICT(bucket) DO UPDATE SET hits=excluded.hits, checked=now()""",
+                                       key, json.dumps(hits[:12]))
+                count += len(hits[:12])
+        except Exception:
+            logging.getLogger(__name__).exception("Opportunity digest search failed")
+        await asyncio.sleep(1)
+    logging.getLogger(__name__).info("Daily scout stored %d leads across %d searches", count, len(targets))
+    return count
+
+
+class Plan(BaseModel):
+    owner: str
+    item: Opportunity
+    revision: int = Field(default=0, ge=0)
+    stage: Literal["Saved", "Preparing", "Parent review", "Applied", "Awarded", "Completed"] = "Saved"
+    due: date | None = None
+    min_age: int | None = Field(default=None, ge=0, le=100)
+    age: int | None = Field(default=None, ge=0, le=100)
+    min_grade: int | None = Field(default=None, ge=0, le=16)
+    max_grade: int | None = Field(default=None, ge=0, le=16)
+    requirements: list[str] = Field(default_factory=list, max_length=20)
+    done: list[str] = Field(default_factory=list, max_length=20)
+    rules: str = Field(default="", max_length=800)
+    decision: Literal["Unchecked", "Eligible", "Ineligible"] = "Unchecked"
+    project: bool = False
+    evidence: str = Field(default="", max_length=1700)
+    venue: str = Field(default="", max_length=200)
+    action: Literal["save", "remove", "assess"] = "save"
+
+
+def _validate_plan(plan):
+    if (not _trusted(plan.item.url) or len(plan.item.url) > 1800
+            or len(plan.model_dump_json()) > 20000 or plan.item.category not in SEARCHES):
+        raise HTTPException(422, "Choose a supported listing and shorten long notes.")
+    if plan.min_grade is not None and plan.max_grade is not None and plan.min_grade > plan.max_grade:
+        raise HTTPException(422, "Check the grade range.")
+    if plan.action != "remove" and plan.decision != "Unchecked" and not plan.rules.strip():
+        raise HTTPException(422, "Record the organizer’s rules before confirming eligibility.")
+
+
+async def _profiles(conn, uid):
+    return await conn.fetch("""SELECT id, name, state, "gradeLevel", interests,
+        ("parentId"=$1 AND id<>$1) AS managed FROM "User"
+        WHERE role='STUDENT' AND (id=$1 OR ("parentId"=$1 AND EXISTS
+        (SELECT 1 FROM "User" WHERE id=$1 AND role='PARENT'))) ORDER BY name""", uid)
+
+
+@router.get("/board")
+async def board(response: Response, user_id: str = Depends(get_current_user_id)):
+    response.headers["Cache-Control"] = "private, no-store"
+    async with _connection() as conn:
+        profiles = await _profiles(conn, user_id)
+        cards = await conn.fetch("""SELECT owner_id, data, revision FROM opportunity_plans
+            WHERE owner_id=ANY($1::text[])""", [p["id"] for p in profiles])
+        digests = await conn.fetch("""SELECT bucket, checked, hits FROM opportunity_digest
+            WHERE bucket=ANY($1::text[]) AND checked > now() - interval '48 hours' ORDER BY checked DESC""",
+                                   list({k for p in profiles for k in _buckets(p)}))
+    result = []
+    for p in profiles:
+        keys = _buckets(p)
+        leads = {}
+        for digest in digests:
+            if digest["bucket"] in keys:
+                for item in json.loads(digest["hits"]):
+                    if not _expired(item.get("deadline")):
+                        leads.setdefault(item["url"], dict(item, checked=digest["checked"]))
+        result.append(dict(owner=p["id"], name=p["name"], grade=_grade_number(p["gradeLevel"]),
+                           managed=bool(p["managed"]), leads=list(leads.values()),
+                           plans=[dict(json.loads(c["data"]), revision=c["revision"])
+                                  for c in cards if c["owner_id"] == p["id"]]))
+    return result
+
+
+_REVIEW = ("rules", "min_age", "min_grade", "max_grade", "due", "age", "requirements", "venue")
+
+
+def _review(plan, old, managed):
+    data = plan.model_dump(mode="json", exclude={"action", "revision"})
+    changed = any(old.get(k) != data[k] for k in _REVIEW)
+    if managed and plan.decision != "Unchecked":
+        data["reviewed"] = datetime.now(timezone.utc).date().isoformat()
+    elif not managed and not changed:
+        data["decision"] = old.get("decision", "Unchecked")
+        data["reviewed"] = old.get("reviewed")
+    else:
+        data["decision"] = "Unchecked"
+    for key in ("assessment", "assessed_text"):
+        if key in old:
+            data[key] = old[key]
+    data["started"] = old.get("started") or datetime.now(timezone.utc).date().isoformat()
+    if old.get("assessment", {}).get("sealed"):
+        data["evidence"] = old["evidence"]
+        data["project"] = True
+    return data
+
+
+@router.post("/board")
+async def save_plan(plan: Plan, user_id: str = Depends(get_current_user_id)):
+    _validate_plan(plan)
+    url = plan.item.url
+    async with _connection() as conn:
+        async with conn.transaction():
+            profile = next((p for p in await _profiles(conn, user_id) if p["id"] == plan.owner), None)
+            if not profile:
+                raise HTTPException(403, "Student access required.")
+            await conn.execute("SELECT pg_advisory_xact_lock(hashtext($1))", plan.owner)
+            row = await conn.fetchrow("""SELECT revision,data FROM opportunity_plans
+                WHERE owner_id=$1 AND link=$2 FOR UPDATE""", plan.owner, url)
+            if (row["revision"] if row else 0) != plan.revision:
+                raise HTTPException(409, "This application changed on another device. Refresh and try again.")
+            old = json.loads(row["data"]) if row else {}
+            if old.get("pending") and time.time() - float(old["pending"]) < 600:
+                raise HTTPException(409, "Assessment in progress. Refresh before editing.")
+            if plan.action == "remove":
+                await conn.execute("DELETE FROM opportunity_plans WHERE owner_id=$1 AND link=$2", plan.owner, url)
+                return {"removed": True}
+            if plan.item.category == "PAID_WORK" and _grade_number(profile["gradeLevel"]) < 9:
+                raise HTTPException(422, "Paid work is available from grade 9.")
+            data = _review(plan, old, profile["managed"])
+            if data["decision"] == "Eligible":
+                grade = _grade_number(profile["gradeLevel"])
+                if ((plan.min_grade is not None and grade < plan.min_grade)
+                        or (plan.max_grade is not None and grade > plan.max_grade)
+                        or (plan.min_age is not None and (plan.age is None or plan.age < plan.min_age))):
+                    raise HTTPException(422, "The entered age or grade does not meet the recorded rules.")
+            if row:
+                data["item"] = old["item"]
+            if plan.action == "assess":
+                if profile["managed"] or not plan.project or len(plan.evidence.strip()) < 40:
+                    raise HTTPException(422, "The student must describe completed project work.")
+                if old.get("assessment") and (old["assessment"]["sealed"] or old.get("assessed_text") == plan.evidence.strip()):
+                    raise HTTPException(409, "Work already submitted. Check your learning record.")
+                data["pending"] = time.time()
+            rev = await conn.fetchval("""INSERT INTO opportunity_plans(owner_id,link,data) VALUES($1,$2,$3::jsonb)
+                ON CONFLICT(owner_id,link) DO UPDATE SET data=excluded.data,revision=opportunity_plans.revision+1
+                RETURNING revision""", plan.owner, url, json.dumps(data))
+    if plan.action == "assess":
+        from app.api.activities import ActivityReportRequest, report_activity
+        try:
+            report = await report_activity(ActivityReportRequest(
+                student_id=user_id, grade_level=str(profile["gradeLevel"] or "8"),
+                description=plan.evidence.strip()), student_id=user_id)
+            data["assessment"] = report.model_dump(mode="json")
+            data["assessed_text"] = plan.evidence.strip()
+        finally:
+            data.pop("pending", None)
+            async with _connection() as conn:
+                await conn.execute("""UPDATE opportunity_plans SET data=$3::jsonb,revision=revision+1
+                    WHERE owner_id=$1 AND link=$2 AND revision=$4""", plan.owner, url, json.dumps(data), rev)
+    return {"saved": True}
+
+
+@router.get("/route")
+async def drive(origin: str = Query(pattern=r"^[0-9]{5}$"),
+                destination: str = Query(pattern=r"^[0-9]{5}$"),
+                user_id: str = Depends(get_current_user_id)):
+    """Return an approximate road route between US ZIP centers on explicit request."""
+    import httpx
+    from app.services.rate_limit import enforce_rate_limit
+    await enforce_rate_limit("scout-drive", user_id, limit=6)
+    if origin == destination:
+        raise HTTPException(422, "Same ZIP. Use directions for the street-level route.")
+    try:
+        async with httpx.AsyncClient(timeout=7) as client:
+            async def center(code):
+                result = await client.get(f"https://api.zippopotam.us/us/{code}")
+                place = result.raise_for_status().json()["places"][0]
+                return f"{float(place['longitude'])},{float(place['latitude'])}"
+            start, end = await asyncio.gather(center(origin), center(destination))
+            result = await client.get(f"https://router.project-osrm.org/route/v1/driving/{start};{end}?overview=false")
+            route = result.raise_for_status().json()["routes"][0]
+            return {"miles": round(route["distance"] / 1609.344, 1), "minutes": round(route["duration"] / 60)}
+    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
+        raise HTTPException(503, "No route returned. Check the ZIPs or open directions.") from None

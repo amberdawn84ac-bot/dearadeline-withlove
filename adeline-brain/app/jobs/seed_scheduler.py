@@ -7,7 +7,7 @@ from app.jobs.canonical_seeding import (
     canonical_seeding_enabled,
     scheduled_canonical_replenishment,
 )
-from app.api.opportunities import refresh_opportunity_index
+from app.api.opportunities import daily_scout, refresh_opportunity_index
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +74,11 @@ async def startup_seed_scheduler():
             misfire_grace_time=60 * 60 * 12,
         )
 
+        _scheduler.add_job(
+            daily_scout, "cron", hour=5, minute=30, timezone="America/Chicago",
+            id="daily_opportunity_scout", coalesce=True, max_instances=1,
+            misfire_grace_time=10800,
+        )
         _scheduler.start()
         logger.info("[Scheduler] Started APScheduler with nightly seeding jobs:")
         logger.info("  - Gov/Math/Creative + History/Justice primary sources: 03:00 UTC")
