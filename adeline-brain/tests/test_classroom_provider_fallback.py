@@ -102,3 +102,48 @@ async def test_all_exhausted_returns_retryable_503(monkeypatch):
             await api.generate_json("Return JSON.", Result, {})
     assert exc.value.status_code == 503
     assert "Retry-After" in exc.value.headers
+
+
+@pytest.mark.asyncio
+async def test_rejected_gemini_key_uses_next_configured_provider(monkeypatch):
+    monkeypatch.setattr(api, "GEMINI_API_KEY", "gemini-test")
+    monkeypatch.setattr(api, "GOOGLE_API_KEY", "")
+    monkeypatch.setattr(api, "OPENAI_API_KEY", "openai-test")
+    monkeypatch.setattr(api, "GROQ_API_KEY", "")
+    monkeypatch.setattr(api, "_provider_retry_at", 0)
+    monkeypatch.setattr(api, "_fallback_retry_at", 0)
+    monkeypatch.setattr(api, "_provider_pause_reasons", {})
+    response = httpx.Response(401, request=httpx.Request("POST", "https://provider.test"))
+    rejected, rejected_client = manager_with(error=openai.AuthenticationError(
+        "provider diagnostic that must not be logged", response=response, body=None
+    ))
+    working, working_client = manager_with(response={"answer": 17})
+    with patch("openai.AsyncOpenAI", side_effect=[rejected, working]):
+        result = await api.generate_json("Return JSON.", Result, {})
+    assert result.answer == 17
+    rejected_client.chat.completions.create.assert_awaited_once()
+    working_client.chat.completions.create.assert_awaited_once()
+    assert api._provider_retry_at > 0
+    assert "credentials" in api._provider_pause_reasons["gemini"]
+
+
+@pytest.mark.asyncio
+async def test_only_configured_provider_rejects_credentials_returns_503(monkeypatch):
+    monkeypatch.setattr(api, "GEMINI_API_KEY", "")
+    monkeypatch.setattr(api, "GOOGLE_API_KEY", "")
+    monkeypatch.setattr(api, "OPENAI_API_KEY", "openai-test")
+    monkeypatch.setattr(api, "GROQ_API_KEY", "")
+    monkeypatch.setattr(api, "_fallback_retry_at", 0)
+    monkeypatch.setattr(api, "_provider_pause_reasons", {})
+    response = httpx.Response(401, request=httpx.Request("POST", "https://provider.test"))
+    rejected, client = manager_with(error=openai.AuthenticationError(
+        "sensitive diagnostic", response=response, body=None
+    ))
+    with patch("openai.AsyncOpenAI", return_value=rejected):
+        with pytest.raises(HTTPException) as error:
+            await api.generate_json("Return JSON.", Result, {})
+    assert error.value.status_code == 503
+    assert "credentials" in error.value.detail
+    assert "sensitive diagnostic" not in error.value.detail
+    assert "Retry-After" in error.value.headers
+    client.chat.completions.create.assert_awaited_once()

@@ -36,15 +36,13 @@ Search backend: DuckDuckGo (100% free, no API key required).
 """
 import asyncio
 import logging
-import os
-import time
 import traceback
 from typing import Optional
 
 import numpy as np
-import openai
 
 from app.connections.pgvector_client import hippocampus
+from app.services.embeddings import ResearchUnavailable, embed_text as _embed
 from app.protocols.content_filter import should_return_document
 from app.protocols.witness import get_witness_threshold
 from app.schemas.api_models import (
@@ -56,7 +54,6 @@ logger = logging.getLogger(__name__)
 # Semaphore to cap concurrent DuckDuckGo searches (rate-friendly)
 _ddg_semaphore = asyncio.Semaphore(3)
 
-EMBED_MODEL = "text-embedding-3-small"
 DDG_MAX_RESULTS = 3  # Per-domain result cap
 
 PRIMARY_SOURCE_DOMAINS = {
@@ -181,45 +178,6 @@ def _cosine_similarity(a: list[float], b: list[float]) -> float:
     vb = np.array(b, dtype=np.float32)
     denom = np.linalg.norm(va) * np.linalg.norm(vb)
     return float(np.dot(va, vb) / denom) if denom > 0 else 0.0
-
-
-# ── OpenAI embedding helper ────────────────────────────────────────────────────
-
-class ResearchUnavailable(RuntimeError):
-    """A dependency outage, distinct from a valid search with no matches."""
-
-
-_embedding_retry_at = 0.0
-
-
-async def _embed(text: str) -> list[float]:
-    """Do not retry exhausted billing quota for every document/query."""
-    global _embedding_retry_at
-    if time.time() < _embedding_retry_at:
-        raise ResearchUnavailable("Research embeddings are paused after a provider error.")
-    key = (os.getenv("OPENAI_API_KEY") or "").strip()
-    if len(key) >= 2 and key[0] == key[-1] and key[0] in ("'", '"'):
-        key = key[1:-1].strip()
-    if key.lower().startswith("bearer "):
-        key = key[7:].strip()
-    if not key:
-        raise ResearchUnavailable("Research needs OPENAI_API_KEY in the backend environment.")
-    try:
-        async with openai.AsyncOpenAI(api_key=key, max_retries=0) as client:
-            resp = await client.embeddings.create(model=EMBED_MODEL, input=text[:8000])
-            return resp.data[0].embedding
-    except openai.AuthenticationError:
-        _embedding_retry_at = time.time() + 300
-        raise ResearchUnavailable("OpenAI rejected the backend API key (401). Check OPENAI_API_KEY.") from None
-    except openai.RateLimitError as exc:
-        body = exc.body if isinstance(exc.body, dict) else {}
-        error = body.get("error", body)
-        error = error if isinstance(error, dict) else {}
-        exhausted = error.get("code") in {"credit_balance_exhausted", "insufficient_quota"} or error.get("type") == "insufficient_quota"
-        _embedding_retry_at = time.time() + (3600 if exhausted else 60)
-        raise ResearchUnavailable(
-            "Research embeddings need API credits." if exhausted else "Research embeddings are temporarily rate limited."
-        ) from exc
 
 
 # ── Deep web search helpers ────────────────────────────────────────────────────

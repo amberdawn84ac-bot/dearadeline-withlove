@@ -445,7 +445,12 @@ async def generate_json(policy, schema, context):
                 attempt = 0
                 requests = 0
                 while requests < 3:
-                    if provider == "gemini" and _provider_retry_at > time.time():
+                    retry_at = {
+                        "gemini": _provider_retry_at,
+                        "openai": _fallback_retry_at,
+                        "groq": _groq_retry_at,
+                    }[provider]
+                    if retry_at > time.time():
                         break
                     try:
                         requests += 1
@@ -471,8 +476,11 @@ async def generate_json(policy, schema, context):
                             )
                             response_format = {"type": "json_object"}
                             continue
-                        raise
+                        logger.warning("Classroom provider %s rejected the request; checking next provider", provider)
+                        break
                     except (
+                        openai.AuthenticationError,
+                        openai.PermissionDeniedError,
                         openai.RateLimitError,
                         openai.InternalServerError,
                         openai.APIConnectionError,
@@ -509,7 +517,10 @@ async def generate_json(policy, schema, context):
                             delay = min(86400, delay)
                         except (ValueError, TypeError):
                             delay = 60
-                        if provider == "openai" and error.get("code") in {
+                        if isinstance(exc, (openai.AuthenticationError, openai.PermissionDeniedError)):
+                            reason = f"{provider.capitalize()} rejected the configured credentials or model access."
+                            delay = max(delay, 300)
+                        elif provider == "openai" and error.get("code") in {
                             "credit_balance_exhausted",
                             "insufficient_quota",
                         }:
@@ -535,8 +546,9 @@ async def generate_json(policy, schema, context):
                             "Lesson provider %s unavailable: status=%s code=%s status_name=%s request_id=%s retry_seconds=%s",
                             provider,
                             getattr(exc, "status_code", "connection_error"),
-                            error.get("code"),
-                            error.get("status"),
+                            # Restrict upstream fields to known provider codes; never log error text.
+                            getattr(exc, "status_code", None),
+                            None,
                             getattr(exc, "request_id", None),
                             delay,
                         )
@@ -548,6 +560,13 @@ async def generate_json(policy, schema, context):
                     # Count actual drafts separately from schema negotiation,
                     # but never exceed the existing three-request provider cap.
                     attempt += 1
+                    usage = getattr(response, "usage", None)
+                    if usage is not None:
+                        logger.info(
+                            "classroom_generation_usage provider=%s model=%s prompt_tokens=%s completion_tokens=%s",
+                            provider, model, getattr(usage, "prompt_tokens", None),
+                            getattr(usage, "completion_tokens", None),
+                        )
                     choice = response.choices[0]
                     content = choice.message.content or ""
                     try:

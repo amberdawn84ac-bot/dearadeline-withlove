@@ -17,11 +17,11 @@ from enum import Enum
 from typing import Optional
 from dataclasses import dataclass, field
 
-import openai
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.connections.curriculum_graph import curriculum_graph
+from app.services.embeddings import embed_text
 
 logger = logging.getLogger(__name__)
 
@@ -233,17 +233,8 @@ def _score_to_proficiency(score: float, evidence_type: str) -> OASProficiencyLev
 
 
 async def _embed(text_input: str) -> list[float]:
-    """Generate embedding for semantic search."""
-    client = openai.AsyncOpenAI()
-    try:
-        resp = await client.embeddings.create(
-            model=EMBED_MODEL,
-            input=text_input,
-        )
-        return resp.data[0].embedding
-    except Exception as e:
-        logger.error(f"Embedding failed: {e}")
-        raise
+    """Generate a corpus-compatible embedding using the shared provider circuit."""
+    return await embed_text(text_input)
 
 
 class StandardsMapper:
