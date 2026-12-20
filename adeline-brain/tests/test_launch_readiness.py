@@ -1,7 +1,7 @@
 """Final verification before launch — production readiness tests."""
 import pytest
 import os
-import subprocess
+from unittest.mock import AsyncMock, patch
 from typing import Dict, List, Tuple
 from enum import Enum
 
@@ -15,7 +15,7 @@ class EnvVarTier(Enum):
 
 def is_production() -> bool:
     """Detect if running in production context."""
-    return os.getenv("ENVIRONMENT") == "production" or os.getenv("PROD_MODE") == "true"
+    return os.getenv("ADELINE_ENV") == "production" or os.getenv("ENVIRONMENT") == "production" or os.getenv("PROD_MODE") == "true"
 
 
 def parse_bool(value: str | None) -> bool:
@@ -91,64 +91,61 @@ def test_environment_variables():
         assert len(value.strip()) > 0, f"Empty env var: {var_name}"
 
 
-def test_database_migrations():
-    """
-    Verify all Prisma migrations have been applied to the database.
-
-    This test runs `prisma migrate status` to ensure the schema is up-to-date.
-    Failures indicate unapplied migrations that will cause runtime errors.
-    """
+@pytest.mark.asyncio
+async def test_database_migrations():
+    """The production entrypoint uses SQL migrations, not Prisma's CLI state."""
+    import asyncpg
+    conn = await asyncpg.connect(os.environ["POSTGRES_DSN"])
     try:
-        result = subprocess.run(
-            ["prisma", "migrate", "status"],
-            cwd=os.path.dirname(__file__) + "/../../",  # Project root
-            capture_output=True,
-            text=True,
-            timeout=10
-        )
-
-        # Exit code 0 = all migrations applied
-        # Exit code 1 = migrations pending
-        assert result.returncode == 0, (
-            f"Pending Prisma migrations detected.\n"
-            f"Run: prisma migrate deploy\n"
-            f"Details: {result.stdout}"
-        )
-    except FileNotFoundError:
-        pytest.skip("prisma CLI not found (may be running in non-Node environment)")
-    except subprocess.TimeoutExpired:
-        pytest.skip("prisma migrate status timed out")
+        await conn.fetch('SELECT id, "parentId", "gradeLevel", interests FROM "User" LIMIT 0')
+        await conn.fetch("SELECT student_id, lesson_id FROM student_journal LIMIT 0")
+        assert await conn.fetchval("SELECT EXISTS(SELECT 1 FROM pg_extension WHERE extname='vector')")
+    finally:
+        await conn.close()
 
 
 @pytest.mark.asyncio
-async def test_all_apis_healthy():
-    """
-    Verify all API services are responsive and connected.
+async def test_all_apis_healthy(monkeypatch):
+    """Fail on missing readiness routes, lost DB connectivity or premature readiness."""
+    import httpx
+    from app.main import app
+    monkeypatch.setattr(app.state, "ready", True, raising=False)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        assert (await client.get("/health")).status_code == 200
+        conn = AsyncMock()
+        conn.fetchval.return_value = 1
+        with patch("app.config.get_db_conn", AsyncMock(return_value=conn)):
+            assert (await client.get("/health/ready")).status_code == 200
+        conn.close.assert_awaited_once()
+        with patch("app.config.get_db_conn", AsyncMock(side_effect=ConnectionError())):
+            assert (await client.get("/health/ready")).status_code == 503
+        monkeypatch.setattr(app.state, "ready", False)
+        assert (await client.get("/health/ready")).status_code == 503
 
-    Checks:
-    1. FastAPI /health endpoint responds
-    2. PostgreSQL (Hippocampus) connection is open
-    3. Postgres curriculum relationship tables are available
-    4. Redis/Upstash connection is available (if configured)
-    """
-    # This test requires the app to be running.
-    # In CI/CD, skip if BRAIN_URL not set or app not responding.
-    brain_url = os.getenv("BRAIN_URL", "http://localhost:8000")
 
-    try:
-        import httpx
+def test_launch_check_is_bounded(monkeypatch):
+    from app.jobs import launch_probe
+    monkeypatch.setattr(launch_probe.time, "time", lambda: 100)
+    for value in ("0", "bad", "99", "3701"):
+        monkeypatch.setenv("LAUNCH_PROBE_UNTIL", value)
+        assert not launch_probe.enabled()
+    monkeypatch.setenv("LAUNCH_PROBE_UNTIL", "300")
+    assert launch_probe.enabled()
 
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            # Check if app has a /health endpoint
-            try:
-                response = await client.get(f"{brain_url}/health")
-                assert response.status_code in (200, 404), (
-                    f"Health check failed with status {response.status_code}"
-                )
-            except (httpx.ConnectError, httpx.TimeoutException):
-                pytest.skip(f"Brain API not running at {brain_url}")
-    except ImportError:
-        pytest.skip("httpx not installed (health check skipped)")
+
+def test_required_settings_are_enforced(monkeypatch):
+    for name in (*ENV_VARS, *PRODUCTION_FLAGS):
+        monkeypatch.setenv(name, "true")
+    monkeypatch.setenv("CONTENT_FILTER_MIN_AGE_FOR_CIA_OPS", "18")
+    monkeypatch.setenv("ADELINE_ENV", "production")
+    test_environment_variables()
+    test_production_mode_enabled()
+    monkeypatch.delenv("OPENAI_API_KEY")
+    with pytest.raises(AssertionError, match="OPENAI_API_KEY"):
+        test_environment_variables()
+    monkeypatch.setenv("CONTENT_FILTER_ENABLED", "false")
+    with pytest.raises(AssertionError, match="CONTENT_FILTER_ENABLED"):
+        test_production_mode_enabled()
 
 
 def test_production_mode_enabled():
