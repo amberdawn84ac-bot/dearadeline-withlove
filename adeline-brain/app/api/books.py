@@ -15,12 +15,10 @@ from app.schemas.api_models import UserRole
 from app.api.middleware import require_role, get_current_user_id
 from app.connections.bookshelf_search import bookshelf_search
 from app.connections.redis_client import redis_client
+from app.services.embeddings import ResearchUnavailable, embed_text
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/books", tags=["books"])
-
-# OpenAI configuration
-EMBED_MODEL = "text-embedding-3-small"
 
 # Grade to Lexile mapping for grade-appropriate filtering
 GRADE_TO_LEXILE = {
@@ -108,31 +106,11 @@ async def _get_conn():
 
 
 async def _embed(text: str) -> List[float]:
-    """
-    Create an embedding vector using OpenAI's text-embedding-3-small model.
-
-    Args:
-        text: Text to embed
-
-    Returns:
-        1536-dimensional embedding vector
-
-    Raises:
-        HTTPException: If embedding fails
-    """
+    """Use the shared embedding circuit; never expose upstream error bodies."""
     try:
-        client = openai.AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-        resp = await client.embeddings.create(model=EMBED_MODEL, input=text)
-        return resp.data[0].embedding
-    except openai.APIConnectionError as e:
-        logger.error(f"[Books] OpenAI connection failed: {e}")
-        raise HTTPException(status_code=500, detail="OpenAI connection error")
-    except openai.RateLimitError as e:
-        logger.error(f"[Books] OpenAI rate limit: {e}")
-        raise HTTPException(status_code=429, detail="OpenAI rate limit exceeded")
-    except Exception as e:
-        logger.error(f"[Books] Embedding failed: {e}")
-        raise HTTPException(status_code=500, detail="Failed to create embedding")
+        return await embed_text(text)
+    except ResearchUnavailable as exc:
+        raise HTTPException(status_code=503, detail="Book recommendations are temporarily unavailable.") from exc
 
 
 async def _fetch_student_profile(user_id: str) -> Optional[dict]:
