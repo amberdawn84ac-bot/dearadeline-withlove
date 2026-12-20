@@ -8,7 +8,6 @@ import os
 import time
 import uuid
 
-import openai
 import sentry_sdk
 from sentry_sdk.integrations.fastapi import FastApiIntegration
 from sentry_sdk.integrations.starlette import StarletteIntegration
@@ -22,6 +21,7 @@ from slowapi.middleware import SlowAPIMiddleware
 
 from app.schemas.api_models import TRUTH_THRESHOLD
 from app.connections.curriculum_graph import curriculum_graph
+from app.services.embeddings import ResearchUnavailable, embed_text
 from app.connections.pgvector_client import hippocampus
 from app.connections.bookshelf_search import bookshelf_search
 from app.connections.redis_client import ping as redis_ping
@@ -384,11 +384,9 @@ async def health_truth():
     query = "How did Frederick Douglass learn to read through the help of white boys in the street?"
 
     try:
-        client = openai.AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-        resp = await client.embeddings.create(model="text-embedding-3-small", input=query)
-        query_embedding = resp.data[0].embedding
-    except Exception as e:
-        return {"status": "EMBEDDING_UNAVAILABLE", "error": str(e)}
+        query_embedding = await embed_text(query)
+    except ResearchUnavailable as exc:
+        return {"status": "EMBEDDING_UNAVAILABLE", "reason": exc.reason}
 
     results = await hippocampus.similarity_search(
         query_embedding=query_embedding, track="TRUTH_HISTORY", top_k=1
