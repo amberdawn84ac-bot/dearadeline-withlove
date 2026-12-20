@@ -6,6 +6,7 @@ and returns clearly labelled directory fallbacks when live search is unavailable
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 import hashlib
 import re
 import time
@@ -29,16 +30,44 @@ TRUSTED_HOSTS = (
     "spellingbee.com", "societyforscience.org", "maa.org", "artandwriting.org",
     "youngarts.org", "studentcam.org", "nasa.gov", "challenge.gov", "usda.gov",
     "grants.gov", "studentaid.gov", "scholarships.com", "bigfuture.collegeboard.org", "poets.org", "loc.gov",
+    "cherokee.org", "firstinspires.org", "juniorachievement.org",
     "4-h.org", "ffa.org", "tsaweb.org", "skillsusa.org", "congress.gov",
 )
 
+SEARCHES = {
+    "AGRICULTURE": "4-H livestock youth programs",
+    "GRANTS": "youth grants",
+    "LEADERSHIP": "youth leadership student government debate",
+    "TRAINING": "youth certification workshop training",
+    "INTERNSHIP": "teen internship apprenticeship mentorship",
+    "SERVICE": "youth volunteer community service",
+    "BUSINESS": "youth entrepreneurship business pitch competition",
+    "PERFORMANCE": "student auditions theater dance music",
+    "CLUBS": "youth clubs summer camps",
+    "ACADEMIC": "spelling bee academic history competition",
+    "SCIENCE_MATH": "science math robotics STEM competition",
+    "ART_DESIGN": "art photography design contest",
+    "WRITING_POETRY": "writing poetry essay contest",
+    "SCHOLARSHIP": "scholarships homeschool students",
+    "PAID_WORK": "teen paid work commissions"
+}
+
 CATEGORY_TERMS = {
+    "PAID_WORK": ("commission", "paid", "contract", "freelance", "gig"),
+    "GRANTS": ("grant", "sponsorship"),
+    "SCHOLARSHIP": ("scholarship", "tuition"),
+    "INTERNSHIP": ("internship", "apprenticeship", "mentorship"),
+    "AGRICULTURE": ("4-h", "livestock", "horse", "poultry", "agriculture", "ffa"),
+    "LEADERSHIP": ("leadership", "debate", "civics"),
+    "TRAINING": ("certification", "workshop", "training"),
+    "SERVICE": ("volunteer", "community service"),
+    "BUSINESS": ("entrepreneurship", "business"),
+    "PERFORMANCE": ("audition", "theater", "dance", "music"),
+    "CLUBS": ("club", "camp"),
     "ACADEMIC": ("spelling", "bee", "academic", "history day", "debate"),
     "SCIENCE_MATH": ("science", "math", "stem", "robot", "engineering"),
     "ART_DESIGN": ("art", "design", "poster", "photography", "film"),
     "WRITING_POETRY": ("writing", "poem", "poetry", "essay", "author"),
-    "SCHOLARSHIP": ("scholarship", "award", "grant", "tuition"),
-    "PAID_WORK": ("commission", "paid", "contract", "freelance", "gig"),
 }
 
 FALLBACKS = [
@@ -49,13 +78,16 @@ FALLBACKS = [
     ("YoungArts", "ART_DESIGN", "https://youngarts.org/apply/", "Review current national arts disciplines and age eligibility."),
     ("Poets.org opportunities", "WRITING_POETRY", "https://poets.org/", "Explore current poetry programs and submission opportunities."),
     ("BigFuture scholarship search", "SCHOLARSHIP", "https://bigfuture.collegeboard.org/scholarship-search", "Search current scholarships and verify every eligibility requirement."),
-    ("Challenge.gov", "PAID_WORK", "https://www.challenge.gov/", "Search public challenges; a parent must review rules, contracts, and eligibility."),
+    ("4-H", "AGRICULTURE", "https://4-h.org/", "Find local agricultural projects through your extension office."),
+    ("FFA", "LEADERSHIP", "https://www.ffa.org/", "Check chapter membership and leadership opportunities."),
+    ("FIRST", "CLUBS", "https://www.firstinspires.org/", "Look for robotics teams and events."),
+    ("Junior Achievement", "BUSINESS", "https://www.juniorachievement.org/", "Explore youth entrepreneurship programs."),
 ]
 
 _cache: dict[str, tuple[float, list[dict]]] = {}
 _CACHE_SECONDS = 6 * 60 * 60
-_REDIS_TTL_SECONDS = 10 * 24 * 60 * 60
-_REDIS_PREFIX = "opportunities:v1:"
+_REDIS_TTL_SECONDS = 24 * 60 * 60
+_REDIS_PREFIX = "opportunities:v2:"
 
 
 class Opportunity(BaseModel):
@@ -81,14 +113,17 @@ def _grade_number(value: Optional[str]) -> int:
 def _category(title: str, snippet: str) -> str:
     haystack = f"{title} {snippet}".lower()
     for category, terms in CATEGORY_TERMS.items():
-        if any(term in haystack for term in terms):
+        if any(re.search(r"\b" + re.escape(term) + r"s?\b", haystack) for term in terms):
             return category
     return "ACADEMIC"
 
 
 def _trusted(url: str) -> bool:
     try:
-        host = urlparse(url).hostname or ""
+        parsed = urlparse(url)
+        if parsed.scheme != "https" or parsed.username is not None:
+            return False
+        host = parsed.hostname or ""
     except ValueError:
         return False
     return host.endswith((".gov", ".edu")) or any(host == item or host.endswith(f".{item}") for item in TRUSTED_HOSTS)
@@ -103,31 +138,49 @@ def _deadline(text_value: str) -> Optional[str]:
     return match.group(1) if match else None
 
 
-def _live_search(location: str, state: str, grade: int) -> list[dict]:
+def _expired(value: Optional[str]) -> bool:
+    if not value:
+        return False
+    for fmt in ("%B %d, %Y", "%b %d, %Y", "%m/%d/%Y", "%m/%d/%y"):
+        try:
+            return datetime.strptime(value, fmt).date() < datetime.now(timezone.utc).date()
+        except ValueError:
+            continue
+    return False
+
+
+def _live_search(location: str, state: str, grade: int, focus: str = "") -> list[dict]:
     from duckduckgo_search import DDGS
 
     year = time.gmtime().tm_year
     places: list[tuple[Scope, str]] = [
-        ("LOCAL", location),
+
         ("STATE", state),
-        ("NATIONAL", "United States national"),
+        ("NATIONAL", "national"),
     ]
+    if location.casefold() != state.casefold():
+        places.insert(0, ("LOCAL", location))
+    topic = SEARCHES.get(focus, "youth contests programs scholarships")
     results: list[dict] = []
     seen: set[str] = set()
-    with DDGS() as search:
+    with DDGS(timeout=4) as search:
         for scope, place in places:
-            query = (
-                f'"{place}" student grade {grade} {year} '
-                "spelling bee science math art writing contest scholarship youth challenge commission paid"
-            )
-            for item in search.text(query, max_results=10):
+            query = f'"{place}" student grade {grade} {year} {topic}'
+            try:
+                hits = list(search.text(query, max_results=12))
+            except Exception:
+                continue
+            for item in hits:
                 url = item.get("href") or item.get("url") or ""
                 title_value = (item.get("title") or "Opportunity").strip()
                 snippet = (item.get("body") or item.get("snippet") or "").strip()
                 if not url or url in seen or not _trusted(url):
                     continue
                 category = _category(title_value, snippet)
-                if category == "PAID_WORK" and grade < 9:
+                if grade < 9 and "PAID_WORK" in (category, focus):
+                    continue
+                deadline = _deadline(f"{title_value} {snippet}")
+                if _expired(deadline):
                     continue
                 seen.add(url)
                 host = urlparse(url).hostname or "Official source"
@@ -137,13 +190,13 @@ def _live_search(location: str, state: str, grade: int) -> list[dict]:
                     "url": url,
                     "source": host.removeprefix("www."),
                     "scope": scope,
-                    "category": category,
+                    "category": focus or category,
                     "location": place,
-                    "grades": f"Grade {grade} — verify exact eligibility",
+                    "grades": "Eligibility unverified",
                     "description": snippet[:360] or "Open the official source for current details.",
-                    "deadline": _deadline(f"{title_value} {snippet}"),
+                    "deadline": deadline,
                     "verification_status": "LIVE_SOURCE",
-                    "parent_review_required": category in {"SCHOLARSHIP", "PAID_WORK"},
+                    "parent_review_required": category in {"SCHOLARSHIP", "PAID_WORK"} or focus in {"SCHOLARSHIP", "PAID_WORK"},
                 })
     return results
 
@@ -161,7 +214,7 @@ def _fallbacks(state: str, grade: int) -> list[dict]:
             "scope": "NATIONAL",
             "category": category,
             "location": "United States",
-            "grades": f"Grade {grade} — verify exact eligibility",
+            "grades": "Eligibility unverified",
             "description": description,
             "deadline": None,
             "verification_status": "DIRECTORY",
@@ -258,9 +311,12 @@ async def get_opportunities(
     grade = _grade_number(row.get("gradeLevel"))
     state = (row.get("state") or "Oklahoma").strip()
     search_location = (location or state).strip()
-    cache_key = _cache_key(search_location, state, grade)
+    focus = category or ""
+    cache_key = _cache_key(search_location, state, grade) + (f"|{focus}" if focus else "")
     cached = _cache.get(cache_key)
-    if cached and time.time() - cached[0] < _CACHE_SECONDS:
+    if (focus and focus not in SEARCHES) or (focus == "PAID_WORK" and grade < 9):
+        opportunities = []
+    elif cached and time.time() - cached[0] < _CACHE_SECONDS:
         opportunities = cached[1]
     else:
         redis_hits = await _redis_get(cache_key)
@@ -270,17 +326,18 @@ async def get_opportunities(
         else:
             try:
                 opportunities = await asyncio.wait_for(
-                    asyncio.to_thread(_live_search, search_location, state, grade),
+                    asyncio.to_thread(_live_search, search_location, state, grade, focus),
                     timeout=18,
                 )
             except Exception:
                 opportunities = []
             if opportunities:
                 await _redis_set(cache_key, opportunities)
-            if not opportunities:
-                opportunities = _fallbacks(state, grade)
-            _cache[cache_key] = (time.time(), opportunities)
+                _cache[cache_key] = (time.time(), opportunities)
 
+    opportunities = [item for item in opportunities if not _expired(item.get("deadline"))]
+    if not opportunities:
+        opportunities = _fallbacks(state, grade)
     if category:
         opportunities = [item for item in opportunities if item["category"] == category]
     if scope:
