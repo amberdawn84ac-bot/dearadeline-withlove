@@ -4,15 +4,14 @@ No endpoint in this router authors or delivers a learner lesson. Production
 authoring is exclusively ``POST /experience/build``.
 """
 import logging
-import os
 
-import openai
 from fastapi import APIRouter
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 
 from app.protocols.witness import get_witness_threshold
 from app.connections.pgvector_client import hippocampus
+from app.services.embeddings import check_embedding_health
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/lesson", tags=["lessons"])
@@ -20,28 +19,14 @@ router = APIRouter(prefix="/lesson", tags=["lessons"])
 
 limiter = Limiter(key_func=get_remote_address)
 
-EMBED_MODEL = "text-embedding-3-small"
-
-
-async def _embed(text: str) -> list[float]:
-    client = openai.AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-    resp = await client.embeddings.create(model=EMBED_MODEL, input=text)
-    return resp.data[0].embedding
-
-
 @router.get("/health")
 async def lesson_health():
     """Quick check that the lesson pipeline's dependencies are reachable."""
     doc_count = await hippocampus.count_documents()
 
-    # Test OpenAI embedding connectivity
-    openai_status = "ok"
-    openai_error = None
-    try:
-        await _embed("health check")
-    except Exception as e:
-        openai_status = "error"
-        openai_error = str(e)
+    probe = await check_embedding_health()
+    openai_status = probe["status"]
+    openai_error = None if openai_status == "ok" else probe["reason"]
 
     return {
         "status": "ok" if openai_status == "ok" else "degraded",
