@@ -1,6 +1,8 @@
 """Scheduled corpus collection and canonical-library replenishment."""
 import logging
 import os
+from datetime import datetime, timedelta, timezone as utc_zone
+from app.jobs.launch_probe import enabled, run_launch_probe
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from app.jobs.seed_thin_tracks import seed_thin_tracks
 from app.jobs.canonical_seeding import (
@@ -79,6 +81,12 @@ async def startup_seed_scheduler():
             id="daily_opportunity_scout", coalesce=True, max_instances=1,
             misfire_grace_time=10800,
         )
+        if enabled():
+            _scheduler.add_job(
+                run_launch_probe, "date", id="launch_probe",
+                run_date=datetime.now(utc_zone.utc) + timedelta(seconds=15),
+                misfire_grace_time=120,
+            )
         _scheduler.start()
         logger.info("[Scheduler] Started APScheduler with nightly seeding jobs:")
         logger.info("  - Gov/Math/Creative + History/Justice primary sources: 03:00 UTC")
@@ -93,7 +101,7 @@ async def startup_seed_scheduler():
                 os.getenv("CANONICAL_SEED_BATCH_SIZE", "6"),
             )
         else:
-            logger.info("  - Canonical lessons: disabled (CANONICAL_SEEDING_ENABLED=false)")
+            logger.info("  - Canonical lessons: retired; classroom generation is on demand")
 
 
 async def shutdown_seed_scheduler():

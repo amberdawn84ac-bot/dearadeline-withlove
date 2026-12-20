@@ -139,3 +139,4 @@ async def seed_thin_tracks():
                 logger.warning(f"[SeedThinTracks] {track} query failed: {e}")
 
     logger.info(f"[SeedThinTracks] Nightly run complete: {total_acquired} matching documents returned (includes existing corpus)")
+    return total_acquired

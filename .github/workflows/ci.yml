@@ -74,6 +74,16 @@ jobs:
         run: |
           cd adeline-brain
           bash tests/setup_postgres.sh
+      - name: Exercise PostgreSQL backup and isolated restore on test data
+        run: |
+          set -euo pipefail
+          container="${{ job.services.postgres.id }}"
+          docker exec "$container" createdb -U "$PGUSER" recovery_check
+          docker exec "$container" pg_dump -U "$PGUSER" -Fc "$PGDATABASE" |
+            docker exec -i "$container" pg_restore -U "$PGUSER" --exit-on-error -d recovery_check
+          docker exec "$container" psql -U "$PGUSER" -d recovery_check -v ON_ERROR_STOP=1 \
+            -c 'SELECT id, "parentId", "gradeLevel", interests FROM "User" LIMIT 0' \
+            -c 'SELECT student_id, lesson_id FROM student_journal LIMIT 0'
       - name: Run tests
         run: |
           cd adeline-brain
@@ -102,7 +112,6 @@ jobs:
             --ignore=tests/test_conversation_api.py \
             --ignore=tests/test_hippocampus_source_type.py \
             --ignore=tests/test_justice_parser.py \
-            --ignore=tests/test_launch_readiness.py \
             --ignore=tests/test_pgvector_duplicate_detection.py \
             --ignore=tests/test_projects_api.py \
             --ignore=tests/test_search_witnesses_deep_web.py \

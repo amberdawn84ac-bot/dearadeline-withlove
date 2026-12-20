@@ -1,0 +1,111 @@
+"""Operator-triggered launch checks. No public route, secrets, or learner prompts."""
+import asyncio
+import logging
+import os
+import time
+
+import openai
+
+logger = logging.getLogger(__name__)
+
+
+def enabled():
+    try:
+        left = int(os.getenv("LAUNCH_PROBE_UNTIL", "0")) - time.time()
+        return 0 < left <= 3600
+    except ValueError:
+        return False
+
+
+async def _chat(key, url, model):
+    if not key:
+        return "missing_key"
+    try:
+        async with openai.AsyncOpenAI(api_key=key, base_url=url, max_retries=0, timeout=25) as client:
+            response = await client.chat.completions.create(
+                model=model, max_tokens=1024, response_format={"type": "json_object"},
+                messages=[{"role": "user", "content":
+                           'For a math lesson return only JSON with integer field answer for 6 times 7.'}],
+            )
+            import json
+            data = json.loads(response.choices[0].message.content)
+            return "ok" if data == {"answer": 42} else "invalid_answer"
+    except openai.APIStatusError as exc:
+        return f"http_{exc.status_code}"
+    except Exception:
+        return "unavailable"
+
+
+async def _scout():
+    from app.api.opportunities import daily_scout, _connection
+    await daily_scout()
+    async with _connection() as conn:
+        n = await conn.fetchval("""SELECT COALESCE(SUM(jsonb_array_length(hits)),0)
+            FROM opportunity_digest WHERE checked > now() - interval '24 hours'""")
+    return "ok" if n else "no_recent_leads"
+
+
+async def _nightly():
+    from app.jobs.seed_thin_tracks import seed_thin_tracks
+    count = await seed_thin_tracks()
+    return "ok" if count else "no_matches"
+
+
+async def _check(name, fn, timeout=40):
+    try:
+        status = await asyncio.wait_for(fn(), timeout)
+    except asyncio.TimeoutError:
+        status = "timeout"
+    except Exception:
+        status = "failed"
+    logger.info("[LaunchCheck] %s=%s", name, status)
+    return status
+
+
+async def run_launch_probe():
+    if not enabled():
+        return
+    from app.api import classrooms as api
+    from app.config import get_db_conn
+    from app.main import health_truth
+    from app.services.embeddings import check_embedding_health
+
+    async def embeddings():
+        return (await check_embedding_health())["reason"]
+
+    async def truth():
+        return (await health_truth())["status"]
+
+    async def schema():
+        conn = await get_db_conn()
+        try:
+            await conn.fetch('SELECT id, "parentId", "gradeLevel", interests FROM "User" LIMIT 0')
+            await conn.fetch("SELECT student_id, lesson_id FROM student_journal LIMIT 0")
+            return "ok"
+        finally:
+            await conn.close()
+
+    async def research():
+        if await _check("embedding", embeddings) != "available":
+            logger.warning("[LaunchCheck] retrieval_and_nightly=blocked_by_embedding")
+            return
+        await _check("retrieval", truth)
+        await _check("nightly_replay", _nightly, 480)
+
+    needed = ("POSTGRES_DSN", "OPENAI_API_KEY", "GEMINI_API_KEY", "UPSTASH_REDIS_REST_URL",
+              "UPSTASH_REDIS_REST_TOKEN", "CORS_ORIGINS")
+    flags = ("CONTENT_FILTER_ENABLED", "STRUCTURED_LOGGING", "SEED_SCHEDULER_ENABLED")
+    missing = [key for key in needed if not os.getenv(key, "").strip()]
+    missing += [key for key in flags if os.getenv(key, "").lower() not in {"1", "true", "yes"}]
+    if os.getenv("CONTENT_FILTER_MIN_AGE_FOR_CIA_OPS") != "18":
+        missing.append("CONTENT_FILTER_MIN_AGE_FOR_CIA_OPS")
+    logger.info("[LaunchCheck] settings_missing_or_unconfirmed=%s", ",".join(missing) or "none")
+    await asyncio.gather(
+        _check("schema", schema),
+        research(),
+        _check("gemini", lambda: _chat(api.GEMINI_API_KEY or api.GOOGLE_API_KEY,
+                                      api.GEMINI_BASE_URL, api.GEMINI_MODEL)),
+        _check("openai", lambda: _chat(api.OPENAI_API_KEY, "https://api.openai.com/v1", "gpt-4o-mini")),
+        _check("daily_scout", _scout, 480),
+    )
+    logger.info("[LaunchCheck] finished")
