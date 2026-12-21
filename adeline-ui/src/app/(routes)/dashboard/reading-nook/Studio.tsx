@@ -28,7 +28,13 @@ export default function Studio({book}:{book:Book}){
     }catch(e){warn(e instanceof Error?e.message:'Export failed')}finally{status('')}
   }
   const dialog=useRef<HTMLDialogElement>(null)
-  const [brief,setBrief]=useState(defaults)
+  const [brief,setBrief]=useState<Brief>(()=>book.id.startsWith('little-just-so-')?{
+    ...defaults,age:'Ages 1–3',mode:'Short picture book retelling',count:12,trim:'8in 8in',
+    credit:'Little Just So Stories · Dear Adeline Classics',
+    style:'Hand-painted watercolor on warm white paper, soft washes and generous white space.'+
+      (book.id==='little-just-so-4'?' Round lavender-gray baby elephant, oversized peach-pink ears, gentle expression. Clearly visible rounded stubby nose until it stretches into a trunk.':''),
+    notes:'Aim for 260 words across 12 two-page spreads. Gentle humor, repetition, sound play and a satisfying ending. Keep peril gentle. No hitting or racial stereotypes.'
+  }:defaults)
   const [plan,setPlan]=useState<Plan>()
   const [password,setPassword]=useState('')
   const [busy,status]=useState('')
