@@ -79,8 +79,8 @@ async def test_teen_query_sees_justice_docs():
 
 
 @pytest.mark.asyncio
-async def test_no_age_means_no_filtering():
-    """If age=None, all documents returned (no filtering)."""
+async def test_no_age_blocks_sensitive_research():
+    """Missing ages still receive age filtering."""
     with patch('app.tools.researcher._embed', new_callable=AsyncMock, return_value=[0.1]*1536) as _mock_embed, \
          patch('app.tools.researcher.hippocampus.similarity_search', new_callable=AsyncMock) as mock_hippo:
 
@@ -101,12 +101,10 @@ async def test_no_age_means_no_filtering():
         results = await search_witnesses(
             query="CIA operations",
             track="JUSTICE_CHANGEMAKING",
-            student_age=None,  # No filtering
+            student_age=None,
         )
 
-        # All documents returned when age=None
-        assert len(results) == 1
-        assert 'assassination' in results[0]['source_title'].lower()
+        assert results == []
 
 
 @pytest.mark.asyncio
