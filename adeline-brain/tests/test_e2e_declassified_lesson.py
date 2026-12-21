@@ -106,6 +106,12 @@ async def test_e2e_justice_lesson_with_fbi_vault_sources():
             query="government surveillance and civil rights violations",
             track="JUSTICE_CHANGEMAKING",
         )
+        assert results == []  # Neither sensitive source is suitable for an unknown age.
+        results = await search_witnesses(
+            query="government surveillance and civil rights violations",
+            track="JUSTICE_CHANGEMAKING",
+            student_age=18,
+        )
 
         # Both verified
         assert len(results) == 2
