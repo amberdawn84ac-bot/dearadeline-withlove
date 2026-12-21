@@ -544,3 +544,49 @@ async def test_study_invitation_and_moderation(monkeypatch):
     finally:
         await config.close_db_pool()
         await redis.aclose()
+
+
+@pytest.mark.asyncio
+async def test_unit_map(monkeypatch):
+    from app.api import unit_maps as units
+    redis = disposable_redis()
+    monkeypatch.setattr(units, "_ready", False)
+    monkeypatch.setattr(units, "enforce_rate_limit", AsyncMock())
+    learner = str(uuid4())
+    try:
+        conn = await config.get_db_conn()
+        try:
+            await conn.execute('INSERT INTO "User"(id,name,email,role) VALUES ($1,$1,$2,$3)', learner, learner+"@example.org", "STUDENT")
+        finally:
+            await conn.close()
+        async with AsyncClient(transport=ASGITransport(app=production_app), base_url="http://test",
+                               headers={"Authorization": "Bearer "+token(learner)}) as client:
+            root = "/brain/unit-maps"
+            nodes = (await client.post(root+"/outline", json={"topic":"Energy"})).json()["nodes"]
+            assert len(nodes) == 31
+            assert all(0 < n < i for i, node in enumerate(nodes, 1) for n in node["needs"])
+            subject = dict(topic="Energy", level="1,6,11", track="CREATION_SCIENCE")
+            grades = ["1","6","11"]
+            request = dict(subject=subject, focus=nodes[0], grades=grades, depth="One week", options=[])
+            lanes = [units.Lane(grade=g, check="What feels warm?", teach="Rub your hands together and notice how the temperature changes.",
+                                task="Investigate warmth for grade "+g, hint="Compare before and after.", proof="Describe the change.") for g in grades]
+            guide = units.Guide(opening="Can moving hands get warmer?", materials=[], steps=["Rub","Observe"],
+                                lanes=lanes[:2], together="Share what you felt.")
+            monkeypatch.setattr(units, "generate_json", AsyncMock(return_value=guide))
+            assert (await client.post(root+"/guide",json=request)).status_code == 502
+            guide.lanes = lanes
+            assert (await client.post(root+"/guide",json=request)).status_code == 200
+            path = root+"/new-"+learner
+            unit = dict(request=subject, revision=0, depth="One week", options=[],
+                        parts=[dict(nodes[0], key="first", selected=True, guide=guide.model_dump()),
+                               dict(nodes[1], key="second", selected=False, needs_keys=["first"])])
+            assert (await client.put(path,json=unit)).json()["revision"] == 1
+            assert (await client.put(path,json=unit)).status_code == 409
+            saved = (await client.get(path)).json()
+            assert not saved["parts"][1]["selected"]
+            assert (await client.put(path,json=saved)).json()["revision"] == 2
+            assert (await client.get(root)).json()[0]["count"] == 2
+            assert (await client.get(path,headers={"Authorization":"Bearer "+token(str(uuid4()))})).json() is None
+    finally:
+        await config.close_db_pool()
+        await redis.aclose()
