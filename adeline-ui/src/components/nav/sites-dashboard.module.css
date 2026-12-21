@@ -51,7 +51,14 @@
 .dailyBread strong { display:block; color:var(--coral); font:700 14px var(--font-kalam),cursive; }
 .dailyBread em { display:block; color:var(--forest); font-size:13px; font-style:normal; font-weight:800; line-height:1.45; }
 .content { min-width:0; }
-.todayWorkspace { display:grid; gap:24px; }
+.todayWorkspace { display:grid; grid-template-columns:minmax(0,1fr); min-width:0; gap:24px; overflow-wrap:anywhere; }
+.todayWorkspace > * { min-width:0; }
+@media(max-width:620px){
+  .todayWorkspace :is(input,select,textarea) { font-size:16px; max-width:100%; }
+  .todayWorkspace :is(button,summary) { min-height:44px; }
+  .todayWorkspace form > label { min-width:0; flex-basis:100%; }
+  .todayWorkspace form > button { width:100%; }
+}
 .todayTitle p { margin:0; color:var(--coral); font:700 16px var(--font-kalam),cursive; }
 .todayTitle h1 { margin:0; color:var(--forest); font:400 clamp(36px,5vw,52px)/1 var(--font-emilys-candy),'Emilys Candy',cursive; }
 .todayTitle span { display:block; margin-top:9px; color:var(--muted); font-size:13px; }

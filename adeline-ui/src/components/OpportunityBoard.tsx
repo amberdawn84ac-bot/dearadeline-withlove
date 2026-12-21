@@ -72,13 +72,16 @@ function calendar(p:Plan) {
 export default function OpportunityBoard({ family=false, storageKey='', children }: {
   family?:boolean; storageKey?:string; children?:(save:(item:Opportunity)=>ReactNode)=>ReactNode;
 }) {
+  const latest = useRef(0);
   const [profiles,setProfiles] = useState<Profile[]>([]);
   const [message,setMessage] = useState('');
   const [busy,setBusy] = useState(false);
   const [tab,setTab] = useState(family ? 'Applications' : 'Discover');
   const lock = useRef(false);
   const refresh = useCallback(async () => {
+    const version = ++latest.current;
     let data:Profile[] = await request(family);
+    if (version !== latest.current) return;
     if (!family && storageKey && data[0] && 'scout:v1:'+data[0].owner === storageKey) {
       let raw:string|null = null;
       try { raw = localStorage.getItem(storageKey); } catch { /* Account sync works without local storage. */ }
@@ -98,7 +101,7 @@ export default function OpportunityBoard({ family=false, storageKey='', children
         } catch { setMessage('Some browser saves could not be imported. They remain on this device.'); }
       }
     }
-    setProfiles(data);
+    if (version === latest.current) setProfiles(data);
   },[family,storageKey]);
   useEffect(()=>{
     const run = () => { if (!lock.current) void refresh().catch(e=>setMessage(e.message)); };
@@ -142,7 +145,7 @@ export default function OpportunityBoard({ family=false, storageKey='', children
       <p role="status" className="sticky top-2 z-10 rounded-lg bg-[#fff4df] text-sm">{busy?'Saving…':message}</p>
       {tab==='Applications' && <>
         {!entries.length && <p>Save a listing to plan deadlines, prerequisites and coursework.</p>}
-        {entries.map(({person,p})=><Editor key={p.owner+p.item.url+':'+p.revision} initial={p} person={person} busy={busy} change={change}/>)}
+        {entries.map(({person,p})=><Editor key={p.owner+p.item.url} initial={p} person={person} busy={busy} change={change}/>)}
       </>}
       {tab==='Daily picks' && <>
         <p className="text-sm">Daily searches use state, grade and topics drawn from interests. Check rules and dates at the source.</p>
@@ -209,14 +212,21 @@ function Editor({initial,person,busy,change}:{initial:Plan;person:Profile;busy:b
   const wait=Math.max(0,(p.min_grade??0)-person.grade,p.age==null?0:(p.min_age??0)-p.age);
   const past=p.max_grade!=null && person.grade>p.max_grade;
   const future=p.max_grade!=null && person.grade+wait>p.max_grade;
+  const conflict = p.revision !== initial.revision;
+  useEffect(()=>{
+    if (!conflict) return;
+    const fields = ['stage','rules','due','venue','age','min_age','min_grade','max_grade','decision','project','evidence'] as const;
+    if (fields.every(k=>initial[k]===p[k]) && initial.requirements?.join('\n')===skills && JSON.stringify(initial.done)===JSON.stringify(p.done)) set(initial);
+  },[conflict,initial,p,skills]);
   const save=(action='save')=>void change({...p,requirements,done},action);
   const assessment=p.assessment;
   const cutoff=p.due?days(p.due):null;
-  return <details className="my-3 rounded-2xl border border-[#e2dccb] bg-white p-4 text-sm">
+  return <details className="my-3 min-w-0 [overflow-wrap:anywhere] rounded-2xl border border-[#e2dccb] bg-white p-4 text-sm">
     <summary className="cursor-pointer"><strong>{person.name} · {initial.item.title}</strong>
       <span className="mt-1 block">{initial.stage} · {countdown(initial)} · {initial.decision==='Unchecked'?'Needs review':'Parent review · '+initial.decision+' '+initial.reviewed}</span>
     </summary>
     <div className="mt-3 space-y-3">
+      {conflict && <p role="alert">A newer version is available. Copy any unsaved notes before reloading. <button className={button} onClick={()=>{set(initial);setSkills((initial.requirements||[]).join('\n'));}}>Load saved version</button></p>}
       <a className="font-bold underline" href={initial.item.url} target="_blank" rel="noreferrer">Check organizer rules at {new URL(initial.item.url).hostname} ↗</a>
       <p>Confirm homeschool eligibility, dates, fees, residency and age cutoffs. {p.item.deadline && 'Search snippet suggests '+p.item.deadline+'.'}</p>
       <div className="grid gap-3 sm:grid-cols-2">
