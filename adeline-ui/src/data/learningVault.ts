@@ -50,8 +50,9 @@ export interface LibraryBook {
 }
 
 export const CURATED_PUBLIC_DOMAIN_BOOKS: LibraryBook[] = [
-  { id:'childrens-gardening', title:"The Children's Book of Gardening", author:'Mrs. Alfred Sidgwick and Mrs. Paynter', year:1909, description:'A practical gardening book written for young readers, with period illustrations and hands-on growing advice.', subjects:['Gardening','Botany','Homesteading'], gradeBands:['6-8','9-12'], publicDomainUS:true, sourceUrl:'https://www.gutenberg.org/ebooks/47616', readingUrl:'https://www.gutenberg.org/cache/epub/47616/pg47616-images.html', coverEmoji:'🌱', notes:'Candidate for a Dear Adeline restored/reillustrated edition.' },
-  { id:'plants-and-their-children', title:'Plants and Their Children', author:'Frances Theodora Parsons', year:1896, description:'A child-friendly introduction to plant life that can be paired with modern field observations.', subjects:['Botany','Nature Study','Science'], gradeBands:['3-5','6-8'], publicDomainUS:true, sourceUrl:'https://www.gutenberg.org/ebooks/71942', readingUrl:'https://www.gutenberg.org/cache/epub/71942/pg71942-images.html', coverEmoji:'🌿', notes:'Excellent reillustration candidate with modern science annotations.' },
+  { id:'just-so-stories', title:'Just So Stories', author:'Rudyard Kipling', year:1902, description:'Twelve playful tales about how the elephant got his trunk, the camel got his hump and more.', subjects:['Literature','Storytelling'], gradeBands:['K-2','3-5'], publicDomainUS:true, sourceUrl:'https://www.gutenberg.org/ebooks/2781', readingUrl:'https://www.gutenberg.org/cache/epub/2781/pg2781-images.html', coverEmoji:'🐘' },
+  { id:'childrens-gardening', title:"The Children's Book of Gardening", author:'Mrs. Alfred Sidgwick and Mrs. Paynter', year:1909, description:'A practical gardening book written for young readers, with period illustrations and hands-on growing advice.', subjects:['Gardening','Botany','Homesteading'], gradeBands:['6-8','9-12'], publicDomainUS:true, sourceUrl:'https://www.gutenberg.org/ebooks/47616', readingUrl:'https://www.gutenberg.org/cache/epub/47616/pg47616-images.html', coverEmoji:'🌱' },
+  { id:'plants-and-their-children', title:'Plants and Their Children', author:'Frances Theodora Parsons', year:1896, description:'A child-friendly introduction to plant life that can be paired with modern field observations.', subjects:['Botany','Nature Study','Science'], gradeBands:['3-5','6-8'], publicDomainUS:true, sourceUrl:'https://www.gutenberg.org/ebooks/71942', readingUrl:'https://www.gutenberg.org/cache/epub/71942/pg71942-images.html', coverEmoji:'🌿' },
   { id:'book-of-herbs', title:'The Book of Herbs', author:'Rosalind Northcote', year:1903, description:'Historic gardening and herb lore, useful for comparing historical practice with modern botany and evidence.', subjects:['Herbs','Gardening','History of Medicine'], gradeBands:['6-8','9-12'], publicDomainUS:true, sourceUrl:'https://www.gutenberg.org/ebooks/60050', readingUrl:'https://www.gutenberg.org/cache/epub/60050/pg60050-images.html', coverEmoji:'🌿', notes:'Historic health claims must be labeled as historical, not current guidance.' },
   { id:'manual-of-gardening', title:'Manual of Gardening', author:'L. H. Bailey', year:1910, description:'A broad practical guide to home grounds, flowers, fruits, and vegetables.', subjects:['Gardening','Horticulture','Homesteading'], gradeBands:['6-8','9-12'], publicDomainUS:true, sourceUrl:'https://www.gutenberg.org/ebooks/9550', readingUrl:'https://www.gutenberg.org/cache/epub/9550/pg9550-images.html', coverEmoji:'🪴', notes:'Useful for compare-then-and-now gardening missions.' },
   { id:'childs-history-world', title:"A Child's History of the World", author:'V. M. Hillyer', year:1924, description:'An older narrative history that can be used critically, annotated, corrected, and compared with primary sources.', subjects:['World History','Historiography','English'], gradeBands:['6-8'], publicDomainUS:true, sourceUrl:'https://www.gutenberg.org/ebooks/67149', readingUrl:'https://www.gutenberg.org/cache/epub/67149/pg67149-images.html', coverEmoji:'🌍', notes:'Useful partly because students can identify outdated assumptions, omissions, and framing.' },
@@ -71,36 +72,3 @@ export const OKLAHOMA_HISTORY_PROJECT = {
   ],
 };
 
-const kiplingTitles = [
-  "How the Whale Got His Throat",
-  "How the Camel Got His Hump",
-  "How the Rhinoceros Got His Skin",
-  "How the Leopard Got His Spots",
-  "The Elephant’s Child",
-  "The Sing-Song of Old Man Kangaroo",
-  "The Beginning of the Armadillos",
-  "How the First Letter Was Written",
-  "How the Alphabet Was Made",
-  "The Crab That Played with the Sea",
-  "The Cat That Walked by Himself",
-  "The Butterfly That Stamped"
-]
-
-export const LITTLE_JUST_SO = [4,0,1,2,3,5,6,7,8,9,10,11].map(i=>({
-  id:'little-just-so-'+i,
-  title:kiplingTitles[i],
-  editionTitle:i===4?'How the Elephant Got His Trunk':kiplingTitles[i],
-  author:'Rudyard Kipling',
-  sourceUrl:'https://www.gutenberg.org/ebooks/2781',
-  coverEmoji:['🐋','🐪','🦏','🐆','🐘','🦘','🐾','✉️','🔤','🦀','🐈','🦋'][i]
-}))
-
-export function extractStory(body:string,title:string){
-  const lines=body.split('\n')
-  // The contents list repeats all twelve headings before the stories.
-  const headings=lines.map(line=>line.trim().replaceAll("'",'’'))
-  const starts=kiplingTitles.map(t=>headings.lastIndexOf(t.toUpperCase()))
-  const i=kiplingTitles.indexOf(title)
-  if(i<0||starts.some((n,j)=>n<0||(j>0&&n<=starts[j-1])))return ''
-  return lines.slice(starts[i]+1,starts[i+1]).join('\n').trim()
-}
