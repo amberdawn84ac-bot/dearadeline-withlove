@@ -403,3 +403,81 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
     finally:
         await config.close_db_pool()
         await redis.aclose()
+
+
+@pytest.mark.asyncio
+async def test_four_day_household_work_and_review(monkeypatch):
+    """Replay four lesson days in disposable stores. Teacher responses are deterministic."""
+    redis = disposable_redis()
+    stem = uuid4().hex
+    parent = f"week-parent-{stem}"
+    ages = [(11, 5), (13, 7), (14, 9), (16, 11)]
+    children = [f"week-{age}-{stem}" for age, _ in ages]
+    skill = f"depth-{stem}"
+    base = estuary_classroom()
+    scene = next(s for s in base.scenes if s.portfolio_title)
+    work = [
+        ("I only recorded one sample and have no comparison yet.", "needs_review"),
+        ("Salt water rises because salt makes it lighter than fresh water.", "developing"),
+        ("Would evaporation change the density before the tide returns?", "needs_review"),
+        ("I compared equal volumes at two depths, controlled temperature and replicated the measurements. "
+         "Greater mass at depth indicates denser water below.", "demonstrated"),
+    ]
+
+    async def review(policy, schema, context):
+        quote = context["learner_work"]["text"]
+        return schema.model_validate({"findings": [{
+            "skill_id": skill, "result": dict(work)[quote], "confidence": 0.95,
+            "evidence_quote": quote, "reasoning": "Check the density claim against paired depth observations.",
+            "next_step": "Measure equal volumes at two depths and compare their masses.",
+        }]})
+
+    for module in (canonical_store, rate_limit, redis_client):
+        monkeypatch.setattr(module, "redis_client", redis)
+    monkeypatch.setattr(classrooms, "generate_json", review)
+    try:
+        conn = await config.get_db_conn()
+        try:
+            await conn.execute(
+                'INSERT INTO "User"(id,name,email,role) VALUES ($1,$1,$2,\'PARENT\')',
+                parent, f"{parent}@example.test")
+            for child, (_, grade) in zip(children, ages):
+                await conn.execute(
+                    'INSERT INTO "User"(id,name,email,role,"parentId","gradeLevel") VALUES ($1,$1,$2,\'STUDENT\',$3,$4)',
+                    child, f"{child}@example.test", parent, str(grade))
+            await conn.execute(
+                'INSERT INTO "CurriculumConcept"(id,title,description,track,difficulty) '
+                "VALUES ($1,'Sampling','Compare two depths','CREATION_SCIENCE','EMERGING')", skill)
+        finally:
+            await conn.close()
+
+        for day, (answer, expected) in enumerate(work, 1):
+            for i, (age, grade) in enumerate(ages):
+                child = children[i]
+                key = f"{stem}-{day}-{age}"
+                request = {"topic": f"Estuary field study day {day} {stem}", "targets": [skill],
+                           "track": "CREATION_SCIENCE", "level": f"Age {age}, grade {grade}"}
+                slug = classrooms.classroom_slug(classrooms.ClassroomRequest(**request), child)
+                await canonical_store.canonical_store.save(slug, {
+                    "id": slug, "topic": request["topic"], "title": base.blueprint.title,
+                    "track": request["track"], "oas_standards": [], "researcher_activated": False,
+                    "agent_name": "CI seed", "blocks": [{"metadata": {
+                        "classroom": base.model_dump(), "source_context": [ESTUARY_SOURCE]}}],
+                })
+                async with AsyncClient(transport=ASGITransport(app=production_app), base_url="http://test",
+                                       headers={"Authorization": f"Bearer {token(child)}"}) as client:
+                    path = f"/brain/classroom/{child}/{key}"
+                    assert checked(await client.post(path, json=request))["phase"] == "ready"
+                    other = {"Authorization": f"Bearer {token(children[(i+1) % 4])}"}
+                    assert (await client.get(path, headers=other)).status_code == 403
+                    submission = {"scene_id": scene.id, "text": answer, "submission_key": key}
+                    assert checked(await client.post(path + "/responses", json=submission))["saved"]
+                    result = checked(await client.post(path + "/assessment", json={"submission_key": key}))
+                    assert result["findings"][0]["result"] == expected
+                    portfolio = checked(await client.get(f"/brain/journal/portfolio/{child}"))
+                    assert len(portfolio["items"]) == day
+                    assert {it["reflection"] for it in portfolio["items"]} == {x[0] for x in work[:day]}
+                    assert checked(await client.get(f"/brain/credits/{child}"))["approvedCourses"] == []
+    finally:
+        await config.close_db_pool()
+        await redis.aclose()
