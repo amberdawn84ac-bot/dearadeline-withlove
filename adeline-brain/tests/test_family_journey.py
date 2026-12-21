@@ -478,6 +478,14 @@ async def test_four_day_household_work_and_review(monkeypatch):
                     assert len(portfolio["items"]) == day
                     assert {it["reflection"] for it in portfolio["items"]} == {x[0] for x in work[:day]}
                     assert checked(await client.get(f"/brain/credits/{child}"))["approvedCourses"] == []
+
+            async with AsyncClient(transport=ASGITransport(app=production_app), base_url="http://test",
+                                   headers={"Authorization": f"Bearer {token(parent)}"}) as family:
+                dashboard = checked(await family.get("/brain/api/parent/dashboard"))
+                assert {s["student_id"] for s in dashboard["students"]} == set(children)
+                assert dashboard["family_total_credits"] == 0
+                assert (await family.get("/brain/api/parent/dashboard", headers={
+                    "Authorization": f"Bearer {token(children[0])}"})).status_code == 403
     finally:
         await config.close_db_pool()
         await redis.aclose()
