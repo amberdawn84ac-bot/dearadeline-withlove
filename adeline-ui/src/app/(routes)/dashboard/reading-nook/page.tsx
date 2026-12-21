@@ -7,7 +7,7 @@ import Studio from './Studio';
 import Bookshelf from '@/components/reading-nook/Bookshelf';
 import { AddBookDialog } from '@/components/reading-nook/AddBookDialog';
 import { useStudent } from '@/lib/useStudent';
-import { CURATED_PUBLIC_DOMAIN_BOOKS } from '@/data/learningVault';
+import { LITTLE_JUST_SO, CURATED_PUBLIC_DOMAIN_BOOKS } from '@/data/learningVault';
 import { addBook } from '@/lib/brain-client';
 import { startReading } from '@/lib/bookshelf-client';
 
@@ -66,10 +66,21 @@ export default function ReadingNookPage() {
           <div className="flex items-center gap-2 mb-4">
             <Palette className="w-5 h-5 text-[#BD6809]" />
             <div>
-              <h2 className="font-black text-xl text-[#2F4731]">Dear Adeline Classics candidates</h2>
-              <p className="text-xs text-[#2F4731]/55">Verified public-domain editions selected for restoration, annotations, new illustrations, and mission connections.</p>
+              <h2 className="font-black text-xl text-[#2F4731]">Little Just So Stories</h2>
+              <p className="text-xs text-[#2F4731]/55">Dear Adeline Classics · 12 individual stories by Rudyard Kipling</p>
             </div>
           </div>
+          <div className="grid gap-3 sm:grid-cols-2 mb-8">
+            {LITTLE_JUST_SO.map((story,i)=>(
+              <article key={story.id} className={i===0?'sm:col-span-2 rounded-2xl bg-[#2F4731] text-white p-6':'rounded-2xl bg-[#F5F0E8] text-[#2F4731] p-4'}>
+                {i===0&&<p className="text-xs uppercase tracking-widest text-[#F3CF85]">Book one · Ages 1–3</p>}
+                <h3 className="font-serif text-xl">{story.coverEmoji} {story.editionTitle}</h3>
+                {i===0&&<p className="text-sm my-2">Adapted from The Elephant’s Child · 12 watercolor spreads</p>}
+                <div className="inline-block bg-white rounded-xl px-4 pb-3 mt-2 text-[#2F4731]"><Studio book={story}/></div>
+              </article>
+            ))}
+          </div>
+          <h2 className="font-black text-xl text-[#2F4731] mb-4">Other Classics candidates</h2>
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
             {CURATED_PUBLIC_DOMAIN_BOOKS.map((book) => (
               <article key={book.id} className="rounded-2xl border-2 border-[#E7DAC3] bg-white p-4 flex flex-col">
