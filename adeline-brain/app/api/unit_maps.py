@@ -2,6 +2,7 @@
 import asyncio
 import json
 import re
+from uuid import uuid5, NAMESPACE_URL
 from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -151,6 +152,7 @@ async def guide(body: GuideRequest, uid: str = Depends(get_current_user_id)):
 
 
 class Part(Node):
+    target: str = Field(default="", max_length=200)
     guide: Guide | None = None
     key: str = Field(pattern=r"^[a-zA-Z0-9-]{1,64}$")
     selected: bool
@@ -228,3 +230,72 @@ async def save(item: str, unit: Unit, uid: str = Depends(get_current_user_id)):
         if not rev:
             raise HTTPException(409, "This map changed on another device. Reload before saving.")
         return {"revision": rev}
+
+
+
+@router.get("/family/children")
+async def children(uid: str = Depends(get_current_user_id)):
+    async with database() as conn:
+        return [dict(row) for row in await conn.fetch("""
+            SELECT c.id,c.name,c."gradeLevel" AS grade FROM "User" c
+            JOIN "User" p ON c."parentId"=p.id
+            WHERE p.id=$1 AND p.role='PARENT' AND c.role='STUDENT' ORDER BY c.name""", uid)]
+
+
+@router.get("/skills/search")
+async def skills(q: str, uid: str = Depends(get_current_user_id)):
+    if not 2 <= len(q.strip()) <= 100:
+        return []
+    async with database() as conn:
+        return [dict(row) for row in await conn.fetch("""
+            SELECT * FROM (SELECT id,title FROM "CurriculumConcept"
+            UNION ALL SELECT code AS id,description AS title FROM "OASStandard") t
+            WHERE strpos(lower(title),lower($1))>0 OR strpos(lower(id),lower($1))>0
+            ORDER BY length(title),id LIMIT 25""", q.strip())]
+
+
+class Assignment(BaseModel):
+    child: str
+    grade: str
+    revision: int
+
+
+@router.post("/{item}/assign/{key}")
+async def assign(item: str, key: str, body: Assignment, uid: str = Depends(get_current_user_id)):
+    from app.services.learning_loop import known_skills
+
+    async with database() as conn, conn.transaction():
+        allowed = await conn.fetchval("""
+            SELECT c.id FROM "User" c JOIN "User" p ON c."parentId"=p.id
+            WHERE p.id=$1 AND p.role='PARENT' AND c.role='STUDENT' AND c.id=$2 FOR SHARE""", uid, body.child)
+        if not allowed:
+            raise HTTPException(403, "Choose a learner in your household.")
+        data = await conn.fetchval("""
+            SELECT data FROM family_unit_maps WHERE owner=$1 AND item=$2 AND rev=$3 FOR SHARE""",
+                                   uid, item, body.revision)
+        if not data:
+            raise HTTPException(409, "Reload the saved map before assigning.")
+        unit = Unit.model_validate_json(data)
+        part = next((x for x in unit.parts if x.key == key), None)
+        if not part or not part.guide:
+            raise HTTPException(422, "Prepare a shared guide first.")
+        lanes = [x for x in part.guide.lanes if x.grade == body.grade]
+        if len(lanes) != 1:
+            raise HTTPException(422, "Select a prepared grade.")
+        if part.target and not await known_skills(conn, [part.target]):
+            raise HTTPException(422, "Choose a listed curriculum skill.")
+        part.guide.lanes = lanes
+        part.lesson = part.parent = ""
+        part.needs = []
+        part.needs_keys = []
+        part.complete = False
+        part.selected = True
+        unit.parts = [part]
+        unit.revision = 0
+        unit.request = ClassroomRequest(topic=unit.request.topic, track=unit.request.track,
+                                        level=body.grade, materials=unit.request.materials)
+        dest = "new-" + str(uuid5(NAMESPACE_URL, json.dumps([uid, item, key, body.child])))
+        inserted = await conn.fetchval("""
+            INSERT INTO family_unit_maps(owner,item,data) VALUES($1,$2,$3::jsonb)
+            ON CONFLICT DO NOTHING RETURNING item""", body.child, dest, unit.model_dump_json())
+        return {"created": bool(inserted)}

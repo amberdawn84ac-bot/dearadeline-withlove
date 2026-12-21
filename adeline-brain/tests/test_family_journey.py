@@ -586,6 +586,34 @@ async def test_unit_map(monkeypatch):
             assert not saved["parts"][1]["selected"]
             assert (await client.put(path,json=saved)).json()["revision"] == 2
             assert (await client.get(root)).json()[0]["count"] == 2
+            parent, child, skill = (str(uuid4()) for _ in range(3))
+            conn = await config.get_db_conn()
+            try:
+                await conn.execute('INSERT INTO "User"(id,name,email,role) VALUES ($1,$1,$2,$3)', parent, parent+"@example.org", "PARENT")
+                await conn.execute('INSERT INTO "User"(id,name,email,role,"parentId") VALUES ($1,$1,$2,$3,$4)',
+                                   child, child+"@example.org", "STUDENT", parent)
+                await conn.execute('INSERT INTO "CurriculumConcept"(id,title,description,track,difficulty) '
+                                   "VALUES ($1,'Heat transfer','Heat transfer','CREATION_SCIENCE','EMERGING')", skill)
+            finally:
+                await conn.close()
+            adult = {"Authorization":"Bearer "+token(parent)}
+            kid = {"Authorization":"Bearer "+token(child)}
+            assert (await client.get(root+"/skills/search",params={"q":skill})).json()[0]["id"] == skill
+            assert (await client.get(root+"/family/children",headers=adult)).json()[0]["id"] == child
+            unit["parts"][0].update(target=skill, complete=True, lesson="new-old")
+            assert (await client.put(path,json=unit,headers=adult)).status_code == 200
+            route = path+"/assign/first"
+            payload = dict(child=child,grade="6",revision=1)
+            assert (await client.post(route,json=payload)).status_code == 403
+            assert (await client.post(route,json=dict(payload,child=learner),headers=adult)).status_code == 403
+            assert (await client.post(route,json=payload,headers=adult)).json()["created"]
+            assert not (await client.post(route,json=payload,headers=adult)).json()["created"]
+            assigned = (await client.get(root,headers=kid)).json()[0]["item"]
+            copy = (await client.get(root+"/"+assigned,headers=kid)).json()
+            assert copy["request"]["level"] == "6" and len(copy["parts"]) == 1
+            part = copy["parts"][0]
+            assert part["target"] == skill and not part["lesson"] and not part["complete"]
+            assert [x["grade"] for x in part["guide"]["lanes"]] == ["6"]
             assert (await client.get(path,headers={"Authorization":"Bearer "+token(str(uuid4()))})).json() is None
     finally:
         await config.close_db_pool()
