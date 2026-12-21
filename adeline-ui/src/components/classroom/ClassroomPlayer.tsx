@@ -1,4 +1,5 @@
 'use client';
+import StudyGroup from '@/components/classroom/StudyGroup';
 
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -253,6 +254,7 @@ export default function ClassroomPlayer({ state, studentId, itemId, grade }: { s
   const narrationFinished = narrationIndex >= scene.actions.length;
   return <main className="mx-auto max-w-6xl space-y-6 text-[#183d32]">
     <header className="rounded-3xl bg-[#183d32] p-7 text-[#fff9ec] md:p-10"><h1 className="text-3xl md:text-4xl">{classroom.blueprint.title}</h1><p className="mt-3 max-w-3xl text-lg">{classroom.blueprint.essential_question}</p></header>
+    <StudyGroup item={itemId} />
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
       <article className="min-w-0 space-y-6 rounded-3xl border border-[#d9cfbc] bg-[#fffdf7] p-6 md:p-9">
         <div>
