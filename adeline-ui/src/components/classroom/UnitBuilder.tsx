@@ -1,4 +1,6 @@
 'use client';
+import {supabase} from '@/lib/supabase';
+import {TRACKS,type ClassroomTrack} from '@/lib/classroom-client';
 import Link from 'next/link';
 import {useEffect,useState} from 'react';
 import {listSavedClassroomWork,type SavedClassroomRecord,prepareClassroom,type ClassroomRequest} from '@/lib/classroom-client';
@@ -15,8 +17,14 @@ const field='w-full min-w-0 rounded-xl border bg-white p-3 text-base';
 const uuid=()=>crypto.randomUUID();
 const path=(key:string)=>'/dashboard/lesson/'+encodeURIComponent(key);
 
-export async function unitApi<T>(route:string,body?:unknown,method=body?'POST':'GET'):Promise<T>{
-  const response=await fetch('/brain/unit-maps'+route,{method,cache:'no-store',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+export async function unitApi<T>(route:string,body?:unknown,method=body?'POST':'GET',parent=false):Promise<T>{
+  const headers=new Headers({'Content-Type':'application/json'});
+  if(parent){
+    const token=(await supabase.auth.getSession()).data.session?.access_token;
+    if(!token)throw Error('Sign in as a parent to plan family units.');
+    headers.set('Authorization','Bearer '+token);
+  }
+  const response=await fetch('/brain/unit-maps'+route,{method,cache:'no-store',headers,body:body?JSON.stringify(body):undefined});
   const data=await response.json().catch(()=>null);
   if(!response.ok)throw Error(typeof data?.detail==='string'?data.detail:'Unable to update the unit. Please try again.');
   return data;
@@ -28,14 +36,14 @@ export function UnitShelf(){
   if(error)return <p>Could not load saved units. Refresh to retry.</p>;
   return units.length?<section className="space-y-2"><h2 className="font-serif text-3xl">My units</h2>{units.map(u=><Link className="block rounded-xl border bg-white p-4 [overflow-wrap:anywhere]" key={u.item} href={path(u.item)}>{u.topic} · {u.count} investigations →</Link>)}</section>:null;
 }
-async function outline(topic:string,branch='',parent=''){
-  const {nodes}=await unitApi<{nodes:Topic[]}>('/outline',{topic,branch});
+async function outline(topic:string,branch='',parent='',family=false){
+  const {nodes}=await unitApi<{nodes:Topic[]}>('/outline',{topic,branch},'POST',family);
   const ids=nodes.map(()=>uuid());
   return nodes.map((node,i):Part=>({...node,key:ids[i],needs_keys:node.needs.map(n=>ids[n-1]),parent,selected:!parent,complete:false,lesson:''}));
 }
-export async function makeUnit(request:ClassroomRequest,item:string){
-  const unit:Unit={request,parts:await outline(request.topic),depth:'Comprehensive mastery',revision:0,foundations:true,options:[choices[0],choices[5],choices[6],choices[7]]};
-  unit.revision=(await unitApi<{revision:number}>('/'+item,unit,'PUT')).revision;
+export async function makeUnit(request:ClassroomRequest,item:string,family=false){
+  const unit:Unit={request,parts:await outline(request.topic,'','',family),depth:'Comprehensive mastery',revision:0,foundations:true,options:[choices[0],choices[5],choices[6],choices[7]]};
+  unit.revision=(await unitApi<{revision:number}>('/'+item,unit,'PUT',family)).revision;
   return unit;
 }
 function sequence(unit:Unit){
@@ -51,7 +59,7 @@ function sequence(unit:Unit){
 }
 
 type Child={id:string;name:string;grade:string|null};
-function SkillPicker({part,choose}:{part:Part;choose:(id:string)=>void}){
+function SkillPicker({part,choose,family}:{part:Part;family:boolean;choose:(id:string)=>void}){
   const [q,type]=useState('');
   const [rows,set]=useState<{id:string;title:string}[]>([]);
   const [status,report]=useState('');
@@ -61,12 +69,12 @@ function SkillPicker({part,choose}:{part:Part;choose:(id:string)=>void}){
     let active=true;
     const timer=setTimeout(()=>{
       report('Searching…');
-      unitApi<typeof rows>('/skills/search?q='+encodeURIComponent(q)).then(data=>{
+      unitApi<typeof rows>('/skills/search?q='+encodeURIComponent(q),undefined,'GET',family).then(data=>{
         if(active){set(data);report(data.length?'':'No matches. Try a shorter phrase.');}
       }).catch(()=>{if(active)report('Skill search unavailable.');});
     },350);
     return ()=>{active=false;clearTimeout(timer);};
-  },[q]);
+  },[q,family]);
   return <details><summary className="cursor-pointer font-semibold">Review target · {part.target||'Unmapped'}</summary>
     <p>Choose a skill before planning to review independent work against it. Unmapped work can still be saved.</p>
     <input className={field} maxLength={100} aria-label="Search skills" placeholder="Skill or standard code" value={q} onChange={e=>type(e.target.value)}/>
@@ -76,17 +84,17 @@ function SkillPicker({part,choose}:{part:Part;choose:(id:string)=>void}){
   </details>;
 }
 
-export default function UnitBuilder({initial,item,student}:{initial:Unit;item:string;student:string}){
+export default function UnitBuilder({initial,item,student,family=false}:{initial:Unit;family?:boolean;item:string;student:string}){
   const [u,set]=useState(initial);
   const [children,roster]=useState<Child[]>([]);
   const [work,records]=useState<SavedClassroomRecord[]>([]);
   const [warning,warn]=useState('');
   useEffect(()=>{
     let active=true;
-    unitApi<Child[]>('/family/children').then(data=>{if(active)roster(data);}).catch(()=>{if(active)warn('Family list unavailable.');});
-    listSavedClassroomWork(student).then(data=>{if(active)records(data);}).catch(()=>{if(active)warn('Review history unavailable.');});
+    if(family)unitApi<Child[]>('/family/children',undefined,'GET',true).then(data=>{if(active)roster(data);}).catch(()=>{if(active)warn('Family list unavailable.');});
+    if(!family)listSavedClassroomWork(student).then(data=>{if(active)records(data);}).catch(()=>{if(active)warn('Review history unavailable.');});
     return ()=>{active=false;};
-  },[student]);
+  },[student,family]);
   const [note,msg]=useState('');
   const [busy,lock]=useState(false);
   const [extra,edit]=useState('');
@@ -100,7 +108,7 @@ export default function UnitBuilder({initial,item,student}:{initial:Unit;item:st
   const update=(patch:Partial<Unit>)=>{set({...u,...patch});msg('Unsaved changes');};
   const replace=(p:Part,patch:Partial<Part>)=>u.parts.map(x=>x.key===p.key?{...x,...patch}:x);
   async function save(next:Unit){
-    const result=await unitApi<{revision:number}>('/'+item,next,'PUT');
+    const result=await unitApi<{revision:number}>('/'+item,next,'PUT',family);
     const saved={...next,revision:result.revision};
     set(saved);msg('Unit saved');return saved;
   }
@@ -110,7 +118,7 @@ export default function UnitBuilder({initial,item,student}:{initial:Unit;item:st
   }
   async function start(p:Part,guideOnly=false){
     const request={...u.request,level:levels};
-    const guide=p.guide||await unitApi<Guide>('/guide',{subject:request,focus:p,grades,depth:u.depth,options:u.options});
+    const guide=p.guide||await unitApi<Guide>('/guide',{subject:request,focus:p,grades,depth:u.depth,options:u.options},'POST',family);
     if(guideOnly){await save({...u,parts:replace(p,{guide})});return;}
     const lesson=p.lesson||'new-'+uuid();
     await save({...u,parts:replace(p,{guide,lesson})});
@@ -121,7 +129,7 @@ export default function UnitBuilder({initial,item,student}:{initial:Unit;item:st
   }
   const move=(i:number,step:number)=>{const parts=[...u.parts];parts.splice(i+step,0,...parts.splice(i,1));update({parts});};
   return <section className="mx-auto min-w-0 max-w-4xl space-y-5 [overflow-wrap:anywhere]">
-    <Link className="underline" href="/dashboard/spaces">All explorations</Link>
+    {!family&&<Link className="underline" href="/dashboard/spaces">All explorations</Link>}
     <h1 className="font-serif text-4xl">{u.request.topic}</h1>
     <p>Choose the whole unit or just the questions you want to investigate. Expand a topic to add smaller investigations.</p>
     <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 rounded-2xl border bg-[#fff9ec] p-3">
@@ -149,7 +157,7 @@ export default function UnitBuilder({initial,item,student}:{initial:Unit;item:st
         {!!p.needs_keys.length&&<p className="my-2 text-sm">Builds on {p.needs_keys.map(k=>u.parts.find(t=>t.key===k)?.title).join(', ')}</p>}
         {p.lesson&&work.filter(w=>w.item_id===p.lesson).slice(0,1).map(w=><p key={w.id}>Latest saved work · {w.review_status||'Awaiting review'} {w.next_steps.join(' ')}</p>)}
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          {!u.parts.some(t=>t.parent===p.key)&&<button className={btn} onClick={()=>void run(async()=>{const more=await outline(u.request.topic,p.title,p.key);const parts=[...u.parts];parts.splice(i+1,0,...more);search('');await save({...u,parts});})}>Expand</button>}
+          {!u.parts.some(t=>t.parent===p.key)&&<button className={btn} onClick={()=>void run(async()=>{const more=await outline(u.request.topic,p.title,p.key,family);const parts=[...u.parts];parts.splice(i+1,0,...more);search('');await save({...u,parts});})}>Expand</button>}
           <button className={btn} disabled={!i} aria-label={'Move up '+p.title} onClick={()=>move(i,-1)}>↑</button>
           <button className={btn} disabled={i===u.parts.length-1} aria-label={'Move down '+p.title} onClick={()=>move(i,1)}>↓</button>
           <label><input type="checkbox" checked={p.complete} onChange={e=>update({parts:replace(p,{complete:e.target.checked})})}/> Already covered</label>
@@ -165,8 +173,8 @@ export default function UnitBuilder({initial,item,student}:{initial:Unit;item:st
         return <article className="space-y-3 rounded-2xl border bg-white p-5" key={p.key}>
           <small>Day {first}{last>first?'–'+last:''} · {p.selected?p.section:'Prerequisite'}</small>
           <h2 className="font-serif text-2xl">{p.title}</h2><p>{p.question}</p>
-          {!p.lesson&&<SkillPicker part={p} choose={target=>update({parts:replace(p,{target})})}/>}
-          {children.length>0&&!p.guide&&<button className={btn} onClick={()=>void run(()=>start(p,true))}>Prepare family guide for assignment</button>}
+          {!p.lesson&&<SkillPicker family={family} part={p} choose={target=>update({parts:replace(p,{target})})}/>}
+          {family&&!p.guide&&<button className={btn} onClick={()=>void run(()=>start(p,true))}>Prepare family guide for assignment</button>}
           {p.guide&&<><strong>Try this together</strong><p>{p.guide.opening}</p>
             <p>Gather {p.guide.materials.join(', ')||'no special materials'}</p>
             <ol className="list-decimal pl-5">{p.guide.steps.map((step,j)=><li key={j}>{step}</li>)}</ol>
@@ -174,14 +182,14 @@ export default function UnitBuilder({initial,item,student}:{initial:Unit;item:st
               <summary className="cursor-pointer font-bold">Grade {l.grade}</summary>
               {children.map(c=><button className={btn} key={c.id} onClick={()=>void run(async()=>{
                 const saved=await save(u);
-                const result=await unitApi<{created:boolean}>('/'+item+'/assign/'+p.key,{child:c.id,grade:l.grade,revision:saved.revision});
+                const result=await unitApi<{created:boolean}>('/'+item+'/assign/'+p.key,{child:c.id,grade:l.grade,revision:saved.revision},'POST',true);
                 msg(result.created?'Assigned to '+c.name+' in My units.':'Already assigned. Existing work preserved.');
               })}>Assign grade {l.grade} to {c.name} (grade {c.grade||'unknown'})</button>)}
               <p>{l.check}</p><p>{l.teach}</p><p><b>Your turn</b> · {l.task}</p><details><summary>Need a hint?</summary>{l.hint}</details><p><b>Show what you learned</b> · {l.proof}</p>
             </details>)}<p>{p.guide.together}</p></>}
           <div className="flex flex-wrap gap-2">
             {p.lesson&&<Link className={main} href={path(p.lesson)+'?unit='+encodeURIComponent(item)}>Open interactive lesson</Link>}
-            <button className={btn} onClick={()=>void run(()=>start(p))}>{p.lesson?'Retry lesson planning':'Prepare this investigation'}</button>
+            {!family&&<button className={btn} onClick={()=>void run(()=>start(p))}>{p.lesson?'Retry lesson planning':'Prepare this investigation'}</button>}
             <button className={btn} onClick={()=>void run(()=>save({...u,parts:replace(p,{complete:true})}))}>Mark covered (no credit)</button>
           </div>
         </article>;
@@ -190,4 +198,45 @@ export default function UnitBuilder({initial,item,student}:{initial:Unit;item:st
     </>}
     </fieldset>
   </section>;
+}
+
+
+export function ParentUnits(){
+  const [active,open]=useState<{unit:Unit;item:string}>();
+  const [maps,list]=useState<{topic:string;item:string}[]>([]);
+  const [topic,edit]=useState('');
+  const [level,grades]=useState('');
+  const [track,pick]=useState<ClassroomTrack>('CREATION_SCIENCE');
+  const [busy,lock]=useState(false);
+  const [error,fail]=useState('');
+  async function load(item?:string){
+    lock(true);fail('');
+    try{
+      if(!item){
+        list(await unitApi<typeof maps>('',undefined,'GET',true));
+        const kids=await unitApi<Child[]>('/family/children',undefined,'GET',true);
+        grades(Array.from(new Set(kids.map(k=>k.grade).filter(Boolean))).join(', '));
+        return;
+      }
+      const unit=item==='create'?undefined:await unitApi<Unit>('/'+item,undefined,'GET',true);
+      if(item==='create'){
+        const id='new-'+uuid();
+        open({item:id,unit:await makeUnit({topic:topic.trim(),track,level,targets:[],materials:'',action:'plan'},id,true)});
+      }else if(unit)open({item,unit});
+      else fail('Unit unavailable.');
+    }catch(e){fail(e instanceof Error?e.message:'Unable to load units.');}finally{lock(false);}
+  }
+  return <details className="min-w-0 rounded-2xl border bg-[#fffdf7] p-4 text-[#183d32]" onToggle={e=>{if(e.target===e.currentTarget&&e.currentTarget.open&&!active)void load();}}>
+    <summary className="cursor-pointer text-xl font-bold">Family units and assignments</summary>
+    {error&&<p role="alert">{error}</p>}
+    {active?<><button className={btn} onClick={()=>{open(undefined);void load();}}>Back to saved units</button>
+      <UnitBuilder family initial={active.unit} student="" item={active.item}/></>:<fieldset disabled={busy} className="min-w-0 space-y-3">
+      <p>Choose investigations, build the unit and prepare a family guide. Open a grade to assign it to a child. Each child can find their copy under My units.</p>
+      <label className="block">Topic<input className={field} maxLength={500} value={topic} onChange={e=>edit(e.target.value)}/></label>
+      <label className="block">Grades<input className={field} maxLength={100} placeholder="1, 6, 11" value={level} onChange={e=>grades(e.target.value)}/></label>
+      <select aria-label="Track" className={field} value={track} onChange={e=>pick(e.target.value as ClassroomTrack)}>{Object.entries(TRACKS).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select>
+      <button className={main} disabled={topic.trim().length<3||!level.trim()} onClick={()=>void load('create')}>{busy?'Loading…':'Map the full unit'}</button>
+      {maps.map(m=><button className={btn+' block'} key={m.item} onClick={()=>void load(m.item)}>{m.topic}</button>)}
+    </fieldset>}
+  </details>;
 }
