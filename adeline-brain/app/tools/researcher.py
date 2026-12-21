@@ -365,7 +365,7 @@ async def search_witnesses(
         track: Curriculum track (e.g., 'TRUTH_HISTORY', 'JUSTICE_CHANGEMAKING')
         top_k: Number of results to return (default: 5)
         student_age: Student's age in years. If provided, filters by content appropriateness.
-                    If None, no age filtering is applied.
+                    If unknown, only unrestricted material is returned.
 
     Returns list of Evidence dicts with verdict, source_type, etc.
     """
