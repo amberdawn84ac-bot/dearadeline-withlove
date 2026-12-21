@@ -26,7 +26,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   const { path } = await context.params;
   const cookieStore = await cookies();
   const studentToken = cookieStore.get('auth_token')?.value;
-  const familyBoard = path.join('/') === 'api/opportunities/board' && request.headers.has('authorization');
+  const familyBoard = ['api/opportunities/board','study'].includes(path.join('/')) && request.headers.has('authorization');
   const authorization = studentToken && !familyBoard
     ? `Bearer ${studentToken}`
     : request.headers.get('authorization');

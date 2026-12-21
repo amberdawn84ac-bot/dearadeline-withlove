@@ -62,6 +62,7 @@ from app.api.realtime import router as realtime_router
 from app.api.conversation import router as conversation_router
 from app.api.learning_path import router as learning_path_router
 from app.api.classrooms import router as classrooms_router
+from app.api.study import router as study_router
 from app.api.standards import router as standards_router
 from app.api.agent_team import router as agent_team_router
 from app.api.resources import router as resources_router
@@ -249,6 +250,7 @@ def _mount(router) -> None:
 
 _mount(lessons_router)
 _mount(classrooms_router)
+_mount(study_router)
 # Legacy Space delivery retired; classroom scenes own teaching and responses.
 _mount(opportunities_router)
 _mount(journal_router)

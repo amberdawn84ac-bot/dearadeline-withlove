@@ -489,3 +489,58 @@ async def test_four_day_household_work_and_review(monkeypatch):
     finally:
         await config.close_db_pool()
         await redis.aclose()
+
+
+@pytest.mark.asyncio
+async def test_study_invitation_and_moderation(monkeypatch):
+    from app.api import study
+    redis = disposable_redis()
+    monkeypatch.setattr(rate_limit, "redis_client", redis)
+    monkeypatch.setattr(study, "_ready", False)
+    student, guest, parent, guardian, outsider = [uuid4().hex for _ in range(5)]
+    try:
+        conn = await config.get_db_conn()
+        try:
+            for uid, owner in [(parent, None), (guardian, None), (student, parent), (guest, guardian), (outsider, parent)]:
+                await conn.execute('INSERT INTO "User"(id,name,email,role,"parentId") VALUES($1,$1,$2,$3,$4)',
+                                   uid, uid + "@example.test", "STUDENT" if owner else "PARENT", owner)
+        finally:
+            await conn.close()
+        async with AsyncClient(transport=ASGITransport(app=production_app), base_url="http://test") as client:
+            def headers(uid):
+                return {"Authorization": f"Bearer {token(uid)}"}
+
+            async def act(uid, action, g=None, value="", status=200):
+                payload = {"action": action, "value": value, "item": ESTUARY_ITEM}
+                if g:
+                    payload.update(room=g["id"], member=g["alias"])
+                result = await client.post("/brain/study", headers=headers(uid), json=payload)
+                assert result.status_code == status, result.text
+                if status == 200:
+                    return result.json()["groups"][0]
+
+            checked(await client.post(f"/brain/classroom/{student}/{ESTUARY_ITEM}",
+                                      headers=headers(student), json={"topic": "Estuary layers", "track": "CREATION_SCIENCE"}))
+            host = await act(student, "start")
+            await act(student, "approve", host, status=403)
+            await act(parent, "approve", host)
+            code = (await act(student, "invite", host))["code"]
+            member = await act(guest, "join", value=code)
+            await act(outsider, "join", value=code, status=400)
+            await act(guest, "post", member, "hello", 403)
+            await act(guardian, "approve", member)
+            lesson = checked(await client.get(f"/brain/classroom/{guest}/{member['item']}", headers=headers(guest)))
+            assert lesson["phase"] == "ready" and not lesson["responses"] and not lesson["dialogue"]
+            post = (await act(guest, "post", member, "Which layer is denser?"))["posts"][0]
+            assert not post["shared"]
+            await act(guest, "publish", member, post["id"], 403)
+            assert len((await act(student, "post", host, study.quick[0]))["posts"]) == 1
+            await act(guardian, "publish", member, post["id"])
+            assert len(checked(await client.get("/brain/study", headers=headers(student)))["groups"][0]["posts"]) == 2
+            assert not checked(await client.get("/brain/study", headers=headers(outsider)))["groups"]
+            checked(await client.post("/brain/study", headers=headers(parent),
+                                      json={"action":"leave","room":host["id"],"member":"Host"}))
+            await act(guest, "post", member, "hello", 403)
+    finally:
+        await config.close_db_pool()
+        await redis.aclose()
