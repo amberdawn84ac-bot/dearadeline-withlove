@@ -216,7 +216,7 @@ function Editor({initial,person,busy,change}:{initial:Plan;person:Profile;busy:b
   useEffect(()=>{
     if (!conflict) return;
     const fields = ['stage','rules','due','venue','age','min_age','min_grade','max_grade','decision','project','evidence'] as const;
-    if (fields.every(k=>initial[k]===p[k]) && initial.requirements?.join('\\n')===skills && JSON.stringify(initial.done)===JSON.stringify(p.done)) set(initial);
+    if (fields.every(k=>initial[k]===p[k]) && initial.requirements?.join('\n')===skills && JSON.stringify(initial.done)===JSON.stringify(p.done)) set(initial);
   },[conflict,initial,p,skills]);
   const save=(action='save')=>void change({...p,requirements,done},action);
   const assessment=p.assessment;
@@ -226,7 +226,7 @@ function Editor({initial,person,busy,change}:{initial:Plan;person:Profile;busy:b
       <span className="mt-1 block">{initial.stage} · {countdown(initial)} · {initial.decision==='Unchecked'?'Needs review':'Parent review · '+initial.decision+' '+initial.reviewed}</span>
     </summary>
     <div className="mt-3 space-y-3">
-      {conflict && <p role="alert">A newer version is available. Copy any unsaved notes before reloading. <button className={button} onClick={()=>{set(initial);setSkills((initial.requirements||[]).join('\\n'));}}>Load saved version</button></p>}
+      {conflict && <p role="alert">A newer version is available. Copy any unsaved notes before reloading. <button className={button} onClick={()=>{set(initial);setSkills((initial.requirements||[]).join('\n'));}}>Load saved version</button></p>}
       <a className="font-bold underline" href={initial.item.url} target="_blank" rel="noreferrer">Check organizer rules at {new URL(initial.item.url).hostname} ↗</a>
       <p>Confirm homeschool eligibility, dates, fees, residency and age cutoffs. {p.item.deadline && 'Search snippet suggests '+p.item.deadline+'.'}</p>
       <div className="grid gap-3 sm:grid-cols-2">
