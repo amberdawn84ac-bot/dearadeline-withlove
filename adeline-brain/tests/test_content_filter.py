@@ -44,11 +44,17 @@ def test_adult_can_see_all_documents():
         assert should_return_document(doc, student_age=18)
 
 
-def test_none_age_means_no_filtering():
-    """If age is None, no filtering is applied (all documents returned)."""
-    document = {
-        "source_title": "CIA Assassination Plots",
-        "chunk": "CIA operations included assassination attempts...",
-    }
+def test_unknown_age_restricts_sensitive_material_only():
+    for age in (None, -1, "18", False, 999, 17.5):
+        assert not should_return_document({"chunk": "surveillance"}, age)
+        assert should_return_document({"source_title": "Fractions"}, age)
+    for phrase in ("war crimes", "war_crimes", "war-crimes"):
+        assert not should_return_document({"snippet": phrase})
+        assert should_return_document({"snippet": phrase}, 14)
 
-    assert should_return_document(document, student_age=None)
+
+def test_operations_boundary():
+    for doc in ({"source_title": "CIA operations"},
+                {"witness_citation": {"archive_name": "CIA_FOIA"}, "chunk": "Covert action"}):
+        assert not should_return_document(doc, 17)
+        assert should_return_document(doc, 18)

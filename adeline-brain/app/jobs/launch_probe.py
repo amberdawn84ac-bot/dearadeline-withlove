@@ -94,10 +94,14 @@ async def run_launch_probe():
 
     needed = ("POSTGRES_DSN", "OPENAI_API_KEY", "GEMINI_API_KEY", "UPSTASH_REDIS_REST_URL",
               "UPSTASH_REDIS_REST_TOKEN", "CORS_ORIGINS")
-    flags = ("CONTENT_FILTER_ENABLED", "STRUCTURED_LOGGING", "SEED_SCHEDULER_ENABLED")
+    flags = ("CONTENT_FILTER_ENABLED", "SEED_SCHEDULER_ENABLED")
     missing = [key for key in needed if not os.getenv(key, "").strip()]
     missing += [key for key in flags if os.getenv(key, "").lower() not in {"1", "true", "yes"}]
-    if os.getenv("CONTENT_FILTER_MIN_AGE_FOR_CIA_OPS") != "18":
+    from app.protocols.content_filter import should_return_document
+    from pythonjsonlogger.json import JsonFormatter
+    if not any(isinstance(h.formatter, JsonFormatter) for h in logging.getLogger().handlers):
+        missing.append("STRUCTURED_LOGGING")
+    if any(should_return_document({"source_title": "CIA operations"}, age) for age in (None, 17)):
         missing.append("CONTENT_FILTER_MIN_AGE_FOR_CIA_OPS")
     logger.info("[LaunchCheck] settings_missing_or_unconfirmed=%s", ",".join(missing) or "none")
     await asyncio.gather(

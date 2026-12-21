@@ -44,14 +44,6 @@ ENV_VARS: Dict[str, Tuple[EnvVarTier, str]] = {
 
 # Production safety feature flags
 PRODUCTION_FLAGS: Dict[str, Tuple[str, List[str]]] = {
-    "STRUCTURED_LOGGING": (
-        "Enable structured JSON logging for observability",
-        ["true", "1", "yes"]
-    ),
-    "CONTENT_FILTER_MIN_AGE_FOR_CIA_OPS": (
-        "Minimum student age to view CIA operations documents",
-        ["18"]  # 18+ only
-    ),
     "SEED_SCHEDULER_ENABLED": (
         "Enable nightly background seeding of declassified documents",
         ["true", "1", "yes"]
@@ -136,7 +128,6 @@ def test_launch_check_is_bounded(monkeypatch):
 def test_required_settings_are_enforced(monkeypatch):
     for name in (*ENV_VARS, *PRODUCTION_FLAGS):
         monkeypatch.setenv(name, "true")
-    monkeypatch.setenv("CONTENT_FILTER_MIN_AGE_FOR_CIA_OPS", "18")
     monkeypatch.setenv("ADELINE_ENV", "production")
     test_environment_variables()
     test_production_mode_enabled()
