@@ -66,9 +66,9 @@ CATEGORY_TERMS = {
     "SERVICE": ("volunteer", "community service"),
     "BUSINESS": ("entrepreneurship", "business"),
     "PERFORMANCE": ("audition", "theater", "dance", "music"),
-    "CLUBS": ("club", "camp"),
-    "ACADEMIC": ("spelling", "bee", "academic", "history day", "debate"),
-    "SCIENCE_MATH": ("science", "math", "stem", "robot", "engineering"),
+    "CLUBS": ("club", "camp", "youth program"),
+    "ACADEMIC": ("spelling bee", "quiz bowl", "academic", "history day", "debate"),
+    "SCIENCE_MATH": ("science", "math", "stem", "robot", "robotics", "engineering"),
     "ART_DESIGN": ("art", "design", "poster", "photography", "film"),
     "WRITING_POETRY": ("writing", "poem", "poetry", "essay", "author"),
 }
@@ -90,7 +90,7 @@ FALLBACKS = [
 _cache: dict[str, tuple[float, list[dict]]] = {}
 _CACHE_SECONDS = 6 * 60 * 60
 _REDIS_TTL_SECONDS = 24 * 60 * 60
-_REDIS_PREFIX = "opportunities:v2:"
+_REDIS_PREFIX = "opportunities:v3:"
 
 
 class Opportunity(BaseModel):
@@ -118,7 +118,43 @@ def _category(title: str, snippet: str) -> str:
     for category, terms in CATEGORY_TERMS.items():
         if any(re.search(r"\b" + re.escape(term) + r"s?\b", haystack) for term in terms):
             return category
-    return "ACADEMIC"
+    return "ACADEMIC" if re.search(r"\b(contest|competition|challenge|quiz bowl)s?\b", haystack) else ""
+
+
+def _relevant(title, snippet, focus="", local=""):
+    words = f"{title} {snippet}".lower()
+    if local:
+        area = local.split(",")[0].lower().strip()
+        if not area or not re.search(r"\b" + re.escape(area) + r"\b", words):
+            return False
+    if not re.search(r"\b(contest|competition|challenge|scholarship|grant|sponsorship|internship|"
+                     r"apprenticeship|mentorship|audition|camp|club|workshop|certification|"
+                     r"livestock show|science fair|spelling bee|quiz bowl|job|fellowship|"
+                     r"volunteer opportunit(?:y|ies)|leadership program|training program|"
+                     r"4-h program|youth program|youth council)s?\b", words):
+        return False
+    if not re.search(r"\b(student|youth|teen|child|kid|junior|school|homeschool|grade|"
+                     r"4-h|ffa|ages?|k-12|spelling bee)s?\b", words):
+        return False
+    if re.search(r"\b(winners announced|applications? (?:are )?closed|deadline passed)\b", words):
+        return False
+    category = _category(title, snippet)
+    if not focus or focus == category:
+        return bool(category)
+    return any(re.search(r"\b" + re.escape(t) + r"s?\b", words)
+               for t in CATEGORY_TERMS.get(focus, ()))
+
+
+def _local_directory(place, focus):
+    if place.split(",")[0].strip().lower() not in {"74048", "nowata", "nowata county", "nowata ok"}:
+        return []
+    if focus not in ("", "AGRICULTURE", "CLUBS"):
+        return []
+    return [dict(id="osu-nowata-4h", title="Nowata County 4-H · OSU Extension",
+                 url="https://extension.okstate.edu/county/nowata", source="extension.okstate.edu",
+                 scope="LOCAL", category=focus or "AGRICULTURE", location="Nowata County",
+                 grades="Check with the county office", verification_status="DIRECTORY",
+                 description="Ask the county office about 4-H clubs, projects and enrollment. This directory does not confirm openings.")]
 
 
 def _trusted(url: str) -> bool:
@@ -166,13 +202,13 @@ def _live_search(location: str, state: str, grade: int, focus: str = "") -> list
         ("NATIONAL", "national"),
     ]
     if location.casefold() != state.casefold():
-        places.insert(0, ("LOCAL", location))
+        places.insert(0, ("LOCAL", "Nowata, Oklahoma" if location == "74048" else location))
     topic = SEARCHES.get(focus, "youth contests programs scholarships")
     results: list[dict] = []
     seen: set[str] = set()
     with DDGS(timeout=4) as search:
         for scope, place in places:
-            query = f'"{place}" student grade {grade} {year} {topic}'
+            query = f'"{place.split(",")[0]}" {year} {topic} youth apply'
             try:
                 hits = list(search.text(query, max_results=12))
             except Exception:
@@ -182,6 +218,8 @@ def _live_search(location: str, state: str, grade: int, focus: str = "") -> list
                 title_value = (item.get("title") or "Opportunity").strip()
                 snippet = (item.get("body") or item.get("snippet") or "").strip()
                 if not url or url in seen or not _trusted(url):
+                    continue
+                if not _relevant(title_value, snippet, focus, place if scope == "LOCAL" else ""):
                     continue
                 category = _category(title_value, snippet)
                 if grade < 9 and "PAID_WORK" in (category, focus):
@@ -345,6 +383,9 @@ async def get_opportunities(
     opportunities = [item for item in opportunities if not _expired(item.get("deadline"))]
     if not opportunities:
         opportunities = _fallbacks(state, grade)
+    local_links = _local_directory(search_location, focus)
+    opportunities = local_links + [item for item in opportunities if not any(
+        link["url"] == item["url"] for link in local_links)]
     if category:
         opportunities = [item for item in opportunities if item["category"] == category]
     if scope:
@@ -507,7 +548,8 @@ async def board(response: Response, user_id: str = Depends(get_current_user_id))
         for digest in digests:
             if digest["bucket"] in keys:
                 for item in json.loads(digest["hits"]):
-                    if not _expired(item.get("deadline")):
+                    if (_relevant(item["title"], item["description"], item["category"])
+                            and not _expired(item.get("deadline"))):
                         leads.setdefault(item["url"], dict(item, checked=digest["checked"]))
         result.append(dict(owner=p["id"], name=p["name"], grade=_grade_number(p["gradeLevel"]),
                            managed=bool(p["managed"]), leads=list(leads.values()),
