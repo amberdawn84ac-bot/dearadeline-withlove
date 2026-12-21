@@ -1,4 +1,5 @@
 'use client';
+import { UnitShelf } from '@/components/classroom/UnitBuilder';
 import StudyGroup from '@/components/classroom/StudyGroup';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
@@ -25,6 +26,7 @@ export default function ClassroomsPage() {
       {newId && <Link href={`/dashboard/lesson/${newId}`} className="mt-6 inline-block rounded-xl bg-[#d8b976] px-5 py-3 font-semibold text-[#183d32]">Start exploring</Link>}
       <Link href={`/dashboard/lesson/${ESTUARY_ITEM}`} className="mt-6 inline-block px-5 py-3 font-semibold underline underline-offset-4">Open the marine biology family lab</Link>
     </header>
+    <UnitShelf />
     <StudyGroup  />
     {error && <p role="alert">{error}</p>}
     <div className="grid gap-5 sm:grid-cols-2">{items.map(item => <Link key={item.item_id} href={`/dashboard/lesson/${encodeURIComponent(item.item_id)}`} className="rounded-2xl border border-[#d9cfbc] bg-[#fffdf7] p-6">
