@@ -70,3 +70,37 @@ export const OKLAHOMA_HISTORY_PROJECT = {
     'Use maps, court records, newspapers, oral histories, photographs, treaties, and government records wherever possible.',
   ],
 };
+
+const kiplingTitles = [
+  "How the Whale Got His Throat",
+  "How the Camel Got His Hump",
+  "How the Rhinoceros Got His Skin",
+  "How the Leopard Got His Spots",
+  "The Elephant’s Child",
+  "The Sing-Song of Old Man Kangaroo",
+  "The Beginning of the Armadillos",
+  "How the First Letter Was Written",
+  "How the Alphabet Was Made",
+  "The Crab That Played with the Sea",
+  "The Cat That Walked by Himself",
+  "The Butterfly That Stamped"
+]
+
+export const LITTLE_JUST_SO = [4,0,1,2,3,5,6,7,8,9,10,11].map(i=>({
+  id:'little-just-so-'+i,
+  title:kiplingTitles[i],
+  editionTitle:i===4?'How the Elephant Got His Trunk':kiplingTitles[i],
+  author:'Rudyard Kipling',
+  sourceUrl:'https://www.gutenberg.org/ebooks/2781',
+  coverEmoji:['🐋','🐪','🦏','🐆','🐘','🦘','🐾','✉️','🔤','🦀','🐈','🦋'][i]
+}))
+
+export function extractStory(body:string,title:string){
+  const lines=body.split('\n')
+  // The contents list repeats all twelve headings before the stories.
+  const headings=lines.map(line=>line.trim().replaceAll("'",'’'))
+  const starts=kiplingTitles.map(t=>headings.lastIndexOf(t.toUpperCase()))
+  const i=kiplingTitles.indexOf(title)
+  if(i<0||starts.some((n,j)=>n<0||(j>0&&n<=starts[j-1])))return ''
+  return lines.slice(starts[i]+1,starts[i+1]).join('\n').trim()
+}
