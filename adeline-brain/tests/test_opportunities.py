@@ -51,7 +51,7 @@ def test_search_areas_deadlines_and_age(monkeypatch):
             return [
                 {"href": "https://4-h.org/old", "title": "Deadline: May 2, 2001"},
                 {"href": "https://4-h.org/job", "title": "Paid internship"},
-                {"href": "https://4-h.org/show", "title": "Livestock show"},
+                {"href": "https://4-h.org/show", "title": "Livestock show", "body": "Youth 4-H registration"},
             ]
 
     monkeypatch.setitem(sys.modules, "duckduckgo_search", SimpleNamespace(DDGS=lambda **kw: Search()))
@@ -133,3 +133,19 @@ async def test_account_board_postgres(monkeypatch):
     finally:
         await tx.rollback()
         await conn.close()
+
+
+def test_nowata_relevance():
+    from app.api.opportunities import _relevant, _local_directory
+    for title, snippet in [
+        ("Shingles (Herpes Zoster) | CDC", "Identify symptoms, causes and spread."),
+        ("Oklahoma.gov Home", "Governor of Oklahoma"),
+        ("Oklahoma", "State facts for students"),
+    ]:
+        assert not _relevant(title, snippet)
+        assert not _relevant(title, snippet, "ACADEMIC")
+    assert _relevant("Nowata youth livestock show", "Register", "AGRICULTURE", "Nowata")
+    assert not _relevant("Tulsa youth livestock show", "", "AGRICULTURE", "Nowata")
+    assert not _relevant("Student robotics contest", "", "AGRICULTURE")
+    assert _local_directory("74048", "")[0]["verification_status"] == "DIRECTORY"
+    assert not _local_directory("74048", "SCHOLARSHIP")
