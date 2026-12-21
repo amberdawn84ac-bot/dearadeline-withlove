@@ -1,0 +1,148 @@
+'use client';
+import Link from 'next/link';
+import {useEffect,useState} from 'react';
+import {prepareClassroom,type ClassroomRequest} from '@/lib/classroom-client';
+
+type Topic={section:string; title:string; question:string; needs:number[]};
+type Lane={grade:string;check:string;teach:string;task:string;hint:string;proof:string};
+type Guide={opening:string;materials:string[];steps:string[];lanes:Lane[];together:string};
+type Part=Topic & {key:string;selected:boolean;complete:boolean;parent:string;needs_keys:string[];lesson:string;guide?:Guide|null};
+export type Unit={parts:Part[];request:ClassroomRequest;revision:number;depth:string;options:string[];foundations:boolean};
+const choices=['Hands-on experiments','Primary sources','Living books','Simulations','Biblical connections','Everyday applications','Individual work','Group projects','Careers','Field trips','Entrepreneurship','Credit evidence'];
+const btn='min-h-11 rounded-xl border border-[#b8c9b9] bg-white px-3 py-2 font-semibold text-sm text-[#183d32] disabled:opacity-50';
+const main='min-h-12 rounded-xl bg-[#183d32] px-4 py-3 font-semibold text-white disabled:opacity-50';
+const field='w-full min-w-0 rounded-xl border bg-white p-3 text-base';
+const uuid=()=>crypto.randomUUID();
+const path=(key:string)=>'/dashboard/lesson/'+encodeURIComponent(key);
+
+export async function unitApi<T>(route:string,body?:unknown,method=body?'POST':'GET'):Promise<T>{
+  const response=await fetch('/brain/unit-maps'+route,{method,cache:'no-store',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+  const data=await response.json().catch(()=>null);
+  if(!response.ok)throw Error(typeof data?.detail==='string'?data.detail:'Unable to update the unit. Please try again.');
+  return data;
+}
+export function UnitShelf(){
+  const [units,set]=useState<{item:string;topic:string;count:number}[]>([]);
+  const [error,fail]=useState(false);
+  useEffect(()=>{void unitApi<typeof units>('').then(set).catch(()=>fail(true));},[]);
+  if(error)return <p>Could not load saved units. Refresh to retry.</p>;
+  return units.length?<section className="space-y-2"><h2 className="font-serif text-3xl">My units</h2>{units.map(u=><Link className="block rounded-xl border bg-white p-4 [overflow-wrap:anywhere]" key={u.item} href={path(u.item)}>{u.topic} · {u.count} investigations →</Link>)}</section>:null;
+}
+async function outline(topic:string,branch='',parent=''){
+  const {nodes}=await unitApi<{nodes:Topic[]}>('/outline',{topic,branch});
+  const ids=nodes.map(()=>uuid());
+  return nodes.map((node,i):Part=>({...node,key:ids[i],needs_keys:node.needs.map(n=>ids[n-1]),parent,selected:!parent,complete:false,lesson:''}));
+}
+export async function makeUnit(request:ClassroomRequest,item:string){
+  const unit:Unit={request,parts:await outline(request.topic),depth:'Comprehensive mastery',revision:0,foundations:true,options:[choices[0],choices[5],choices[6],choices[7]]};
+  unit.revision=(await unitApi<{revision:number}>('/'+item,unit,'PUT')).revision;
+  return unit;
+}
+function sequence(unit:Unit){
+  const seen=new Set<string>(), ordered:Part[]=[];
+  function add(p:Part){
+    if(seen.has(p.key)||p.complete)return;
+    seen.add(p.key);
+    if(unit.foundations)for(const k of p.needs_keys){const prev=unit.parts.find(x=>x.key===k);if(prev)add(prev);}
+    ordered.push(p);
+  }
+  unit.parts.filter(x=>x.selected).forEach(add);
+  return ordered;
+}
+
+export default function UnitBuilder({initial,item,student}:{initial:Unit;item:string;student:string}){
+  const [u,set]=useState(initial);
+  const [note,msg]=useState('');
+  const [busy,lock]=useState(false);
+  const [extra,edit]=useState('');
+  const [filter,search]=useState('');
+  const [show,preview]=useState(false);
+  const [levels,change]=useState(initial.request.level);
+  const grades=Array.from(new Set(levels.match(/\b(?:1[0-2]|[0-9]|K|PK)(?=st|nd|rd|th|\b)/gi)||[levels.trim()||'Family']));
+  const order=sequence(u);
+  const selected=u.parts.filter(p=>p.selected);
+  const days=({'Quick introduction':1,'Individual investigation':1,'One week':4,'Four weeks':16,'Semester':72} as Record<string,number>)[u.depth]||Number(u.depth)||Math.max(1,order.length);
+  const update=(patch:Partial<Unit>)=>{set({...u,...patch});msg('Unsaved changes');};
+  const replace=(p:Part,patch:Partial<Part>)=>u.parts.map(x=>x.key===p.key?{...x,...patch}:x);
+  async function save(next:Unit){
+    const result=await unitApi<{revision:number}>('/'+item,next,'PUT');
+    const saved={...next,revision:result.revision};
+    set(saved);msg('Unit saved');return saved;
+  }
+  async function run(fn:()=>Promise<unknown>){
+    lock(true);msg('Working…');
+    try{await fn();}catch(e){msg(e instanceof Error?e.message:'Please retry.');}finally{lock(false);}
+  }
+  async function start(p:Part){
+    const request={...u.request,level:levels};
+    const guide=p.guide||await unitApi<Guide>('/guide',{subject:request,focus:p,grades,depth:u.depth,options:u.options});
+    const lesson=p.lesson||'new-'+uuid();
+    await save({...u,parts:replace(p,{guide,lesson})});
+    msg('Teaching guide saved. Planning your interactive lesson…');
+    await prepareClassroom(student,lesson,{...request,topic:(request.topic+' — '+p.title).slice(0,500),action:'plan',
+      learning_need:[p.question,u.depth,u.options.join(', '),'Teach each grade separately after a common hook.',guide.opening,...guide.lanes.map(l=>l.grade+' — '+l.task)].join('\n').slice(0,2000)});
+    msg('Your guide and interactive lesson are ready to open.');
+  }
+  const move=(i:number,step:number)=>{const parts=[...u.parts];parts.splice(i+step,0,...parts.splice(i,1));update({parts});};
+  return <section className="mx-auto min-w-0 max-w-4xl space-y-5 [overflow-wrap:anywhere]">
+    <Link className="underline" href="/dashboard/spaces">All explorations</Link>
+    <h1 className="font-serif text-4xl">{u.request.topic}</h1>
+    <p>Choose the whole unit or just the questions you want to investigate. Expand a topic to add smaller investigations.</p>
+    <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 rounded-2xl border bg-[#fff9ec] p-3">
+      <strong>{selected.length} selected · {order.length} to study</strong>
+      <button className={btn} disabled={busy} onClick={()=>void run(()=>save(u))}>Save</button>
+      <button className={main} disabled={busy||(!show&&!order.length)} onClick={()=>void run(async()=>{await save(u);preview(!show);window.scrollTo(0,0);})}>{show?'Edit map':'Build my unit'}</button>
+      <p role="status" className="w-full text-sm">{note}</p>
+    </div>
+    <fieldset disabled={busy} className="min-w-0 space-y-4">
+    {!show?<>
+      <label className="block">Grades together · separate with commas<input className={field} value={levels} maxLength={100} placeholder="1, 6, 11" onChange={e=>{change(e.target.value);update({request:{...u.request,level:e.target.value,learner_context:null}});}}/></label>
+      <label className="block">Study length<select className={field} value={/^\d+$/.test(u.depth)?'Custom':u.depth} onChange={e=>update({depth:e.target.value==='Custom'?'8':e.target.value})}>
+        {['Quick introduction','Individual investigation','One week','Four weeks','Semester','Comprehensive mastery','Custom'].map(x=><option key={x}>{x}</option>)}</select></label>
+      {/^\d+$/.test(u.depth)&&<label>Study days<input className={field} type="number" min={1} max={365} value={u.depth} onChange={e=>update({depth:String(Math.max(1,Math.min(365,Number(e.target.value))))})}/></label>}
+      <details><summary className="cursor-pointer font-bold">Include in lessons · {u.options.length}</summary>
+      <div className="grid gap-2 py-3 sm:grid-cols-2">{choices.map(x=><label key={x}><input type="checkbox" checked={u.options.includes(x)} onChange={e=>update({options:e.target.checked?[...u.options,x]:u.options.filter(v=>v!==x)})}/> {x}</label>)}</div></details>
+      <label className="block"><input type="checkbox" checked={u.foundations} onChange={e=>update({foundations:e.target.checked})}/> Include unfinished prerequisites before selected topics</label>
+      <div className="flex flex-wrap gap-2">{['Select all','Clear all','Recommend'].map((x,k)=><button key={x} className={btn} onClick={()=>update({parts:u.parts.map((p,i)=>({...p,selected:k===0||(k===2&&!p.complete&&(i===0||i===u.parts.length-1||!u.parts.slice(0,i).some(t=>t.section===p.section)))}))})}>{x}</button>)}</div>
+      <input className={field} placeholder="Find a question or topic" aria-label="Filter map" value={filter} onChange={e=>search(e.target.value)}/>
+      {u.parts.map((p,i)=>!([p.title,p.section,p.question].join(' ').toLowerCase().includes(filter.toLowerCase()))?null:<article className="rounded-2xl border bg-white p-4" key={p.key}>
+        <small>{p.parent?u.parts.find(t=>t.key===p.parent)?.title+' → ':''}{p.section}</small>
+        <label className="block py-2 text-lg font-semibold"><input type="checkbox" checked={p.selected} onChange={e=>update({parts:replace(p,{selected:e.target.checked})})}/> {p.title}</label>
+        <p>{p.question}</p>
+        {!!p.needs_keys.length&&<p className="my-2 text-sm">Builds on {p.needs_keys.map(k=>u.parts.find(t=>t.key===k)?.title).join(', ')}</p>}
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          {!u.parts.some(t=>t.parent===p.key)&&<button className={btn} onClick={()=>void run(async()=>{const more=await outline(u.request.topic,p.title,p.key);const parts=[...u.parts];parts.splice(i+1,0,...more);search('');await save({...u,parts});})}>Expand</button>}
+          <button className={btn} disabled={!i} aria-label={'Move up '+p.title} onClick={()=>move(i,-1)}>↑</button>
+          <button className={btn} disabled={i===u.parts.length-1} aria-label={'Move down '+p.title} onClick={()=>move(i,1)}>↓</button>
+          <label><input type="checkbox" checked={p.complete} onChange={e=>update({parts:replace(p,{complete:e.target.checked})})}/> Already covered</label>
+          {p.lesson&&<Link className="underline" href={path(p.lesson)}>Revisit</Link>}
+        </div>
+      </article>)}
+      <input className={field} value={extra} maxLength={150} placeholder="Add your own investigation" aria-label="New investigation" onChange={e=>edit(e.target.value)}/>
+      <button className={btn} disabled={extra.trim().length<2} onClick={()=>{update({parts:[...u.parts,{key:uuid(),title:extra.trim(),section:'Our questions',question:'What can we discover about '+extra.trim()+'?',needs:[],needs_keys:[],complete:false,selected:true,parent:'',lesson:''}]});edit('');}}>Add investigation</button>
+    </>:<>
+      <p>{levels} · {days} study days. Lessons are prepared as you open each investigation. Previously prepared lessons keep their original settings.</p>
+      {order.map((p,i)=>{
+        const first=1+Math.floor(i*days/order.length),last=Math.max(first,Math.floor((i+1)*days/order.length));
+        return <article className="space-y-3 rounded-2xl border bg-white p-5" key={p.key}>
+          <small>Day {first}{last>first?'–'+last:''} · {p.selected?p.section:'Prerequisite'}</small>
+          <h2 className="font-serif text-2xl">{p.title}</h2><p>{p.question}</p>
+          {p.guide&&<><strong>Try this together</strong><p>{p.guide.opening}</p>
+            <p>Gather {p.guide.materials.join(', ')||'no special materials'}</p>
+            <ol className="list-decimal pl-5">{p.guide.steps.map((step,j)=><li key={j}>{step}</li>)}</ol>
+            {p.guide.lanes.map(l=><details key={l.grade} className="space-y-2 rounded-xl bg-[#faf6ea] p-3">
+              <summary className="cursor-pointer font-bold">Grade {l.grade}</summary>
+              <p>{l.check}</p><p>{l.teach}</p><p><b>Your turn</b> · {l.task}</p><details><summary>Need a hint?</summary>{l.hint}</details><p><b>Show what you learned</b> · {l.proof}</p>
+            </details>)}<p>{p.guide.together}</p></>}
+          <div className="flex flex-wrap gap-2">
+            {p.lesson&&<Link className={main} href={path(p.lesson)+'?unit='+encodeURIComponent(item)}>Open interactive lesson</Link>}
+            <button className={btn} onClick={()=>void run(()=>start(p))}>{p.lesson?'Retry lesson planning':'Prepare this investigation'}</button>
+            <button className={btn} onClick={()=>void run(()=>save({...u,parts:replace(p,{complete:true})}))}>Mark covered</button>
+          </div>
+        </article>;
+      })}
+      {!order.length&&<p>All selected investigations are covered. Edit the map to revisit a topic.</p>}
+    </>}
+    </fieldset>
+  </section>;
+}
