@@ -460,17 +460,28 @@ async def progress(uid: str = Depends(get_current_user_id)):
     from app.api.credits import get_credit_dashboard
     from app.services.learning_loop import known_skills
 
+    from app.api.classrooms import plan_key
+
     dashboard = await get_credit_dashboard(uid, uid)
     async with database() as conn:
         rows = await conn.fetch("""
             SELECT s."skillId" AS id,s.status,s."evidenceCount" AS attempts,
+              e."submissionKey" AS submission,x."planItemId" AS lesson,
               COALESCE(s."lastDemonstratedAt" < now()-interval '14 days',false) AS due
-            FROM "StudentSkillState" s WHERE s."studentId"=$1 ORDER BY s."skillId" """, uid)
+            FROM "StudentSkillState" s
+            LEFT JOIN "ClassroomAssessment" a ON a."attemptId"=s."lastEvidenceId" AND a."studentId"=$1
+            LEFT JOIN "EvidenceAttempt" e ON e.id=a."attemptId" AND e."studentId"=$1
+            LEFT JOIN "StudentExperience" x ON x.id=e."lessonId" AND x."studentId"=$1
+            WHERE s."studentId"=$1 ORDER BY s."skillId" """, uid)
         planned = await conn.fetch("""
             SELECT DISTINCT jsonb_array_elements_text(part->'adaptation'->'targets') AS id
             FROM family_unit_maps m CROSS JOIN LATERAL jsonb_array_elements(m.data->'parts') part
             WHERE m.owner=$1""", uid)
         states = {r["id"]: dict(r) for r in rows}
+        for state in states.values():
+            lesson = state.pop("lesson") or ""
+            if lesson.startswith(plan_key("")):
+                state["item"] = lesson[len(plan_key("")):]
         for target in planned:
             states.setdefault(target["id"], dict(id=target["id"], status="unchecked", attempts=0, due=False))
         for course in dashboard["pendingProposals"]:
