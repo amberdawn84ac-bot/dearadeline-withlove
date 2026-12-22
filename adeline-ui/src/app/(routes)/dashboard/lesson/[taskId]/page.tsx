@@ -98,9 +98,11 @@ function StudentExperience({ student, itemId }: { student: NonNullable<ReturnTyp
   }
   if (opening) return <p role="status" className="p-10">Opening your exploration…</p>;
   if(unit)return <UnitBuilder initial={unit} item={itemId} student={student.id}/>;
+  const resume=new URLSearchParams(window.location.search).get('resume');
   const back=new URLSearchParams(window.location.search).get('unit');
   return <div className="min-w-0 max-w-full [overflow-wrap:anywhere] pb-12 text-[#183d32]">
     <Link href="/dashboard" className="mb-6 inline-block font-semibold">← Today</Link>
+    {resume&&/^[a-zA-Z0-9_-]+$/.test(resume)&&<Link className="ml-5 underline" href={'/dashboard/lesson/'+encodeURIComponent(resume)}>Return to original lesson</Link>}
     {back && /^new-[a-zA-Z0-9-]+$/.test(back)&&<Link className="ml-5 underline" href={'/dashboard/lesson/'+back}>Back to unit</Link>}
     {error && <p role="alert" className="mb-5 rounded-xl bg-red-50 p-4 text-red-800">{error}</p>}
     {waitingToRetry && <p role="status" className="mb-5">You can try again after {new Date(retryTime).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.</p>}
