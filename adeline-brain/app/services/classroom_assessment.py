@@ -26,7 +26,7 @@ class Finding(BaseModel):
     confidence: float = Field(ge=0, le=1)
     evidence_quote: str = Field(min_length=1, max_length=1500)
     reasoning: str = Field(min_length=10, max_length=2000)
-    next_step: str = Field(min_length=10, max_length=1000)
+    next_step: str = Field(min_length=10, max_length=1500)
 
 
 class RubricObservation(BaseModel):
@@ -72,7 +72,7 @@ def checked_rubric_review(review: RubricReview, rubric, content, independent):
 
 class Review(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    findings: list[Finding] = Field(max_length=3)
+    findings: list[Finding] = Field(max_length=4)
 
 
 POLICY = """Evaluate the learner's actual saved work against the supplied curriculum descriptions.
@@ -83,7 +83,11 @@ Quote the learner's own exact words, not teaching prose, feedback or answer opti
 A prediction, click, correct multiple choice, copied answer, trial settings or formula match alone cannot demonstrate a target.
 Demonstrated requires a substantive correct independent explanation or application addressing the complete target.
 Use developing for observed misconceptions, not merely missing work; use needs_review for insufficient or ambiguous evidence.
-Confidence expresses certainty in your finding. Explain missing reasoning and one small useful practice step.
+Confidence expresses certainty in your finding. Write to the learner at the supplied level. Explain the observed reasoning and cite the skill.
+For developing, use next_step to immediately teach the idea again with a different representation,
+a short worked example using different values and a fresh check without its answer. Distinguish
+a suspected prerequisite gap from the demonstrated misconception. For needs_review ask a neutral
+diagnostic question without assuming an error. For demonstrated ask for transfer to a new context.
 Never return secure, grades, academic credits or unrelated prerequisites. No diagnosis of ability from age or one attempt."""
 
 
@@ -182,6 +186,7 @@ async def assess_saved_work(student_id, item_id, submission_key, generate):
                     Review,
                     {
                         "targets": targets,
+                        "level": (doc.get("request") or {}).get("level"),
                         "task": scene,
                         "learner_work": content,
                         "scope": "This single attempt only; do not infer durable retention.",
