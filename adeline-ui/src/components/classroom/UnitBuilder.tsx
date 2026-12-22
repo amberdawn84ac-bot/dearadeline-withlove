@@ -8,7 +8,8 @@ import {listSavedClassroomWork,type SavedClassroomRecord,prepareClassroom,type C
 type Topic={section:string; title:string; question:string; needs:number[]};
 type Lane={grade:string;check:string;teach:string;task:string;hint:string;proof:string};
 type Guide={opening:string;materials:string[];steps:string[];lanes:Lane[];together:string};
-type Part=Topic & {target?:string;key:string;selected:boolean;complete:boolean;parent:string;needs_keys:string[];lesson:string;guide?:Guide|null};
+type Adaptation={labels:string[];targets:string[];checks:string[];instruction:string};
+type Part=Topic & {adaptation?:Adaptation|null;target?:string;key:string;selected:boolean;complete:boolean;parent:string;needs_keys:string[];lesson:string;guide?:Guide|null};
 export type Unit={parts:Part[];request:ClassroomRequest;revision:number;depth:string;options:string[];foundations:boolean};
 const choices=['Hands-on experiments','Primary sources','Living books','Simulations','Biblical connections','Everyday applications','Individual work','Group projects','Careers','Field trips','Entrepreneurship','Credit evidence'];
 const btn='min-h-11 rounded-xl border border-[#b8c9b9] bg-white px-3 py-2 font-semibold text-sm text-[#183d32] disabled:opacity-50';
@@ -29,12 +30,32 @@ export async function unitApi<T>(route:string,body?:unknown,method=body?'POST':'
   if(!response.ok)throw Error(typeof data?.detail==='string'?data.detail:'Unable to update the unit. Please try again.');
   return data;
 }
+type Skill={id:string;title:string;status:string;attempts:number;due:boolean;track:string};
+type Progress={skills:Skill[];next:Skill[];credits:number;courses:{title:string;missing:string[];ready:boolean}[]};
+function ProgressPanel(){
+  const [data,set]=useState<Progress>();
+  const [failed,fail]=useState(false);
+  useEffect(()=>{void unitApi<Progress>('/adaptive/progress').then(set).catch(()=>fail(true));},[]);
+  if(failed)return <p>Progress unavailable. Reopen this page to retry.</p>;
+  if(!data)return null;
+  const shown=data.skills.filter(s=>['demonstrated','secure'].includes(s.status)).length;
+  return <section className="space-y-3 rounded-2xl border bg-white p-5 [overflow-wrap:anywhere]">
+    <h2 className="font-serif text-2xl">What to work on next</h2>
+    <p>{shown} of {data.skills.length} tracked skills demonstrated · {data.credits} approved course credits</p>
+    {data.next.map(s=><button key={s.id} className={btn+' block text-left'} onClick={()=>{
+      const topic=(s.status==='developing'?'Reteach with a different example and check independently • ':s.due?'Apply in a new situation • ':'Check readiness and teach • ')+s.title;
+      window.location.assign(path('new-'+uuid())+'?'+new URLSearchParams({topic:topic.slice(0,500),target:s.id,track:s.track in TRACKS?s.track:'CREATION_SCIENCE'}));
+    }}>{s.status==='developing'?'Revisit':s.due?'Review':'Check readiness'} · {s.title}</button>)}
+    {data.courses.map((c,i)=><p key={i}>{c.title} · {c.ready?'Ready for parent review':c.missing.length+' missing skills · pending review'}</p>)}
+    <details><summary>All tracked skills</summary>{data.skills.map(s=><p key={s.id}>{s.title} · {s.status} · {s.attempts} evaluations</p>)}</details>
+  </section>;
+}
 export function UnitShelf(){
   const [units,set]=useState<{item:string;topic:string;count:number}[]>([]);
   const [error,fail]=useState(false);
   useEffect(()=>{void unitApi<typeof units>('').then(set).catch(()=>fail(true));},[]);
   if(error)return <p>Could not load saved units. Refresh to retry.</p>;
-  return units.length?<section className="space-y-2"><h2 className="font-serif text-3xl">My units</h2>{units.map(u=><Link className="block rounded-xl border bg-white p-4 [overflow-wrap:anywhere]" key={u.item} href={path(u.item)}>{u.topic} · {u.count} investigations →</Link>)}</section>:null;
+  return <><ProgressPanel/>{units.length?<section className="space-y-2"><h2 className="font-serif text-3xl">My units</h2>{units.map(u=><Link className="block rounded-xl border bg-white p-4 [overflow-wrap:anywhere]" key={u.item} href={path(u.item)}>{u.topic} · {u.count} investigations →</Link>)}</section>:null}</>;
 }
 async function outline(topic:string,branch='',parent='',family=false){
   const {nodes}=await unitApi<{nodes:Topic[]}>('/outline',{topic,branch},'POST',family);
@@ -75,8 +96,8 @@ function SkillPicker({part,choose,family}:{part:Part;family:boolean;choose:(id:s
     },350);
     return ()=>{active=false;clearTimeout(timer);};
   },[q,family]);
-  return <details><summary className="cursor-pointer font-semibold">Review target · {part.target||'Unmapped'}</summary>
-    <p>Choose a skill before planning to review independent work against it. Unmapped work can still be saved.</p>
+  return <details><summary className="cursor-pointer font-semibold">Review target · {part.target||'Automatic for individual work'}</summary>
+    <p>Individual lessons match skills automatically. Select one here to override matching. Shared lessons with multiple grades need a manual target.</p>
     <input className={field} maxLength={100} aria-label="Search skills" placeholder="Skill or standard code" value={q} onChange={e=>type(e.target.value)}/>
     <p role="status">{status}</p>
     {part.target&&<button className={btn} onClick={()=>choose('')}>Clear target</button>}
@@ -120,11 +141,21 @@ export default function UnitBuilder({initial,item,student,family=false}:{initial
     const request={...u.request,level:levels};
     const guide=p.guide||await unitApi<Guide>('/guide',{subject:request,focus:p,grades,depth:u.depth,options:u.options},'POST',family);
     if(guideOnly){await save({...u,parts:replace(p,{guide})});return;}
+    let adaptation=p.adaptation;
+    if(!adaptation&&!p.lesson&&guide.lanes.length===1){
+      msg('Checking curriculum targets and earlier work…');
+      try{
+        adaptation=await unitApi<Adaptation>('/adaptive/plan',{lane:guide.lanes[0],title:p.title,question:p.question,target:p.target||''});
+      }catch(e){
+        await save({...u,parts:replace(p,{guide})});
+        throw Error('Guide saved. Curriculum matching failed. Retry or select a review target manually.');
+      }
+    }
     const lesson=p.lesson||'new-'+uuid();
-    await save({...u,parts:replace(p,{guide,lesson})});
+    await save({...u,parts:replace(p,{guide,lesson,adaptation})});
     msg('Teaching guide saved. Planning your interactive lesson…');
-    await prepareClassroom(student,lesson,{...request,targets:p.target?[p.target]:request.targets,topic:(request.topic+' — '+p.title).slice(0,500),action:'plan',
-      learning_need:[p.question,u.depth,u.options.join(', '),guide.lanes.length===1?'Teach only grade '+guide.lanes[0].grade:'Teach each grade separately after a common hook.',guide.opening,...guide.lanes.map(l=>l.grade+' — '+l.task+' Evidence: '+l.proof)].join('\n').slice(0,2000)});
+    await prepareClassroom(student,lesson,{...request,targets:adaptation?.targets??(p.target?[p.target]:request.targets),topic:(request.topic+' — '+p.title).slice(0,500),action:'plan',
+      learning_need:[p.question,...(adaptation?[adaptation.instruction]:[]),u.depth,u.options.join(', '),guide.lanes.length===1?'Teach only grade '+guide.lanes[0].grade:'Teach each grade separately after a common hook.',guide.opening,...guide.lanes.map(l=>l.grade+' — '+l.task+' Evidence: '+l.proof)].join('\n').slice(0,2000)});
     msg('Your guide and interactive lesson are ready to open.');
   }
   const move=(i:number,step:number)=>{const parts=[...u.parts];parts.splice(i+step,0,...parts.splice(i,1));update({parts});};
@@ -173,6 +204,11 @@ export default function UnitBuilder({initial,item,student,family=false}:{initial
         return <article className="space-y-3 rounded-2xl border bg-white p-5" key={p.key}>
           <small>Day {first}{last>first?'–'+last:''} · {p.selected?p.section:'Prerequisite'}</small>
           <h2 className="font-serif text-2xl">{p.title}</h2><p>{p.question}</p>
+          {p.adaptation&&<div className="rounded-xl bg-[#f5f7ec] p-3">
+            <strong>{p.adaptation.labels.length?'Planned skills':'No confident match · work will be saved without automatic credit'}</strong>
+            {p.adaptation.labels.map(x=><p key={x}>{x}</p>)}
+            {p.adaptation.checks.map(x=><p key={x}>{x}</p>)}
+          </div>}
           {!p.lesson&&<SkillPicker family={family} part={p} choose={target=>update({parts:replace(p,{target})})}/>}
           {family&&!p.guide&&<button className={btn} onClick={()=>void run(()=>start(p,true))}>Prepare family guide for assignment</button>}
           {p.guide&&<><strong>Try this together</strong><p>{p.guide.opening}</p>
