@@ -452,12 +452,17 @@ async def test_four_day_household_work_and_review(monkeypatch):
         finally:
             await conn.close()
 
+        next_for_child = {}
         for day, (answer, expected) in enumerate(work, 1):
             for i, (age, grade) in enumerate(ages):
                 child = children[i]
                 key = f"{stem}-{day}-{age}"
                 request = {"topic": f"Estuary field study day {day} {stem}", "targets": [skill],
                            "track": "CREATION_SCIENCE", "level": f"Age {age}, grade {grade}"}
+                if child in next_for_child:
+                    key = next_for_child[child]["item"]
+                    request = next_for_child[child]["request"]
+                    assert request["level"] == f"Age {age}, grade {grade}"
                 slug = classrooms.classroom_slug(classrooms.ClassroomRequest(**request), child)
                 await canonical_store.canonical_store.save(slug, {
                     "id": slug, "topic": request["topic"], "title": base.blueprint.title,
@@ -481,6 +486,14 @@ async def test_four_day_household_work_and_review(monkeypatch):
                     assert recommendation["mode"] == {"developing": "Reteach", "needs_review": "Check understanding",
                                                       "demonstrated": "Apply in a new setting"}[expected]
                     assert recommendation["request"]["targets"] == [skill]
+                    assert recommendation["item"] != key
+                    next_for_child[child] = recommendation
+                    progress = checked(await client.get("/brain/unit-maps/adaptive/progress"))
+                    if expected == "developing":
+                        assert progress["next"][0]["item"] == key
+                    if expected == "demonstrated":
+                        assert progress["skills"][0]["status"] == "demonstrated"
+                        assert not progress["next"]
                     assert recommendation["item"] == checked(await client.post(follow, json=payload))["item"]
                     assert (await client.post(follow, json=payload, headers=other)).status_code == 404
                     portfolio = checked(await client.get(f"/brain/journal/portfolio/{child}"))
