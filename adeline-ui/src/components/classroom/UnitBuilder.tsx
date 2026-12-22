@@ -3,7 +3,7 @@ import {supabase} from '@/lib/supabase';
 import {TRACKS,type ClassroomTrack} from '@/lib/classroom-client';
 import Link from 'next/link';
 import {useEffect,useState} from 'react';
-import {listSavedClassroomWork,type SavedClassroomRecord,prepareClassroom,type ClassroomRequest} from '@/lib/classroom-client';
+import {getClassroom,listSavedClassroomWork,type SavedClassroomRecord,prepareClassroom,type ClassroomRequest} from '@/lib/classroom-client';
 
 type Topic={section:string; title:string; question:string; needs:number[]};
 type Lane={grade:string;check:string;teach:string;task:string;hint:string;proof:string};
@@ -30,9 +30,11 @@ export async function unitApi<T>(route:string,body?:unknown,method=body?'POST':'
   if(!response.ok)throw Error(typeof data?.detail==='string'?data.detail:'Unable to update the unit. Please try again.');
   return data;
 }
-type Skill={id:string;title:string;status:string;attempts:number;due:boolean;track:string};
+type Skill={item?:string;submission?:string;id:string;title:string;status:string;attempts:number;due:boolean;track:string};
 type Progress={skills:Skill[];next:Skill[];credits:number;courses:{title:string;missing:string[];ready:boolean}[]};
-function ProgressPanel(){
+function ProgressPanel({student}:{student:string}){
+  const [opening,busy]=useState(false);
+  const [warning,warn]=useState('');
   const [data,set]=useState<Progress>();
   const [failed,fail]=useState(false);
   useEffect(()=>{void unitApi<Progress>('/adaptive/progress').then(set).catch(()=>fail(true));},[]);
@@ -42,20 +44,31 @@ function ProgressPanel(){
   return <section className="space-y-3 rounded-2xl border bg-white p-5 [overflow-wrap:anywhere]">
     <h2 className="font-serif text-2xl">What to work on next</h2>
     <p>{shown} of {data.skills.length} tracked skills demonstrated · {data.credits} approved course credits</p>
-    {data.next.map(s=><button key={s.id} className={btn+' block text-left'} onClick={()=>{
+    {data.next.map(s=><button key={s.id} disabled={opening} className={btn+' block text-left'} onClick={async()=>{
+      if(s.item&&s.submission&&student){
+        busy(true);warn('');
+        try{
+          const next=await unitApi<{item:string;request:ClassroomRequest}>('/adaptive/next',{submission:s.submission,item:s.item,skill:s.id});
+          if(!await getClassroom(student,next.item))await prepareClassroom(student,next.item,next.request);
+          window.location.assign(path(next.item)+'?resume='+encodeURIComponent(s.item));
+        }catch{warn('Could not prepare this follow-up. Your saved work is unchanged.');busy(false);}
+        return;
+      }
       const topic=(s.status==='developing'?'Reteach with a different example and check independently • ':s.due?'Apply in a new situation • ':'Check readiness and teach • ')+s.title;
       window.location.assign(path('new-'+uuid())+'?'+new URLSearchParams({topic:topic.slice(0,500),target:s.id,track:s.track in TRACKS?s.track:'CREATION_SCIENCE'}));
     }}>{s.status==='developing'?'Revisit':s.due?'Review':'Check readiness'} · {s.title}</button>)}
+    {opening&&<p role="status">Preparing your follow-up…</p>}
+    {warning&&<p role="alert">{warning}</p>}
     {data.courses.map((c,i)=><p key={i}>{c.title} · {c.ready?'Ready for parent review':c.missing.length+' missing skills · pending review'}</p>)}
     <details><summary>All tracked skills</summary>{data.skills.map(s=><p key={s.id}>{s.title} · {s.status} · {s.attempts} evaluations</p>)}</details>
   </section>;
 }
-export function UnitShelf(){
+export function UnitShelf({student=""}:{student?:string}){
   const [units,set]=useState<{item:string;topic:string;count:number}[]>([]);
   const [error,fail]=useState(false);
   useEffect(()=>{void unitApi<typeof units>('').then(set).catch(()=>fail(true));},[]);
   if(error)return <p>Could not load saved units. Refresh to retry.</p>;
-  return <><ProgressPanel/>{units.length?<section className="space-y-2"><h2 className="font-serif text-3xl">My units</h2>{units.map(u=><Link className="block rounded-xl border bg-white p-4 [overflow-wrap:anywhere]" key={u.item} href={path(u.item)}>{u.topic} · {u.count} investigations →</Link>)}</section>:null}</>;
+  return <><ProgressPanel student={student}/>{units.length?<section className="space-y-2"><h2 className="font-serif text-3xl">My units</h2>{units.map(u=><Link className="block rounded-xl border bg-white p-4 [overflow-wrap:anywhere]" key={u.item} href={path(u.item)}>{u.topic} · {u.count} investigations →</Link>)}</section>:null}</>;
 }
 async function outline(topic:string,branch='',parent='',family=false){
   const {nodes}=await unitApi<{nodes:Topic[]}>('/outline',{topic,branch},'POST',family);
