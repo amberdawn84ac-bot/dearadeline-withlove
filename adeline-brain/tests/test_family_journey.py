@@ -268,13 +268,22 @@ async def test_saved_family_investigation_preserves_evidence_and_credits_once(mo
 
 @pytest.mark.asyncio
 async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_skill_once(monkeypatch):
+    from app.api import unit_maps as units
+    from app.curriculum.classroom_review import QualityReview
+    from app.services.classroom_assessment import Review, RubricReview
+    from app.services.resource_router import resource_router
+    from tests.test_classroom_authoring_contract import valid_plan
+
     redis = disposable_redis()
     suffix = uuid4().hex
     learner = f"classroom-{suffix}"
     parent = f"classroom-parent-{suffix}"
-    skill = f"estuary-density-{suffix}"
+    skill = f"SCI.JOURNEY.DEPTH.{suffix}"
+    topic = f"Estuary layers {suffix}"
+    focus = "Compare sampling depths"
     first_request = {
-        "topic": f"Compare estuary layers {suffix}",
+        "topic": f"{topic} — {focus}",
+        "level": "8",
         "track": "CREATION_SCIENCE",
         "targets": [skill],
     }
@@ -291,7 +300,41 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
             "next_step": "Compare those samples under a different tide.",
         }],
     }))
-    monkeypatch.setattr(classrooms, "generate_json", review)
+    # Exercise the mounted planner, background builder, validators and quality
+    # review, not a pre-seeded canonical. Only the provider responses are fixed.
+    authored = []
+    quality = []
+
+    async def generate(policy, schema, context):
+        if schema is classrooms.Blueprint:
+            assert [t["id"] for t in context["curriculum_targets"]] == [skill]
+            authored.append("plan")
+            return classrooms.validate_draft(schema, json.dumps(valid_plan()), context)
+        if schema is classrooms.Scene:
+            brief = context["requested_scene"]
+            draft = next(s for s in reference.scenes if s.id == brief["id"])
+            authored.append(draft.id)
+            return classrooms.validate_draft(schema, draft.model_dump_json(), context)
+        if schema is QualityReview:
+            quality.append("reviewed")
+            return schema.model_validate({"findings": [{
+                "criterion_id": c["id"], "scene_id": scene.id, "verdict": "pass",
+                "observation": "The fixture provides an observation and an independent application.",
+            } for c in context["class_quality_rubric"]["criteria"]]})
+        if schema is RubricReview:
+            return schema.model_validate({"observations": [{
+                "criterion_id": c["id"], "level": "proficient",
+                "evidence_quote": context["learner_work"]["text"],
+                "explanation": "The synthetic fixture links its observation to its proposed sampling depths.",
+                "next_step": "Try another sampling situation.",
+            } for c in context["rubric"]["criteria"]]})
+        assert schema is Review
+        return await review(policy, schema, context)
+
+    monkeypatch.setattr(classrooms, "generate_json", generate)
+    monkeypatch.setattr(classrooms, "provider_pause", lambda: None)
+    monkeypatch.setattr(resource_router, "search", AsyncMock(return_value={"resources": [ESTUARY_SOURCE]}))
+    monkeypatch.setattr(units, "_ready", False)
     for module in (canonical_store, rate_limit, redis_client):
         monkeypatch.setattr(module, "redis_client", redis)
     try:
@@ -304,15 +347,14 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
                     user_id, f"{user_id}@example.test", role, owner,
                 )
             await conn.execute(
-                'INSERT INTO "CurriculumConcept"(id,title,description,track,difficulty) '
-                "VALUES ($1,'Depth sampling','Compare samples at both depths.','CREATION_SCIENCE','EMERGING')",
+                'INSERT INTO "OASStandard"(code,subject,grade,"gradeBand",strand,description,track) '
+                "VALUES ($1,'Science',8,'6-8','Synthetic test only','Compare samples at both depths.','CREATION_SCIENCE')",
                 skill,
             )
         finally:
             await conn.close()
 
         for request, classroom in (
-            (first_request, reference),
             (second_request, reference.model_copy(update={
                 "scenes": [
                     s.model_copy(update={"learner_task": "Explain the changed boundary and design a sampling schedule."})
@@ -335,13 +377,66 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
             headers={"Authorization": f"Bearer {token(learner)}"},
         ) as client:
             collection = f"/brain/classroom/{learner}"
+            root = "/brain/unit-maps"
+            reviewer = {"Authorization": f"Bearer {token(parent)}"}
+            map_item = f"new-{suffix}"
+            guide = {
+                "opening": "Why could water from one place have different salinity?",
+                "materials": ["clear cups", "salt", "water"],
+                "steps": ["Compare equal volumes", "Record the layers"],
+                "lanes": [{
+                    "grade": "8", "check": "What is density?",
+                    "teach": "Compare equal-volume samples of fresh and salty water and reason about density.",
+                    "task": "Compare the layers and recommend two sample depths.",
+                    "hint": "Look at the top and bottom at one spot.",
+                    "proof": "Explain why two depths can have different salinity.",
+                }],
+                "together": "Compare the observations and share a recommendation.",
+            }
+            saved_map = checked(await client.put(f"{root}/{map_item}", headers=reviewer, json={
+                "request": {"topic": topic, "track": "CREATION_SCIENCE", "level": "8"},
+                "parts": [{"key": "depths", "section": "Water", "title": focus,
+                           "question": "Why do sample depths matter?", "selected": True,
+                           "guide": guide, "target": skill}],
+                "depth": "One week", "options": [], "revision": 0,
+            }))
+            assert checked(await client.post(f"{root}/{map_item}/assign/depths", headers=reviewer, json={
+                "child": learner, "grade": "8", "revision": saved_map["revision"],
+            }))["created"]
+            summary = checked(await client.get(root))
+            assert len(summary) == 1 and summary[0]["topic"] == topic
+            assigned = checked(await client.get(f"{root}/{summary[0]['item']}"))
+            part = assigned["parts"][0]
+            assert assigned["request"]["level"] == "8" and part["target"] == skill
+            first_request = {
+                **assigned["request"], "topic": assigned["request"]["topic"] + " — " + part["title"],
+                "targets": [part["target"]],
+                "learning_need": part["guide"]["lanes"][0]["task"] + " Evidence: " + part["guide"]["lanes"][0]["proof"],
+            }
+            lesson_id = f"new-{suffix}"
+            part["lesson"] = lesson_id
+            checked(await client.put(f"{root}/{summary[0]['item']}", json=assigned))
+            assert checked(await client.get(collection)) == []
             estuary = checked(await client.post(f"{collection}/{ESTUARY_ITEM}", json=first_request))
             assert estuary["phase"] == "ready"
-            path = f"{collection}/{suffix}"
-            opened = checked(await client.post(path, json=first_request))
+            path = f"{collection}/{lesson_id}"
+            planned = checked(await client.post(path, json=first_request))
+            assert planned["phase"] == "planned" and planned["built_scenes"] == 0
+            assert checked(await client.get(path))["id"] == planned["id"]
+            assert checked(await client.post(path, json={**first_request, "action": "build"}))["phase"] == "building"
+            for _ in range(200):
+                opened = checked(await client.get(path))
+                if opened["phase"] in {"ready", "failed"}:
+                    break
+                await asyncio.sleep(0.05)
+            assert opened["phase"] == "ready", opened.get("error")
+            assert opened["built_scenes"] == len(reference.scenes)
+            assert authored == ["plan", *[s.id for s in reference.scenes]]
+            assert quality == ["reviewed"]
+            assert checked(await client.post(path, json=first_request))["id"] == opened["id"]
+            assert len(authored) == 1 + len(reference.scenes)
             assert checked(await client.get(path))["id"] == opened["id"]
-            assert {row["item_id"] for row in checked(await client.get(collection))} == {ESTUARY_ITEM, suffix}
-            assert opened["phase"] == "ready"
+            assert {row["item_id"] for row in checked(await client.get(collection))} == {ESTUARY_ITEM, lesson_id}
             review.assert_not_awaited()
 
             submission = {"scene_id": scene.id, "text": text, "submission_key": suffix}
@@ -395,10 +490,10 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
                 reviewed = checked(await reopened_client.post(f"{path}/assessment", json=assessment))
             assert reviewed["status"] == "reviewed"
             assert [(f["skill_id"], f["result"]) for f in reviewed["findings"]] == [(skill, "demonstrated")]
+            assert reviewed["rubric_feedback"]
             assert checked(await client.post(f"{path}/assessment", json=assessment)) == reviewed
             review.assert_awaited_once()
             credit_path = f"/brain/credits/{learner}"
-            reviewer = {"Authorization": f"Bearer {token(parent)}"}
             scope = checked(await client.post(f"{credit_path}/courses", headers=reviewer, json={
                 "title": "Estuary field sampling",
                 "track": first_request["track"],
