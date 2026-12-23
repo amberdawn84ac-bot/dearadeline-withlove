@@ -1,19 +1,27 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import TodayPage from '../page';
 import CanonicalLessonPage from '../lesson/[taskId]/page';
 import * as brain from '@/lib/brain-client';
 import * as classroom from '@/lib/classroom-client';
+import { unitApi } from '@/components/classroom/UnitBuilder';
 vi.mock('@/lib/classroom-client', async importOriginal => ({
   ...await importOriginal<typeof import('@/lib/classroom-client')>(),
   getClassroom: vi.fn(),
   prepareClassroom: vi.fn(),
   listClassrooms: vi.fn(),
+  listUnitMaps: vi.fn(),
 }));
 vi.mock('@/components/classroom/ClassroomPlayer', () => ({ default: ({ state }: {state: {title:string}}) => <div>Saved classroom: {state.title}</div> }));
 
-vi.mock('next/navigation', () => ({ useParams: () => ({ taskId: 'today-1' }) }));
+const route = vi.hoisted(() => ({ taskId: 'today-1' }));
+vi.mock('next/navigation', () => ({ useParams: () => route }));
+vi.mock('@/components/classroom/UnitBuilder', () => ({
+  default: ({ initial }: { initial: { request: {topic:string} } }) => <div>Saved unit: {initial.request.topic}</div>,
+  unitApi: vi.fn(),
+  makeUnit: vi.fn(),
+}));
 vi.mock('@/lib/useStudent', () => ({
   useStudent: () => ({
     loading: false,
@@ -93,6 +101,10 @@ const savedExperience = {
 describe('durable Today and experience reopening', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    route.taskId = 'today-1';
+    window.history.replaceState({}, '', '/');
+    vi.mocked(unitApi).mockResolvedValue(null);
+    vi.mocked(classroom.listUnitMaps).mockResolvedValue([]);
     vi.mocked(classroom.listClassrooms).mockResolvedValue([{ item_id: 'fresh-1', title: 'Matter and measurement', phase: 'ready' }]);
     vi.mocked(brain.peekLearningPlan).mockReturnValue(plan);
     vi.mocked(brain.getSavedTodayPlan).mockResolvedValue(plan);
@@ -121,6 +133,47 @@ describe('durable Today and experience reopening', () => {
     expect(await screen.findByRole('link', { name: /try a sample lesson/i })).toHaveAttribute('href', '/dashboard/lesson/reference-estuary-salinity');
     expect(screen.getByRole('link', { name: /start exploring a new topic/i })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: /continue your last lesson/i })).not.toBeInTheDocument();
+  });
+
+  it('opens a saved unit from Today even before a classroom is built', async () => {
+    vi.mocked(classroom.listClassrooms).mockResolvedValue([]);
+    vi.mocked(classroom.listUnitMaps).mockResolvedValue([{ item: 'new-assigned-energy', topic: 'Energy', count: 1 }]);
+    render(<TodayPage />);
+    expect(await screen.findByRole('link', { name: /Energy.*1 investigation/ })).toHaveAttribute('href', '/dashboard/lesson/new-assigned-energy');
+    expect(classroom.prepareClassroom).not.toHaveBeenCalled();
+    expect(brain.getLearningPlan).not.toHaveBeenCalled();
+  });
+
+  it('keeps saved classrooms available if units fail and retries only the unit index', async () => {
+    vi.mocked(classroom.listUnitMaps).mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce([{ item: 'new-energy', topic: 'Energy', count: 3 }]);
+    render(<TodayPage />);
+    expect(await screen.findByRole('link', { name: 'Continue Matter and measurement' })).toBeInTheDocument();
+    expect(await screen.findByText('Your saved units could not be loaded.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Try loading units again' }));
+    expect(await screen.findByRole('link', { name: /Energy.*3 investigations/ })).toBeInTheDocument();
+    expect(classroom.listClassrooms).toHaveBeenCalledTimes(1);
+  });
+
+  it('loads the saved unit instead of starting a new investigation', async () => {
+    route.taskId = 'new-assigned-energy';
+    vi.mocked(classroom.getClassroom).mockResolvedValue(null);
+    vi.mocked(unitApi).mockResolvedValue({request: {topic: 'Energy'}});
+    render(<CanonicalLessonPage />);
+    expect(await screen.findByText('Saved unit: Energy')).toBeInTheDocument();
+    expect(unitApi).toHaveBeenCalledWith('/new-assigned-energy');
+    expect(classroom.prepareClassroom).not.toHaveBeenCalled();
+  });
+
+  it('returns to the unit when a saved lesson ID has no classroom yet', async () => {
+    route.taskId = 'new-interrupted';
+    window.history.replaceState({}, '', '/?unit=new-assigned-energy');
+    vi.mocked(classroom.getClassroom).mockResolvedValue(null);
+    render(<CanonicalLessonPage />);
+    expect(await screen.findByRole('heading', {name: 'Your interactive lesson is not available yet'})).toBeInTheDocument();
+    expect(screen.getByRole('link', {name: 'Back to unit'})).toHaveAttribute('href', '/dashboard/lesson/new-assigned-energy');
+    expect(screen.queryByLabelText('What are we exploring?')).not.toBeInTheDocument();
+    expect(classroom.prepareClassroom).not.toHaveBeenCalled();
   });
 
   it('reopens a ready experience with zero build/author requests', async () => {

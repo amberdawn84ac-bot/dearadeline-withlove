@@ -3,9 +3,38 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useStudent } from '@/lib/useStudent';
-import { ESTUARY_ITEM, listClassrooms } from '@/lib/classroom-client';
+import { ESTUARY_ITEM, listClassrooms, listUnitMaps, type SavedUnitSummary } from '@/lib/classroom-client';
 import { AdelineConversationCard } from '@/components/AdelineConversationCard';
 import styles from '@/components/nav/sites-dashboard.module.css';
+
+function SavedUnits() {
+  const [units, setUnits] = useState<SavedUnitSummary[] | null>(null);
+  const [error, setError] = useState(false);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setError(false);
+    setUnits(null);
+    listUnitMaps().then((rows) => { if (active) setUnits(rows); })
+      .catch(() => { if (active) setError(true); });
+    return () => { active = false; };
+  }, [retry]);
+
+  if (units?.length === 0 && !error) return null;
+  return <section className="mt-7" aria-label="Your saved units">
+    <h2 className="text-2xl text-[#183d32]">Your saved units</h2>
+    {error ? <div className="mt-4" role="alert">
+      <p className={styles.error}>Your saved units could not be loaded.</p>
+      <button type="button" className="min-h-11 underline text-[#183d32]" onClick={() => setRetry(value => value + 1)}>Try loading units again</button>
+    </div> : units === null ? <p className="mt-4" role="status">Checking for saved units…</p> :
+      <div className="mt-4 grid gap-4 sm:grid-cols-2">{units.map(unit =>
+        <Link key={unit.item} href={`/dashboard/lesson/${encodeURIComponent(unit.item)}`} className="rounded-2xl border border-[#d9cfbc] bg-[#fffdf7] p-5 text-[#183d32]">
+          <h3 className="text-xl">{unit.topic}</h3>
+          <p className="mt-2 text-sm">{unit.count} {unit.count === 1 ? 'investigation' : 'investigations'} · Open unit</p>
+        </Link>
+      )}</div>}
+  </section>;
+}
 
 export default function TodayPage() {
   const { student, loading } = useStudent();
@@ -44,6 +73,7 @@ export default function TodayPage() {
       {startHref && <Link href={startHref} className="mt-5 inline-block px-5 py-3 font-semibold underline underline-offset-4">Start exploring a new topic →</Link>}
       {resume && resume.item_id !== ESTUARY_ITEM && <Link href={sampleHref} className="mt-5 inline-block px-5 py-3 font-semibold underline underline-offset-4">Open the marine biology family lab</Link>}
     </section>
+    <SavedUnits key={student.id} />
     <div className="mt-7"><AdelineConversationCard studentId={student.id} gradeLevel={student.gradeLevel ?? '8'} heightClass="h-[440px]" label="Talk with Adeline" /></div>
     <section className="mt-7" aria-label="Your explorations">
       <h2 className="text-2xl text-[#183d32]">Recent explorations</h2>
