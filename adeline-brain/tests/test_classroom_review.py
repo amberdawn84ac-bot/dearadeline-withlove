@@ -132,7 +132,12 @@ async def test_revises_a_failed_scene_then_rechecks_before_publication():
     updated, audit = await review_and_repair(
         bp, scenes, generate=generate, make_scene_context=context,
         on_repair=persist,
+        review_context={"supplied_resources": [{"id": "test-source", "title": "Ratios"}]},
     )
+    calls = generate.await_args_list
+    assert calls[0].args[2]["review_context"]["supplied_resources"][0]["id"] == "test-source"
+    assert calls[1].args[2]["scene_being_revised"]["content"] == basic_scene(0)["content"]
+    assert calls[2].args[2]["previous_review"]["findings"][0]["verdict"] == "revise"
     assert updated[0].content == improved.content
     assert len(seen_contexts) == 1
     assert "scaling" in seen_contexts[0]
@@ -145,7 +150,9 @@ async def test_revises_a_failed_scene_then_rechecks_before_publication():
 async def test_unresolved_quality_gaps_fail_closed():
     bp = reviewed_blueprint()
     scenes = [Scene.model_validate(basic_scene(i)) for i in range(4)]
-    generate = AsyncMock(side_effect=[review("revise"), scenes[0], review("revise")])
+    generate = AsyncMock(side_effect=[
+        review("revise"), scenes[0], review("revise"), scenes[0], review("revise"),
+    ])
     with pytest.raises(ValueError, match="instructional gaps"):
         await review_and_repair(
             bp, scenes, generate=generate,
@@ -155,3 +162,5 @@ async def test_unresolved_quality_gaps_fail_closed():
             },
             on_repair=AsyncMock(),
         )
+
+    assert generate.await_count == 5
