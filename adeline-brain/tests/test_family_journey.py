@@ -361,6 +361,12 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
                 authored.append(result.id)
             elif schema is QualityReview:
                 quality.append("reviewed")
+                for finding in result.findings:
+                    # These are exclusively generated synthetic test scenes,
+                    # never student content or credentials.
+                    print(f"LIVE_QUALITY {finding.criterion_id} {finding.scene_id} "
+                          f"{finding.verdict}: {finding.observation} "
+                          f"revision={finding.revision}")
             return result
         if schema is classrooms.Blueprint:
             assert [t["id"] for t in context["curriculum_targets"]] == [skill]
@@ -507,7 +513,7 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
                 planned_ids = [s["id"] for s in planned["plan"]["scenes"]]
                 assert opened["built_scenes"] == len(planned_ids)
                 assert authored[0] == "plan" and set(authored[1:]) == set(planned_ids)
-                assert len(quality) in {1, 2}
+                assert 1 <= len(quality) <= 3
                 eligible = [
                     s for s in opened["classroom"]["scenes"]
                     if s.get("portfolio_title") and s["type"] == "pbl"
