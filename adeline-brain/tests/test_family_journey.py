@@ -355,7 +355,44 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
             review.assert_not_awaited()
 
             assessment = {"submission_key": suffix}
-            reviewed = checked(await client.post(f"{path}/assessment", json=assessment))
+
+            # An actual mounted assessment request must preserve the accepted work
+            # when every configured provider is unavailable. Reopen with a fresh
+            # authenticated HTTP client (as on a second device) before retrying.
+            successful_review = review.side_effect
+            review.side_effect = RuntimeError("synthetic provider outage")
+            failed = await client.post(f"{path}/assessment", json=assessment)
+            assert failed.status_code == 503
+            assert "Your work is saved" in failed.json()["detail"]
+            review.assert_awaited_once()
+            conn = await config.get_db_conn()
+            try:
+                assert await conn.fetchval(
+                    'SELECT count(*) FROM "EvidenceAttempt" WHERE "studentId"=$1 AND "submissionKey"=$2',
+                    learner, suffix,
+                ) == 1
+                assert await conn.fetchval(
+                    'SELECT count(*) FROM "ClassroomAssessment" WHERE "studentId"=$1',
+                    learner,
+                ) == 0
+                assert await conn.fetchval(
+                    'SELECT count(*) FROM "StudentSkillState" WHERE "studentId"=$1',
+                    learner,
+                ) == 0
+            finally:
+                await conn.close()
+            review.reset_mock()
+            review.side_effect = successful_review
+            async with AsyncClient(
+                transport=ASGITransport(app=production_app), base_url="http://test",
+                headers={"Authorization": f"Bearer {token(learner)}"},
+            ) as reopened_client:
+                reopened = checked(await reopened_client.get(path))
+                assert reopened["responses"][scene.id]["text"] == text
+                assert checked(await reopened_client.post(f"{path}/responses", json=submission)) == saved
+                recovered = checked(await reopened_client.get(f"/brain/journal/portfolio/{learner}"))
+                assert [(item["reflection"], item["evidence_only"]) for item in recovered["items"]] == [(text, True)]
+                reviewed = checked(await reopened_client.post(f"{path}/assessment", json=assessment))
             assert reviewed["status"] == "reviewed"
             assert [(f["skill_id"], f["result"]) for f in reviewed["findings"]] == [(skill, "demonstrated")]
             assert checked(await client.post(f"{path}/assessment", json=assessment)) == reviewed
