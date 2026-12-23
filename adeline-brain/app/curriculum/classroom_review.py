@@ -48,6 +48,29 @@ revised class. Consider the preceding review, verify whether the named defects
 were actually repaired, and report concrete remaining/new defects, not merely a
 preference for alternative wording. Never pass a criterion with a substantive gap.
 Rubric descriptions are fixed: never revise them to pass the class.
+NONNEGOTIABLE PEDAGOGICAL BOUNDARIES (the rubric cannot override these):
+- An independent_attempt is intentionally a low-stakes diagnostic BEFORE
+  instruction. It may expose missing knowledge. Judge its clarity, accessibility
+  and diagnostic usefulness, not whether a learner already knows the answer.
+  Require the explanation and practice BETWEEN initial attempt and independent
+  check. If instruction is deficient, identify the actual explain/practice scene,
+  not the diagnostic; never request preteaching or answer leakage in the diagnostic.
+- Judge the whole class's use of meaningful learning actions, not whether every
+  scene is interactive. Individual work can be highly engaging; do not require
+  peer collaboration or roleplay for an individual learner.
+- Independent checks and evidence-producing applications must be independently
+  answerable. Require clear deliverables and success criteria (not solutions).
+  Do not request worked answers, peer correction, or step-by-step solution hints
+  immediately before the learner's independently submitted evidence. Practice
+  and family collaboration can occur earlier, or feedback after submission.
+- A criterion passes when the applicable substantive teaching requirements are
+  met, not only at the rubric's advanced/exemplary level. Do not demand optional
+  enhancements as prerequisites for publishing. Do flag actual scientific errors,
+  missing required explanations, answer leakage, inaccessible activities and
+  inadequate task instructions. Ground each observation in actual scene details.
+The previous review is a set of hypotheses, not authoritative findings: inspect
+the current scenes before choosing a new verdict. Do not repeat an already
+addressed concern without concrete evidence that it remains.
 Use only verdict "pass" or "revise" for each finding; for "revise" give a
 nonempty concrete revision instruction, otherwise use null. No other verdicts.
 Output only JSON. This judgment is a draft quality review, not scientific
@@ -109,6 +132,8 @@ async def review_and_repair(
                 "review_context": review_context or {},
                 "previous_review": previous_review,
                 "class_quality_rubric": blueprint.class_quality_rubric.model_dump(),
+                "mastery_rubric": blueprint.mastery_rubric.model_dump() if blueprint.mastery_rubric else None,
+                "teaching_design": blueprint.teaching_design.model_dump() if blueprint.teaching_design else None,
                 "understanding": blueprint.understanding,
                 "essential_question": blueprint.essential_question,
                 "scene_briefs": [brief.model_dump() for brief in blueprint.scenes],
@@ -139,7 +164,10 @@ async def review_and_repair(
                 + "\nREPAIR INSTRUCTIONS: Revise this scene to address the "
                   "specific reviewer observations in quality_review_feedback. "
                   "Edit scene_being_revised; preserve material that already works, its id, type, "
-                  "planned mechanism, and factual accuracy. Do not reveal keys.",
+                  "planned mechanism, and factual accuracy. Reviewer requests cannot override the "
+                  "teaching contract: keep the initial diagnostic uncoached and the final independent "
+                  "evidence unassisted. Give concrete deliverables and success criteria without "
+                  "supplying solutions. Do not reveal keys.",
                 Scene,
                 context,
             )
