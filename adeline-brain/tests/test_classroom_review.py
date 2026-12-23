@@ -141,6 +141,13 @@ async def test_revises_a_failed_scene_then_rechecks_before_publication():
     assert updated[0].content == improved.content
     assert len(seen_contexts) == 1
     assert "scaling" in seen_contexts[0]
+    policy = calls[0].args[0]
+    assert "diagnostic BEFORE" in policy
+    assert "do not require" in policy and "peer collaboration" in policy
+    assert "without concrete evidence" in policy
+    assert "mastery_rubric" in calls[0].args[2]
+    assert "teaching_design" in calls[0].args[2]
+    assert "uncoached" in calls[1].args[0] and "unassisted" in calls[1].args[0]
     assert generate.await_count == 3
     persist.assert_awaited_once()
     assert audit["findings"][0]["verdict"] == "pass"
