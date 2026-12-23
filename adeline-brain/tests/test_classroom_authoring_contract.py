@@ -56,6 +56,30 @@ def test_new_authoring_requires_evidence_and_rubrics_without_breaking_saved_read
     assert api.authoring_response_format("groq", Blueprint, context()) == {"type": "json_object"}
 
 
+def test_blueprint_schema_encodes_scene_type_purpose_and_mechanism_compatibility():
+    contract = api.authoring_contract(Blueprint, context())
+    options = contract["properties"]["scenes"]["items"]["anyOf"]
+    variants = {
+        option["$ref"].split("/")[-1]:
+            contract["$defs"][option["$ref"].split("/")[-1]]["properties"]
+        for option in options
+    }
+    independent = variants["IndependentSceneBrief"]
+    assert set(independent["type"]["enum"]) == {"quiz", "pbl"}
+    assert set(independent["purpose"]["enum"]) == {"independent_attempt", "independent_check"}
+    assert independent["mechanism"] == {"type": "null"}
+    interactive = variants["InteractiveSceneBrief"]
+    assert interactive["type"]["enum"] == ["interactive"]
+    assert set(interactive["mechanism"]["enum"]) == {
+        item["id"] for item in authoring_capabilities()["mechanisms"]
+    }
+    assert "independent_check" not in interactive["purpose"]["enum"]
+    other = variants["OtherSceneBrief"]
+    assert other["mechanism"] == {"type": "null"}
+    assert "interactive" not in other["type"]["enum"]
+    assert "never slide" in contract["properties"]["scenes"]["description"]
+
+
 def test_all_missing_scene_evidence_is_reported_in_one_repair():
     plan = valid_plan()
     for scene in plan["scenes"]:
@@ -109,6 +133,10 @@ async def test_schema_negotiation_keeps_request_cap_and_json_mode_uses_full_cont
     repair = calls[2]["messages"][-1]["content"]
     assert all(f"{scene['id']}.evidence" in repair for scene in missing["scenes"][:2])
     assert "not a summary slide" in repair
+    assert "AFTER independent_attempt and BEFORE independent_check" in repair
+    assert "interactive requires an exact mechanism ID" in repair
+    assert "Example of a workshop's STRUCTURE only" in calls[1]["messages"][0]["content"]
+    assert "not a fixed length or topic template" in calls[1]["messages"][0]["content"]
 
 
 def test_workshop_summary_slide_is_still_rejected():
