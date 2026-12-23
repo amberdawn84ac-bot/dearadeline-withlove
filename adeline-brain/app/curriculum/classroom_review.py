@@ -41,6 +41,8 @@ and failures to teach before asking for an independent final check.
 If a source is not supplied, do NOT pretend it verifies the fact; flag unsupported
 assertions that need verification. Never invent source access or student work.
 Rubric descriptions are fixed: never revise them to pass the class.
+Use only verdict "pass" or "revise" for each finding; for "revise" give a
+nonempty concrete revision instruction, otherwise use null. No other verdicts.
 Output only JSON. This judgment is a draft quality review, not scientific
 verification or evidence of actual student learning."""
 
@@ -49,11 +51,17 @@ def checked_review(review: QualityReview, blueprint: Blueprint) -> dict[str, lis
     rubric = blueprint.class_quality_rubric
     if rubric is None:
         raise ValueError("A new classroom needs its precommitted quality rubric.")
-    expected = {criterion.id for criterion in rubric.criteria}
+    return checked_review_ids(
+        review, {criterion.id for criterion in rubric.criteria},
+        {scene.id for scene in blueprint.scenes},
+    )
+
+
+def checked_review_ids(review: QualityReview, expected: set[str], scene_ids: set[str]) -> dict[str, list[str]]:
+    """Validate against the actual rubric and scenes, including during provider repair."""
     actual = [finding.criterion_id for finding in review.findings]
     if len(actual) != len(expected) or set(actual) != expected:
         raise ValueError("Review must address every class-quality criterion exactly once.")
-    scene_ids = {scene.id for scene in blueprint.scenes}
     repairs = {}
     for finding in review.findings:
         if finding.scene_id not in scene_ids:
