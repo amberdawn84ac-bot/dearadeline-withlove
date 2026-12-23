@@ -36,6 +36,45 @@ async def _chat(key, url, model):
         return "unavailable"
 
 
+async def _classroom():
+    """Author and validate a real plan and its first scene without learner records."""
+    from app.api import classrooms as api
+
+    body = api.ClassroomRequest(
+        topic="Investigate why saltwater can form a layer beneath freshwater",
+        track="CREATION_SCIENCE",
+        level="Age 12, grade 6",
+        materials="Clear cups, water, salt, spoon, and food coloring",
+    )
+    request = body.model_dump(mode="json")
+    learners = api.resolve_context(body.level, body.learner_context)
+    context = {
+        "learner_context": learners.authoring_context(),
+        "supplied_resources": list(api.available_sources(
+            [api.ESTUARY_SOURCE], include_catalog=False, topic=body.topic
+        ).values()),
+        "curriculum_targets": [],
+        "runtime_capabilities": api.authoring_capabilities(),
+        "authoring_revision": api.CLASSROOM_AUTHORING_REVISION,
+        "rubric_contract": api.RUBRIC_CONTRACT_REVISION,
+    }
+    blueprint = await api.generate_json(api.PLAN_POLICY, api.Blueprint, {
+        **request, **context,
+    })
+    if not (blueprint.teaching_design and blueprint.class_quality_rubric
+            and blueprint.mastery_rubric and blueprint.scenes):
+        return "invalid_plan"
+    brief = blueprint.scenes[0]
+    scene = await api.generate_json(api.SCENE_POLICY, api.Scene, {
+        "blueprint": blueprint.model_dump(),
+        "requested_scene": brief.model_dump(),
+        "previous_scenes": [],
+        "request": request,
+        **context,
+    })
+    return "ok" if (scene.id, scene.type) == (brief.id, brief.type) else "invalid_scene"
+
+
 async def _scout():
     from app.api.opportunities import daily_scout, _connection
     await daily_scout()
@@ -110,6 +149,7 @@ async def run_launch_probe():
         _check("gemini", lambda: _chat(api.GEMINI_API_KEY or api.GOOGLE_API_KEY,
                                       api.GEMINI_BASE_URL, api.GEMINI_MODEL)),
         _check("openai", lambda: _chat(api.OPENAI_API_KEY, "https://api.openai.com/v1", "gpt-4o-mini")),
+        _check("classroom_plan_and_scene", _classroom, 300),
         _check("daily_scout", _scout, 480),
     )
     logger.info("[LaunchCheck] finished")
