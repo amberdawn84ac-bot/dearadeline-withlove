@@ -152,6 +152,14 @@ def scene_delivery_rules(context):
         "the other two must be null. Every interaction needs prediction_prompt and "
         "observation_prompt, including diagrams, sequence and matching. "
     )
+    images = [source.get("image_url") for source in context.get("supplied_resources", [])
+              if isinstance(source.get("image_url"), str) and source["image_url"].startswith("https://")]
+    if images:
+        rules += "An image must use one exact supplied image_url and cite its supplied source_id. "
+    else:
+        rules += "No source image is supplied. Never use type=image or invent an image URL; use a native table, chart, layer stack, or worked example instead. "
+    if brief.get("purpose") == "explain":
+        rules += "Include a separate worked-through example (conceptual or numerical) distinct from the main explanation and learner task. "
     if mechanism in INTERACTION_AUTHORING_FIELDS:
         allowed = ("kind", "prediction_prompt", "observation_prompt",
                    *INTERACTION_AUTHORING_FIELDS[mechanism])
@@ -366,7 +374,10 @@ def authoring_contract(schema, context):
                     {"type": "null"},
                 ],
             }
-        if brief.get("type") and brief["type"] != "pbl":
+        if brief.get("type") and (
+            brief["type"] != "pbl"
+            or brief.get("purpose") and brief["purpose"] != "apply"
+        ):
             properties["portfolio_title"] = {"type": "null"}
         mechanism = brief.get("mechanism")
         if brief.get("type") == "interactive" and mechanism:
@@ -416,11 +427,63 @@ def authoring_contract(schema, context):
         if brief.get("type") and mechanism != "diagram":
             contract["$defs"]["Speech"]["properties"]["node_id"] = {"type": "null"}
         if brief.get("type") == "pbl":
-            properties["steps"]["minItems"] = 1
+            properties["steps"]["minItems"] = (
+                2 if brief.get("purpose") in ("practice", "apply") else 1
+            )
         if brief.get("type") == "quiz":
             properties["question"] = {"$ref": "#/$defs/Question"}
         elif brief.get("type"):
             properties["question"] = {"type": "null"}
+        if context.get("authoring_revision") == CLASSROOM_AUTHORING_REVISION:
+            from copy import deepcopy
+
+            definitions = contract["$defs"]
+            sources = context.get("supplied_resources", [])
+            source_ids = sorted({source["id"] for source in sources if source.get("id")})
+            image_urls = sorted({
+                source["image_url"] for source in sources
+                if isinstance(source.get("image_url"), str)
+                and source["image_url"].startswith("https://")
+                and source.get("id")
+            })
+            if source_ids:
+                definitions["SourceUse"]["properties"]["source_id"] = {
+                    "type": "string", "enum": source_ids,
+                }
+            else:
+                properties["source_uses"]["maxItems"] = 0
+
+            # A linked source page is not an image. Images are only authorable
+            # when an actual vetted image URL was supplied with a source ID.
+            original = deepcopy(definitions["VisualElement"])
+            native = deepcopy(original)
+            native["properties"]["type"] = {
+                "type": "string",
+                "enum": ["text", "shape", "line", "table", "formula", "chart", "layer_stack"],
+            }
+            native["properties"]["url"] = {"type": "null"}
+            definitions["VisualElement"] = native
+            if image_urls:
+                image = deepcopy(original)
+                image["title"] = "SourcedVisualElement"
+                image["properties"]["type"] = {"type": "string", "enum": ["image"]}
+                image["properties"]["url"] = {"type": "string", "enum": image_urls}
+                image["properties"]["alt"]["minLength"] = 1
+                definitions["SourcedVisualElement"] = image
+                definitions["Visual"]["properties"]["elements"]["items"] = {
+                    "anyOf": [
+                        {"$ref": "#/$defs/VisualElement"},
+                        {"$ref": "#/$defs/SourcedVisualElement"},
+                    ],
+                }
+            if brief.get("purpose") == "explain":
+                # Explicit worked examples prevent thin exposition and provide
+                # an accessible option even when a supplied image cannot load.
+                properties["worked_example"] = {
+                    "type": "string", "minLength": 20, "maxLength": 1500,
+                    "description": "A distinct worked-through conceptual or numerical example; not a repetition of content or the learner task.",
+                }
+
         roster = context.get("blueprint", {}).get("roster", [])
         if roster:
             contract["$defs"]["Speech"]["properties"]["role_id"] = {
