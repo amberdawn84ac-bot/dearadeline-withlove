@@ -98,6 +98,7 @@ async def _classroom(*, full=False):
     scenes, review = await api.review_and_repair(
         blueprint, scenes, generate=api.generate_json,
         make_scene_context=scene_context, on_repair=no_persistence,
+        review_context={"request": request, **context},
     )
     classroom = api.Classroom(blueprint=blueprint, scenes=scenes)
     if not review or len(classroom.scenes) != len(blueprint.scenes):
