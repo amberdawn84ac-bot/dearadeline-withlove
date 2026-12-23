@@ -271,3 +271,113 @@ def test_only_application_projects_can_offer_portfolio_and_practice_needs_steps(
     assert contract["properties"]["source_uses"]["maxItems"] == 0
     ctx["requested_scene"]["purpose"] = "apply"
     assert api.authoring_contract(api.Scene, ctx)["properties"]["portfolio_title"] != {"type": "null"}
+
+
+def review_contexts():
+    plan = valid_plan()
+    learner_work = {"text": "Salt water settles below fresh water because it is denser."}
+    return (
+        {
+            "class_quality_rubric": plan["class_quality_rubric"],
+            "scene_briefs": plan["scenes"],
+        },
+        {"targets": [{"id": "SCI.8.TEST", "title": "Compare density"}], "learner_work": learner_work},
+        {"rubric": plan["mastery_rubric"], "learner_work": learner_work, "independent": True},
+    )
+
+
+def test_openai_enforces_review_verdicts_and_real_ids_at_generation_time():
+    from app.curriculum.classroom_review import QualityReview
+    from app.services.classroom_assessment import Review, RubricReview
+
+    quality, skill, formative = review_contexts()
+    for schema, ctx, name, field, ids in [
+        (QualityReview, quality, "QualityFinding", "criterion_id",
+         [c["id"] for c in quality["class_quality_rubric"]["criteria"]]),
+        (Review, skill, "Finding", "skill_id", ["SCI.8.TEST"]),
+        (RubricReview, formative, "RubricObservation", "criterion_id",
+         [c["id"] for c in formative["rubric"]["criteria"]]),
+    ]:
+        fmt = api.authoring_response_format("openai", schema, ctx)
+        assert fmt["type"] == "json_schema" and fmt["json_schema"]["strict"] is True
+        contract = fmt["json_schema"]["schema"]
+        properties = contract["$defs"][name]["properties"]
+        assert properties[field]["enum"] == ids
+        assert set(contract["$defs"][name]["required"]) == set(properties)
+        assert contract["$defs"][name]["additionalProperties"] is False
+        assert api.authoring_response_format("gemini", schema, ctx) == {"type": "json_object"}
+    contract = api.authoring_contract(QualityReview, quality)
+    assert contract["$defs"]["QualityFinding"]["properties"]["verdict"]["enum"] == ["pass", "revise"]
+    assert contract["$defs"]["QualityFinding"]["properties"]["scene_id"]["enum"] == [
+        scene["id"] for scene in quality["scene_briefs"]
+    ]
+    findings = contract["properties"]["findings"]
+    assert findings["minItems"] == findings["maxItems"] == len(quality["class_quality_rubric"]["criteria"])
+    assert api.authoring_contract(Review, skill)["properties"]["findings"]["maxItems"] == 1
+
+
+def test_review_rejects_duplicate_ids_and_invented_quotes_before_persistence():
+    from app.curriculum.classroom_review import QualityReview
+    from app.services.classroom_assessment import Review, RubricReview
+
+    quality, skill, formative = review_contexts()
+    ids = [c["id"] for c in quality["class_quality_rubric"]["criteria"]]
+    finding = {
+        "criterion_id": ids[0], "scene_id": quality["scene_briefs"][0]["id"],
+        "verdict": "pass", "observation": "This is a specific teaching observation.",
+    }
+    with pytest.raises(ValueError, match="exactly once"):
+        api.validate_draft(QualityReview, json.dumps({"findings": [finding] * len(ids)}), quality)
+    with pytest.raises(ValueError, match="real scene"):
+        api.validate_draft(QualityReview, json.dumps({"findings": [
+            {**finding, "criterion_id": identity, "scene_id": "invented"} for identity in ids
+        ]}), quality)
+    answer = {
+        "skill_id": "SCI.8.TEST", "result": "demonstrated", "confidence": 0.95,
+        "evidence_quote": "Invented learner quote", "reasoning": "A specific justification.",
+        "next_step": "Explain a different example.",
+    }
+    with pytest.raises(ValueError, match="quote actual learner work"):
+        api.validate_draft(Review, json.dumps({"findings": [answer]}), skill)
+    observations = [{
+        "criterion_id": c["id"], "level": "proficient", "evidence_quote": "Invented quote",
+        "explanation": "A specific explanation.", "next_step": "Try a different example.",
+    } for c in formative["rubric"]["criteria"]]
+    with pytest.raises(ValueError, match="quote the actual learner"):
+        api.validate_draft(RubricReview, json.dumps({"observations": observations}), formative)
+
+
+@pytest.mark.asyncio
+async def test_real_provider_review_contract_retries_invalid_verdict_and_duplicate_id(monkeypatch):
+    from app.curriculum.classroom_review import QualityReview
+
+    for key, value in {
+        "GEMINI_API_KEY": "", "GOOGLE_API_KEY": "", "OPENAI_API_KEY": "test",
+        "GROQ_API_KEY": "", "_provider_retry_at": 0, "_fallback_retry_at": 0,
+        "_groq_retry_at": 0,
+    }.items():
+        monkeypatch.setattr(api, key, value)
+    ctx, _, _ = review_contexts()
+    valid = {"findings": [{
+        "criterion_id": c["id"], "scene_id": ctx["scene_briefs"][0]["id"],
+        "verdict": "pass", "observation": "The scene provides a specific teaching example.",
+        "revision": None,
+    } for c in ctx["class_quality_rubric"]["criteria"]]}
+    invalid = deepcopy(valid)
+    invalid["findings"][0]["verdict"] = "partial"
+    duplicate = deepcopy(valid)
+    duplicate["findings"][1]["criterion_id"] = duplicate["findings"][0]["criterion_id"]
+    client = MagicMock()
+    client.chat.completions.create = AsyncMock(side_effect=[
+        response(invalid), response(duplicate), response(valid),
+    ])
+    manager = MagicMock()
+    manager.__aenter__ = AsyncMock(return_value=client)
+    manager.__aexit__ = AsyncMock(return_value=False)
+    with patch("openai.AsyncOpenAI", return_value=manager):
+        result = await api.generate_json("Review the classroom.", QualityReview, ctx)
+    assert result.model_dump() == valid
+    calls = client.chat.completions.create.await_args_list
+    assert len(calls) == 3
+    assert all(c.kwargs["response_format"]["json_schema"]["strict"] for c in calls)
+    assert "exactly once" in calls[-1].kwargs["messages"][-1]["content"]
