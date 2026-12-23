@@ -40,9 +40,9 @@ def checked(response):
     return response.json()
 
 
-def token(student_id):
+def token(student_id, ttl=300):
     return jwt.encode(
-        {"sub": student_id, "aud": "authenticated", "exp": time.time() + 300},
+        {"sub": student_id, "aud": "authenticated", "exp": time.time() + ttl},
         config.STUDENT_JWT_SECRET,
         algorithm="HS256",
     )
@@ -274,7 +274,20 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
     from app.services.resource_router import resource_router
     from tests.test_classroom_authoring_contract import valid_plan
 
+    # Opt-in only: normal CI keeps a deterministic, fast regression.
+    # A live invocation must run against disposable local stores with one provider.
+    live = os.getenv("RUN_LIVE_FAMILY_JOURNEY") == "1"
     redis = disposable_redis()
+    if live:
+        assert config.OPENAI_API_KEY, "Live journey requires OPENAI_API_KEY"
+        assert not any((
+            config.GEMINI_API_KEY, config.GOOGLE_API_KEY, config.GROQ_API_KEY,
+            config.UPSTASH_REDIS_REST_URL, config.UPSTASH_REDIS_REST_TOKEN,
+        )), "Use one provider and loopback Redis for the isolated live journey"
+
+    def session(user_id):
+        return token(user_id, ttl=1800 if live else 300)
+
     suffix = uuid4().hex
     learner = f"classroom-{suffix}"
     parent = f"classroom-parent-{suffix}"
@@ -290,8 +303,34 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
     reference = estuary_classroom()
     second_request = {**first_request, "topic": f"Apply estuary evidence {suffix}"}
     scene = next(scene for scene in reference.scenes if scene.portfolio_title)
+    # Independently written synthetic learner work. Never ask the authoring
+    # provider to generate its own assessment evidence or force a passing score.
     text = "The saltwater stayed underneath the fresh water, so I would compare samples from both depths."
     second_text = "After stirring, the boundary weakened, so I would repeat paired depth samples at different tides."
+    standard_description = "Compare samples at both depths."
+    if live:
+        standard_description = (
+            "Explain why salinity can differ by depth using evidence and recommend "
+            "paired surface and near-bed sampling at the same location and time."
+        )
+        text = (
+            "In the cup model, 100 mL of salty water weighed 103 g and 100 mL "
+            "of fresh water weighed 100 g. The denser salty water settled below "
+            "the fresher water before mixing. This explains why salinity may "
+            "differ by depth, but the cup cannot reproduce tides and currents. "
+            "At an estuary station I would collect surface and near-bed samples "
+            "at the same location and time, measure both salinities in the same "
+            "units and compare them. Repeat on another tide to see whether "
+            "mixing changes the difference."
+        )
+        second_text = (
+            "After stirring, the boundary weakened. Mixing can make water "
+            "more uniform; this does not prove salinity is identical at both "
+            "depths. I would take paired surface and near-bed samples at the "
+            "same location and time, measure their salinity, and repeat at "
+            "high and low tide. Comparing the differences tests whether "
+            "tidal mixing changes the layering while controlling location."
+        )
     review = AsyncMock(side_effect=lambda _policy, schema, context: schema.model_validate({
         "findings": [{
             "skill_id": skill, "result": "demonstrated", "confidence": 0.95,
@@ -304,8 +343,25 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
     # review, not a pre-seeded canonical. Only the provider responses are fixed.
     authored = []
     quality = []
+    provider_calls = []
+    actual_generate = classrooms.generate_json
+    fail_review = False
 
     async def generate(policy, schema, context):
+        if live:
+            if schema is Review and fail_review:
+                raise RuntimeError("synthetic provider outage")
+            if schema is classrooms.Blueprint:
+                assert [t["id"] for t in context["curriculum_targets"]] == [skill]
+            result = await actual_generate(policy, schema, context)
+            provider_calls.append(schema.__name__)
+            if schema is classrooms.Blueprint:
+                authored.append("plan")
+            elif schema is classrooms.Scene:
+                authored.append(result.id)
+            elif schema is QualityReview:
+                quality.append("reviewed")
+            return result
         if schema is classrooms.Blueprint:
             assert [t["id"] for t in context["curriculum_targets"]] == [skill]
             authored.append("plan")
@@ -332,7 +388,8 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
         return await review(policy, schema, context)
 
     monkeypatch.setattr(classrooms, "generate_json", generate)
-    monkeypatch.setattr(classrooms, "provider_pause", lambda: None)
+    if not live:
+        monkeypatch.setattr(classrooms, "provider_pause", lambda: None)
     monkeypatch.setattr(resource_router, "search", AsyncMock(return_value={"resources": [ESTUARY_SOURCE]}))
     monkeypatch.setattr(units, "_ready", False)
     for module in (canonical_store, rate_limit, redis_client):
@@ -348,8 +405,8 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
                 )
             await conn.execute(
                 'INSERT INTO "OASStandard"(code,subject,grade,"gradeBand",strand,description,track) '
-                "VALUES ($1,'Science',8,'6-8','Synthetic test only','Compare samples at both depths.','CREATION_SCIENCE')",
-                skill,
+                "VALUES ($1,'Science',8,'6-8','Synthetic test only',$2,'CREATION_SCIENCE')",
+                skill, standard_description,
             )
         finally:
             await conn.close()
@@ -374,11 +431,11 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
             })
         async with AsyncClient(
             transport=ASGITransport(app=production_app), base_url="http://test",
-            headers={"Authorization": f"Bearer {token(learner)}"},
+            headers={"Authorization": f"Bearer {session(learner)}"},
         ) as client:
             collection = f"/brain/classroom/{learner}"
             root = "/brain/unit-maps"
-            reviewer = {"Authorization": f"Bearer {token(parent)}"}
+            reviewer = {"Authorization": f"Bearer {session(parent)}"}
             map_item = f"new-{suffix}"
             guide = {
                 "opening": "Why could water from one place have different salinity?",
@@ -393,6 +450,20 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
                 }],
                 "together": "Compare the observations and share a recommendation.",
             }
+            if live:
+                guide["lanes"][0].update(
+                    task=(
+                        "Conclude with an independent open-ended PBL application project "
+                        "that saves a portfolio field-team note. Explain equal-volume cup "
+                        "observations, why salinity may differ by depth, and recommend paired "
+                        "surface and near-bed sampling at the same location and time."
+                    ),
+                    proof=(
+                        "The learner writes their own observations, density reasoning, "
+                        "sampling recommendation and model limitations. Do not supply "
+                        "the answer or simulate learner observations."
+                    ),
+                )
             saved_map = checked(await client.put(f"{root}/{map_item}", headers=reviewer, json={
                 "request": {"topic": topic, "track": "CREATION_SCIENCE", "level": "8"},
                 "parts": [{"key": "depths", "section": "Water", "title": focus,
@@ -424,22 +495,41 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
             assert planned["phase"] == "planned" and planned["built_scenes"] == 0
             assert checked(await client.get(path))["id"] == planned["id"]
             assert checked(await client.post(path, json={**first_request, "action": "build"}))["phase"] == "building"
-            for _ in range(200):
+            deadline = time.monotonic() + (900 if live else 10)
+            opened = planned
+            while time.monotonic() < deadline:
                 opened = checked(await client.get(path))
                 if opened["phase"] in {"ready", "failed"}:
                     break
-                await asyncio.sleep(0.05)
+                await asyncio.sleep(2 if live else 0.05)
             assert opened["phase"] == "ready", opened.get("error")
-            assert opened["built_scenes"] == len(reference.scenes)
-            assert authored == ["plan", *[s.id for s in reference.scenes]]
-            assert quality == ["reviewed"]
+            if live:
+                planned_ids = [s["id"] for s in planned["plan"]["scenes"]]
+                assert opened["built_scenes"] == len(planned_ids)
+                assert authored[0] == "plan" and set(authored[1:]) == set(planned_ids)
+                assert len(quality) in {1, 2}
+                eligible = [
+                    s for s in opened["classroom"]["scenes"]
+                    if s.get("portfolio_title") and s["type"] == "pbl"
+                    and not s.get("question") and not s.get("sorting")
+                ]
+                assert eligible, "Live classroom must provide independent portfolio application"
+                first_scene_id = eligible[-1]["id"]
+                print(f"LIVE_CLASSROOM_READY scenes={len(planned_ids)} quality_passes={len(quality)}")
+            else:
+                assert opened["built_scenes"] == len(reference.scenes)
+                assert authored == ["plan", *[s.id for s in reference.scenes]]
+                assert quality == ["reviewed"]
+                first_scene_id = scene.id
+            calls_at_ready = (len(authored), len(provider_calls))
             assert checked(await client.post(path, json=first_request))["id"] == opened["id"]
-            assert len(authored) == 1 + len(reference.scenes)
+            assert (len(authored), len(provider_calls)) == calls_at_ready
             assert checked(await client.get(path))["id"] == opened["id"]
             assert {row["item_id"] for row in checked(await client.get(collection))} == {ESTUARY_ITEM, lesson_id}
             review.assert_not_awaited()
 
-            submission = {"scene_id": scene.id, "text": text, "submission_key": suffix}
+            assert provider_calls.count("Review") == 0
+            submission = {"scene_id": first_scene_id, "text": text, "submission_key": suffix}
             saved = checked(await client.post(f"{path}/responses", json=submission))
             assert saved["saved"] is True and "assessment" not in saved
             assert checked(await client.post(f"{path}/responses", json=submission)) == saved
@@ -456,10 +546,14 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
             # authenticated HTTP client (as on a second device) before retrying.
             successful_review = review.side_effect
             review.side_effect = RuntimeError("synthetic provider outage")
+            fail_review = True
             failed = await client.post(f"{path}/assessment", json=assessment)
             assert failed.status_code == 503
             assert "Your work is saved" in failed.json()["detail"]
-            review.assert_awaited_once()
+            if live:
+                assert provider_calls.count("Review") == 0
+            else:
+                review.assert_awaited_once()
             conn = await config.get_db_conn()
             try:
                 assert await conn.fetchval(
@@ -478,12 +572,13 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
                 await conn.close()
             review.reset_mock()
             review.side_effect = successful_review
+            fail_review = False
             async with AsyncClient(
                 transport=ASGITransport(app=production_app), base_url="http://test",
-                headers={"Authorization": f"Bearer {token(learner)}"},
+                headers={"Authorization": f"Bearer {session(learner)}"},
             ) as reopened_client:
                 reopened = checked(await reopened_client.get(path))
-                assert reopened["responses"][scene.id]["text"] == text
+                assert reopened["responses"][first_scene_id]["text"] == text
                 assert checked(await reopened_client.post(f"{path}/responses", json=submission)) == saved
                 recovered = checked(await reopened_client.get(f"/brain/journal/portfolio/{learner}"))
                 assert [(item["reflection"], item["evidence_only"]) for item in recovered["items"]] == [(text, True)]
@@ -492,7 +587,12 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
             assert [(f["skill_id"], f["result"]) for f in reviewed["findings"]] == [(skill, "demonstrated")]
             assert reviewed["rubric_feedback"]
             assert checked(await client.post(f"{path}/assessment", json=assessment)) == reviewed
-            review.assert_awaited_once()
+            if live:
+                assert provider_calls.count("Review") == 1
+                assert provider_calls.count("RubricReview") == 1
+                print("LIVE_FIRST_EVIDENCE_REVIEWED_AND_RECOVERED")
+            else:
+                review.assert_awaited_once()
             credit_path = f"/brain/credits/{learner}"
             scope = checked(await client.post(f"{credit_path}/courses", headers=reviewer, json={
                 "title": "Estuary field sampling",
@@ -509,11 +609,19 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
 
             second_path = f"{collection}/transfer-{suffix}"
             assert checked(await client.post(second_path, json=second_request))["phase"] == "ready"
-            second_submission = {**submission, "submission_key": f"transfer-{suffix}", "text": second_text}
+            second_submission = {
+                **submission, "scene_id": scene.id,
+                "submission_key": f"transfer-{suffix}", "text": second_text,
+            }
             assert checked(await client.post(f"{second_path}/responses", json=second_submission))["saved"]
-            assert checked(await client.post(f"{second_path}/assessment", json={
+            retained = checked(await client.post(f"{second_path}/assessment", json={
                 "submission_key": second_submission["submission_key"],
-            }))["status"] == "reviewed"
+            }))
+            assert retained["status"] == "reviewed"
+            assert [(f["skill_id"], f["result"]) for f in retained["findings"]] == [(skill, "demonstrated")]
+            if live:
+                assert provider_calls.count("Review") == 2
+                print("LIVE_TRANSFER_REVIEWED")
             assert (await client.post(approval_path)).status_code == 403
             assert checked(await client.post(approval_path, headers=reviewer))["isApproved"]
             assert checked(await client.post(approval_path, headers=reviewer))["isApproved"]
@@ -531,6 +639,8 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
                 'SELECT count(*) FROM "TranscriptEntry" WHERE "studentId"=$1 AND "sealedAt" IS NOT NULL',
                 learner,
             ) == 1
+            if live:
+                print("LIVE_CREDIT_AND_SINGLE_SEALED_TRANSCRIPT_VERIFIED")
         finally:
             await conn.close()
     finally:
