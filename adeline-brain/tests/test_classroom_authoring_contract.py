@@ -58,26 +58,56 @@ def test_new_authoring_requires_evidence_and_rubrics_without_breaking_saved_read
 
 def test_blueprint_schema_encodes_scene_type_purpose_and_mechanism_compatibility():
     contract = api.authoring_contract(Blueprint, context())
-    options = contract["properties"]["scenes"]["items"]["anyOf"]
-    variants = {
-        option["$ref"].split("/")[-1]:
-            contract["$defs"][option["$ref"].split("/")[-1]]["properties"]
-        for option in options
+    groups = contract["properties"]["scenes"]
+    assert groups["type"] == "object"
+    assert set(groups["required"]) == set(groups["properties"]) == {
+        "opening", "initial_attempt", "explanation", "practice",
+        "additional_instruction", "independent_check", "follow_up",
     }
-    independent = variants["IndependentSceneBrief"]
-    assert set(independent["type"]["enum"]) == {"quiz", "pbl"}
-    assert set(independent["purpose"]["enum"]) == {"independent_attempt", "independent_check"}
-    assert independent["mechanism"] == {"type": "null"}
-    interactive = variants["InteractiveSceneBrief"]
-    assert interactive["type"]["enum"] == ["interactive"]
-    assert set(interactive["mechanism"]["enum"]) == {
-        item["id"] for item in authoring_capabilities()["mechanisms"]
-    }
-    assert "independent_check" not in interactive["purpose"]["enum"]
-    other = variants["OtherSceneBrief"]
-    assert other["mechanism"] == {"type": "null"}
-    assert "interactive" not in other["type"]["enum"]
-    assert "never slide" in contract["properties"]["scenes"]["description"]
+    definitions = contract["$defs"]
+    for name, purpose in [
+        ("initial_attempt", "independent_attempt"), ("independent_check", "independent_check"),
+    ]:
+        ref = groups["properties"][name]["$ref"].split("/")[-1]
+        independent = definitions[ref]["properties"]
+        assert set(independent["type"]["enum"]) == {"quiz", "pbl"}
+        assert independent["purpose"]["enum"] == [purpose]
+        assert independent["mechanism"] == {"type": "null"}
+    for name, purpose in [("explanation", "explain"), ("practice", "practice")]:
+        variants = [definitions[option["$ref"].split("/")[-1]]["properties"]
+                    for option in groups["properties"][name]["anyOf"]]
+        regular, interactive = variants
+        assert regular["mechanism"] == {"type": "null"} and "interactive" not in regular["type"]["enum"]
+        assert interactive["type"]["enum"] == ["interactive"]
+        assert interactive["purpose"]["enum"] == regular["purpose"]["enum"] == [purpose]
+        assert set(interactive["mechanism"]["enum"]) == {
+            item["id"] for item in authoring_capabilities()["mechanisms"]
+        }
+    assert "never slide" in groups["description"]
+
+
+def test_grouped_blueprint_authoring_preserves_existing_saved_format_and_order():
+    flat = valid_plan()
+    first, explain, practice, check, follow = flat["scenes"]
+    grouped = {**flat, "scenes": {
+        "opening": [], "initial_attempt": first, "explanation": explain, "practice": practice,
+        "additional_instruction": [], "independent_check": check, "follow_up": [follow],
+    }}
+    saved = api.validate_draft(Blueprint, json.dumps(grouped), context())
+    assert [s.id for s in saved.scenes] == [s["id"] for s in flat["scenes"]]
+    assert saved.model_dump() == api.validate_draft(Blueprint, json.dumps(flat), context()).model_dump()
+    wrong = deepcopy(grouped)
+    wrong["scenes"]["independent_check"]["purpose"] = "apply"
+    with pytest.raises(ValueError, match="independent_check needs purpose"):
+        api.validate_draft(Blueprint, json.dumps(wrong), context())
+    missing = deepcopy(grouped)
+    del missing["scenes"]["explanation"]
+    with pytest.raises(ValueError, match="all seven named scene groups"):
+        api.validate_draft(Blueprint, json.dumps(missing), context())
+    misplaced = deepcopy(grouped)
+    misplaced["scenes"]["opening"] = [practice]
+    with pytest.raises(ValueError, match="opening needs purpose"):
+        api.validate_draft(Blueprint, json.dumps(misplaced), context())
 
 
 def test_all_missing_scene_evidence_is_reported_in_one_repair():
