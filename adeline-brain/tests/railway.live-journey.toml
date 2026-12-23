@@ -1,0 +1,6 @@
+# Configure a dedicated test service only. Do not apply to the live app.
+[build]
+dockerfilePath = "tests/Dockerfile.live-journey"
+
+[deploy]
+restartPolicyType = "NEVER"
