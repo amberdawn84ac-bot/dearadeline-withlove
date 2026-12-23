@@ -277,6 +277,37 @@ def authoring_contract(schema, context):
                 {"type": "null"},
             ],
         }
+        # Encode the scene-level compatibility rules in the output contract,
+        # not just prose. JSON-mode providers see the same explicit variants.
+        from copy import deepcopy
+
+        definitions = contract["$defs"]
+        mechanisms = [item["id"] for item in context["runtime_capabilities"]["mechanisms"]]
+        non_independent = ["introduce", "explain", "practice", "apply", "reflect"]
+        variants = (
+            ("IndependentSceneBrief", ["quiz", "pbl"],
+             ["independent_attempt", "independent_check"], {"type": "null"}),
+            ("InteractiveSceneBrief", ["interactive"], non_independent,
+             {"type": "string", "enum": mechanisms}),
+            ("OtherSceneBrief", ["slide", "quiz", "pbl"], non_independent,
+             {"type": "null"}),
+        )
+        for name, types, purposes, mechanism in variants:
+            variant = deepcopy(brief)
+            variant["title"] = name
+            variant["properties"]["type"] = {"type": "string", "enum": types}
+            variant["properties"]["purpose"] = {"type": "string", "enum": purposes}
+            variant["properties"]["mechanism"] = mechanism
+            definitions[name] = variant
+        contract["properties"]["scenes"]["items"] = {
+            "anyOf": [{"$ref": "#/$defs/" + name} for name, *_ in variants]
+        }
+        contract["properties"]["scenes"]["description"] = (
+            "Order independent_attempt, explain, practice/apply, independent_check. "
+            "Workshop practice uses interactive or pbl. Workshop last scene is "
+            "pbl, quiz or interactive, never slide. Add optional scenes without "
+            "breaking the order. Each scene has concrete learner evidence."
+        )
     if schema is Scene:
         properties = contract["properties"]
         # JSON Schema cannot express a dynamic dictionary in strict output mode.
@@ -405,6 +436,16 @@ async def generate_json(policy, schema, context):
                 "A workshop must END with pbl, quiz or interactive work, never a summary slide. "
                 "Never put three exposition slides in a row in a workshop. "
                 "Check ALL scenes against this checklist before returning the plan."
+                "\nExample of a workshop's STRUCTURE only (author original titles, objectives,"
+                " brief and evidence for the learner and topic; add or vary scenes as warranted): "
+                "[{\"type\":\"pbl\",\"purpose\":\"independent_attempt\",\"mechanism\":null},"
+                "{\"type\":\"slide\",\"purpose\":\"explain\",\"mechanism\":null},"
+                "{\"type\":\"pbl\",\"purpose\":\"practice\",\"mechanism\":null},"
+                "{\"type\":\"pbl\",\"purpose\":\"independent_check\",\"mechanism\":null}]. "
+                "Hands-on work can use pbl with mechanism=null; an interactive scene instead "
+                "MUST name a supported mechanism ID. Do not add a trailing summary or reflection slide "
+                "to a workshop: combine reflection with an actual final learner task. The example "
+                "is not a fixed length or topic template."
             )
         elif schema is Scene:
             messages[0]["content"] += (
@@ -589,8 +630,9 @@ async def generate_json(policy, schema, context):
                             attempt,
                             issues[:2500],
                         )
-                        provider_messages.extend(
-                            [
+                        # Repair the latest draft rather than accumulating every failed
+                        # answer in a growing prompt. The original contract stays present.
+                        provider_messages = messages + [
                                 {"role": "assistant", "content": content},
                                 {
                                     "role": "user",
@@ -600,14 +642,18 @@ async def generate_json(policy, schema, context):
                                         " Recheck EVERY scene.evidence: provide concrete learner work, "
                                         "including intro/explanation/reflection scenes. For a workshop, "
                                         "end with pbl/quiz/interactive work, not a summary slide, and "
-                                        "avoid three consecutive slides. Keep both generated rubrics."
+                                        "avoid three consecutive slides. Place an explain scene AFTER "
+                                        "independent_attempt and BEFORE independent_check, with "
+                                        "practice/apply there too. Use pbl for hands-on practice if "
+                                        "no installed mechanism fits; interactive requires an exact "
+                                        "mechanism ID, all other types use null. Do not merely relabel "
+                                        "a summary as work: write an actual task. Keep both generated rubrics."
                                         if schema is Blueprint and context.get("authoring_revision")
                                         == CLASSROOM_AUTHORING_REVISION else ""
                                     )
                                     + " Return the complete corrected JSON only.",
                                 },
                             ]
-                        )
     provider_pause()  # When every configured provider is cooling down, report 503.
     raise HTTPException(
         502,
