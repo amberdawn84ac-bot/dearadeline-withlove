@@ -93,6 +93,18 @@ export type ClassroomTurn = { key: string; question: string; answer: string; tea
 export const talkToClassroom = (student: string, item: string, scene_id: string, message: string, submission_key: string) => request<ClassroomTurn>(student, item, { scene_id, message, submission_key }, '/conversation');
 export const listClassrooms = (student: string) => request<Array<{ item_id: string; title: string; phase: string }>>(student, '');
 
+export type SavedUnitSummary = { item: string; topic: string; count: number };
+
+// The unit-map proxy prefers an explicit Authorization header for parent tools.
+// Student Today must use the active student cookie, never the parent's session.
+export async function listUnitMaps(): Promise<SavedUnitSummary[]> {
+  const response = await fetch('/brain/unit-maps', { credentials: 'same-origin', cache: 'no-store' });
+  if (!response.ok) throw new ClassroomRequestError('Your saved units are temporarily unavailable.');
+  const rows = await response.json();
+  if (!Array.isArray(rows)) throw new ClassroomRequestError('Your saved units could not be loaded.');
+  return rows;
+}
+
 export type SavedClassroomRecord = {
   id: string; item_id: string; scene_id: string; title: string; saved_at: string; text: string | null;
   review_status: 'reviewed' | 'needs_review' | 'unmapped' | null;
