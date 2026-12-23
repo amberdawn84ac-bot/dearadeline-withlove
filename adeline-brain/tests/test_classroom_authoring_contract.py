@@ -228,3 +228,46 @@ def test_diagram_authoring_omits_other_mechanisms_without_weakening_read_validat
     assert validated.series_a == validated.steps == validated.pairs == []
     with pytest.raises(ValueError, match="Diagrams do not use sequence, matching, or graph data"):
         Interaction.model_validate({**data, "series_a": [1, 2]})
+
+
+def test_authoring_without_source_images_requires_native_visuals():
+    ctx = {**context(), "requested_scene": {
+        "id": "explain", "type": "slide", "purpose": "explain",
+    }, "supplied_resources": [{"id": "reading", "url": "https://example.test/article"}]}
+    contract = api.authoring_contract(api.Scene, ctx)
+    visual = contract["$defs"]["VisualElement"]["properties"]
+    assert "image" not in visual["type"]["enum"]
+    assert visual["url"] == {"type": "null"}
+    assert contract["$defs"]["SourceUse"]["properties"]["source_id"]["enum"] == ["reading"]
+    assert contract["properties"]["worked_example"]["type"] == "string"
+    assert "No source image is supplied" in api.scene_delivery_rules(ctx)
+
+
+def test_authoring_supplied_images_can_only_use_exact_vetted_urls():
+    img = "https://example.test/vetted.png"
+    ctx = {**context(), "requested_scene": {"id": "explain", "type": "slide"},
+           "supplied_resources": [
+               {"id": "reading", "url": "https://example.test/article"},
+               {"id": "plate", "url": "https://example.test/page", "image_url": img},
+           ]}
+    contract = api.authoring_contract(api.Scene, ctx)
+    definitions = contract["$defs"]
+    assert definitions["Visual"]["properties"]["elements"]["items"]["anyOf"] == [
+        {"$ref": "#/$defs/VisualElement"}, {"$ref": "#/$defs/SourcedVisualElement"},
+    ]
+    image = definitions["SourcedVisualElement"]["properties"]
+    assert image["type"]["enum"] == ["image"]
+    assert image["url"]["enum"] == [img]
+    assert image["alt"]["minLength"] == 1
+    native = definitions["VisualElement"]["properties"]
+    assert "image" not in native["type"]["enum"] and native["url"] == {"type": "null"}
+
+
+def test_only_application_projects_can_offer_portfolio_and_practice_needs_steps():
+    ctx = {**context(), "requested_scene": {"id": "practice", "type": "pbl", "purpose": "practice"}}
+    contract = api.authoring_contract(api.Scene, ctx)
+    assert contract["properties"]["portfolio_title"] == {"type": "null"}
+    assert contract["properties"]["steps"]["minItems"] == 2
+    assert contract["properties"]["source_uses"]["maxItems"] == 0
+    ctx["requested_scene"]["purpose"] = "apply"
+    assert api.authoring_contract(api.Scene, ctx)["properties"]["portfolio_title"] != {"type": "null"}
