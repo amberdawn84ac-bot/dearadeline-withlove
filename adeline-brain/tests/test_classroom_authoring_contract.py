@@ -145,3 +145,30 @@ def test_workshop_summary_slide_is_still_rejected():
     plan["scenes"][-1]["purpose"] = "reflect"
     with pytest.raises(ValueError, match="ends with work"):
         api.validate_draft(Blueprint, json.dumps(plan), context())
+
+
+@pytest.mark.asyncio
+async def test_full_launch_probe_generates_all_scenes_and_reviews_without_student_records(monkeypatch):
+    from app.curriculum.classroom_review import QualityReview
+    from app.jobs.launch_probe import _classroom
+
+    reference = estuary_classroom()
+    calls = []
+
+    async def generate(_policy, schema, context):
+        calls.append(schema.__name__)
+        if schema is Blueprint:
+            return api.validate_draft(schema, json.dumps(valid_plan()), context)
+        if schema is api.Scene:
+            scene = next(s for s in reference.scenes if s.id == context["requested_scene"]["id"])
+            return api.validate_draft(schema, scene.model_dump_json(), context)
+        assert schema is QualityReview
+        assert len(context["scenes"]) == len(reference.scenes)
+        return schema.model_validate({"findings": [{
+            "criterion_id": c["id"], "scene_id": reference.scenes[-1].id,
+            "verdict": "pass", "observation": "Fixture asks for a field note containing an independent recommendation.",
+        } for c in context["class_quality_rubric"]["criteria"]]})
+
+    monkeypatch.setattr(api, "generate_json", generate)
+    assert await _classroom(full=True) == "ok"
+    assert calls == ["Blueprint", *(["Scene"] * len(reference.scenes)), "QualityReview"]
