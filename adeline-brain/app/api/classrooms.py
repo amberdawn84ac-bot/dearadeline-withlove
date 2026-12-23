@@ -123,27 +123,59 @@ def validate_draft(schema, content, context):
     return draft
 
 
+# The saved Interaction model intentionally accepts multiple types with defaults.
+# Authoring one specific mechanism must not require or advertise the others.
+INTERACTION_AUTHORING_FIELDS = {
+    "diagram": ("nodes", "edges"),
+    "sequence": ("steps",),
+    "matching": ("choices", "pairs"),
+    "graph_compare": ("series_a", "series_b", "series_a_label", "series_b_label"),
+    "molecule_builder": ("formula",),
+    "matter_properties": ("sample",),
+    "water_heating": (),
+    "mass_balance": (),
+    "air_volume": (),
+}
+
+
 def scene_delivery_rules(context):
     brief = context.get("requested_scene", {})
-    return (
+    mechanism = brief.get("mechanism")
+    rules = (
         "\nScene delivery checklist (check before returning JSON): "
         f"id={brief.get('id')!r}, type={brief.get('type')!r}. "
-        f"Use the planned activity mechanism {brief.get('mechanism')!r} if one is specified. "
+        f"Use the planned activity mechanism {mechanism!r} if one is specified. "
         "For slide, quiz and pbl set simulation, sorting and interaction to null; "
         "actions.focus may be content, task or visual, never activity without a mechanism. "
+        "Only pbl may have a non-null portfolio_title. "
         "For interactive populate exactly ONE of simulation, sorting or interaction; "
         "the other two must be null. Every interaction needs prediction_prompt and "
         "observation_prompt, including diagrams, sequence and matching. "
-        "Matching uses 2–6 pairs and 2–6 choices INSIDE interaction. Every pair has "
-        "id, prompt, match_id and reason. match_id must exactly equal an existing "
-        "interaction.choices[].id, not a label, pair id, index or new id. "
-        "Structural example only (replace example text with this lesson's content): "
-        '{"kind":"matching","prediction_prompt":"Predict the matches and explain why.",'
-        '"observation_prompt":"Explain what changed after checking.",'
-        '"choices":[{"id":"c1","label":"First choice"},{"id":"c2","label":"Second choice"}],'
-        '"pairs":[{"id":"p1","prompt":"First concrete prompt","match_id":"c1","reason":"Explain the first match."},'
-        '{"id":"p2","prompt":"Second concrete prompt","match_id":"c2","reason":"Explain the second match."}]}.'
     )
+    if mechanism in INTERACTION_AUTHORING_FIELDS:
+        allowed = ("kind", "prediction_prompt", "observation_prompt",
+                   *INTERACTION_AUTHORING_FIELDS[mechanism])
+        rules += "For this interaction provide ONLY these fields: " + ", ".join(allowed) + ". "
+        rules += "Do not return unused fields from other mechanisms, even as empty arrays. "
+    if mechanism == "diagram":
+        rules += "Use 2–10 uniquely identified nodes and edges joining existing distinct nodes. "
+    if mechanism == "sequence":
+        rules += "Use 3–8 unique steps with consecutive positions starting at 1. "
+    if mechanism == "graph_compare":
+        rules += "Use equal finite numeric series with 2–8 values and meaningful labels. "
+    if mechanism == "matching":
+        rules += (
+            "Matching uses 2–6 pairs and 2–6 choices INSIDE interaction. Every pair has "
+            "id, prompt, match_id and reason. match_id must exactly equal an existing "
+            "interaction.choices[].id, not a label, pair id, index or new id. "
+            "Structural example only (replace example text with this lesson's content): "
+            '{"kind":"matching","prediction_prompt":"Predict the matches and explain why.",'
+            '"observation_prompt":"Explain what changed after checking.",'
+            '"choices":[{"id":"c1","label":"First choice"},{"id":"c2","label":"Second choice"}],'
+            '"pairs":[{"id":"p1","prompt":"First concrete prompt","match_id":"c1","reason":"Explain the first match."},'
+            '{"id":"p2","prompt":"Second concrete prompt","match_id":"c2","reason":"Explain the second match."}]}.'
+        )
+    return rules
 
 
 class ClassroomRequest(BaseModel):
@@ -327,6 +359,15 @@ def authoring_contract(schema, context):
         if brief.get("type") in ("slide", "quiz", "pbl"):
             for field in ("simulation", "sorting", "interaction"):
                 properties[field] = {"type": "null"}
+            # Non-interactive scenes cannot narrate a nonexistent activity.
+            contract["$defs"]["Speech"]["properties"]["focus"] = {
+                "anyOf": [
+                    {"type": "string", "enum": ["content", "task", "visual"]},
+                    {"type": "null"},
+                ],
+            }
+        if brief.get("type") and brief["type"] != "pbl":
+            properties["portfolio_title"] = {"type": "null"}
         mechanism = brief.get("mechanism")
         if brief.get("type") == "interactive" and mechanism:
             catalog = context["runtime_capabilities"]["mechanisms"]
@@ -350,6 +391,30 @@ def authoring_contract(schema, context):
                     "type": "string",
                     "enum": [mechanism],
                 }
+            if field == "interaction":
+                spec = contract["$defs"]["Interaction"]
+                allowed = {
+                    "kind", "prediction_prompt", "observation_prompt",
+                    *INTERACTION_AUTHORING_FIELDS[mechanism],
+                }
+                # Omitting irrelevant properties in the strict provider schema
+                # prevents the model from inventing cross-mechanism data.
+                # The read model restores backward-compatible empty defaults.
+                spec["properties"] = {
+                    key: value for key, value in spec["properties"].items()
+                    if key in allowed
+                }
+                for name, minimum in {
+                    "nodes": 2, "edges": 1, "steps": 3, "choices": 2, "pairs": 2,
+                    "series_a": 2, "series_b": 2,
+                }.items():
+                    if name in spec["properties"]:
+                        spec["properties"][name]["minItems"] = minimum
+                for label in ("series_a_label", "series_b_label"):
+                    if label in spec["properties"]:
+                        spec["properties"][label]["minLength"] = 1
+        if brief.get("type") and mechanism != "diagram":
+            contract["$defs"]["Speech"]["properties"]["node_id"] = {"type": "null"}
         if brief.get("type") == "pbl":
             properties["steps"]["minItems"] = 1
         if brief.get("type") == "quiz":

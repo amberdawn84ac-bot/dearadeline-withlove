@@ -172,3 +172,59 @@ async def test_full_launch_probe_generates_all_scenes_and_reviews_without_studen
     monkeypatch.setattr(api, "generate_json", generate)
     assert await _classroom(full=True) == "ok"
     assert calls == ["Blueprint", *(["Scene"] * len(reference.scenes)), "QualityReview"]
+
+
+@pytest.mark.parametrize("mechanism,fields", [
+    ("diagram", {"nodes", "edges"}),
+    ("sequence", {"steps"}),
+    ("matching", {"choices", "pairs"}),
+    ("graph_compare", {"series_a", "series_b", "series_a_label", "series_b_label"}),
+    ("molecule_builder", {"formula"}),
+    ("matter_properties", {"sample"}),
+    ("water_heating", set()),
+    ("mass_balance", set()),
+    ("air_volume", set()),
+])
+def test_interaction_authoring_requires_only_its_own_fields(mechanism, fields):
+    ctx = {**context(), "requested_scene": {
+        "id": "practice", "type": "interactive", "mechanism": mechanism,
+    }}
+    spec = api.authoring_contract(api.Scene, ctx)["$defs"]["Interaction"]
+    expected = {"kind", "prediction_prompt", "observation_prompt"} | fields
+    assert set(spec["properties"]) == set(spec["required"]) == expected
+    assert spec["additionalProperties"] is False
+    assert spec["properties"]["kind"]["enum"] == [mechanism]
+    instructions = api.scene_delivery_rules(ctx)
+    assert "provide ONLY these fields" in instructions
+    assert ('"kind":"matching"' in instructions) == (mechanism == "matching")
+    # Only a diagram can have a narration node_id.
+    speech = api.authoring_contract(api.Scene, ctx)["$defs"]["Speech"]["properties"]
+    assert (speech["node_id"] == {"type": "null"}) == (mechanism != "diagram")
+
+
+@pytest.mark.parametrize("scene_type", ["slide", "quiz", "pbl"])
+def test_scene_schema_disallows_unrendered_activity_and_nonproject_portfolio(scene_type):
+    ctx = {**context(), "requested_scene": {"id": "lesson", "type": scene_type}}
+    contract = api.authoring_contract(api.Scene, ctx)
+    speech = contract["$defs"]["Speech"]["properties"]
+    assert speech["focus"]["anyOf"][0]["enum"] == ["content", "task", "visual"]
+    assert speech["node_id"] == {"type": "null"}
+    assert (contract["properties"]["portfolio_title"] == {"type": "null"}) == (scene_type != "pbl")
+
+
+def test_diagram_authoring_omits_other_mechanisms_without_weakening_read_validation():
+    from app.curriculum.interactive_models import Interaction
+
+    data = {
+        "kind": "diagram", "prediction_prompt": "Predict which layer is denser.",
+        "observation_prompt": "Compare the diagram nodes and explain the difference.",
+        "nodes": [
+            {"id": "fresh", "label": "Fresh water", "detail": "Less dense water at the surface."},
+            {"id": "salt", "label": "Salt water", "detail": "Denser water nearer the bed."},
+        ],
+        "edges": [{"source": "fresh", "target": "salt", "label": "Compare density"}],
+    }
+    validated = Interaction.model_validate(data)
+    assert validated.series_a == validated.steps == validated.pairs == []
+    with pytest.raises(ValueError, match="Diagrams do not use sequence, matching, or graph data"):
+        Interaction.model_validate({**data, "series_a": [1, 2]})
