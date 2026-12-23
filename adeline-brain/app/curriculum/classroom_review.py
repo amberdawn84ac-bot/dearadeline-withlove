@@ -38,8 +38,15 @@ Flag generic exposition, unsupported scientific or historical claims, missing
 concept explanations, false promises of visual or practical interactions, empty
 activities, inaccessible steps, answer leakage, inadequate age differentiation,
 and failures to teach before asking for an independent final check.
-If a source is not supplied, do NOT pretend it verifies the fact; flag unsupported
-assertions that need verification. Never invent source access or student work.
+Use the provided request, learner context, exact curriculum targets and supplied
+source metadata to evaluate task fit. Source metadata establishes only what it
+actually says, not proof that a linked page was read. Never invent source access
+or student work. Flag unsupported specific claims that need verification; basic
+established subject explanations do not require invented citations.
+On subsequent passes, independently recheck every criterion against the complete
+revised class. Consider the preceding review, verify whether the named defects
+were actually repaired, and report concrete remaining/new defects, not merely a
+preference for alternative wording. Never pass a criterion with a substantive gap.
 Rubric descriptions are fixed: never revise them to pass the class.
 Use only verdict "pass" or "revise" for each finding; for "revise" give a
 nonempty concrete revision instruction, otherwise use null. No other verdicts.
@@ -81,7 +88,8 @@ async def review_and_repair(
     generate,
     make_scene_context,
     on_repair,
-    max_passes: int = 2,
+    review_context: dict | None = None,
+    max_passes: int = 3,
 ):
     """Review, revise named scenes, then re-review; fail closed on remaining gaps.
 
@@ -92,11 +100,14 @@ async def review_and_repair(
 
     if blueprint.class_quality_rubric is None:
         return scenes, None  # Old saved classroom only.
+    previous_review = None
     for attempt in range(max_passes):
         classroom = Classroom(blueprint=blueprint, scenes=scenes)
         review = await generate(
             POLICY, QualityReview,
             {
+                "review_context": review_context or {},
+                "previous_review": previous_review,
                 "class_quality_rubric": blueprint.class_quality_rubric.model_dump(),
                 "understanding": blueprint.understanding,
                 "essential_question": blueprint.essential_question,
@@ -111,6 +122,7 @@ async def review_and_repair(
             raise ValueError("The quality review returned invalid evidence.") from exc
         if not repairs:
             return scenes, review.model_dump()
+        previous_review = review.model_dump()
         if attempt == max_passes - 1:
             raise ValueError("Classroom quality review still found instructional gaps.")
         for i, brief in enumerate(blueprint.scenes):
@@ -119,10 +131,14 @@ async def review_and_repair(
             context = make_scene_context(
                 brief, scenes[:i], "\n".join(repairs[brief.id])
             )
+            # Revise the actual rejected scene, not a new scene from only
+            # its brief. Preserve working content and avoid introducing fresh gaps.
+            context["scene_being_revised"] = scenes[i].model_dump()
             replacement = await generate(
                 SCENE_POLICY
                 + "\nREPAIR INSTRUCTIONS: Revise this scene to address the "
-                  "specific reviewer observations. Preserve its id, type, "
+                  "specific reviewer observations in quality_review_feedback. "
+                  "Edit scene_being_revised; preserve material that already works, its id, type, "
                   "planned mechanism, and factual accuracy. Do not reveal keys.",
                 Scene,
                 context,
