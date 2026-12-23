@@ -100,6 +100,15 @@ function StudentExperience({ student, itemId }: { student: NonNullable<ReturnTyp
   if(unit)return <UnitBuilder initial={unit} item={itemId} student={student.id}/>;
   const resume=new URLSearchParams(window.location.search).get('resume');
   const back=new URLSearchParams(window.location.search).get('unit');
+  // A unit saves its lesson ID before contacting the authoring provider. If
+  // planning was interrupted, reopening that ID must not start an unrelated map.
+  if (!state && back && /^new-[a-zA-Z0-9-]+$/.test(back)) return <section className="mx-auto max-w-3xl rounded-3xl border border-[#d9cfbc] bg-[#fffdf7] p-7 text-[#183d32]">
+    <h1 className="text-2xl">Your interactive lesson is not available yet</h1>
+    {error && <p role="alert" className="mt-3">{error}</p>}
+    <p className="mt-3">Return to your saved unit and choose Retry lesson planning. Your investigation and teaching guide are still there.</p>
+    <Link className="mt-5 inline-block min-h-11 font-semibold underline" href={'/dashboard/lesson/'+encodeURIComponent(back)}>Back to unit</Link>
+    <Link className="ml-5 inline-block min-h-11 underline" href="/dashboard">Today</Link>
+  </section>;
   return <div className="min-w-0 max-w-full [overflow-wrap:anywhere] pb-12 text-[#183d32]">
     <Link href="/dashboard" className="mb-6 inline-block font-semibold">← Today</Link>
     {resume&&/^[a-zA-Z0-9_-]+$/.test(resume)&&<Link className="ml-5 underline" href={'/dashboard/lesson/'+encodeURIComponent(resume)}>Return to original lesson</Link>}
