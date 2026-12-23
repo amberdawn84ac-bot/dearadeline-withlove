@@ -36,8 +36,11 @@ async def _chat(key, url, model):
         return "unavailable"
 
 
-async def _classroom():
-    """Author and validate a real plan and its first scene without learner records."""
+async def _classroom(*, full=False):
+    """Validate a real plan, optionally all scenes and their quality review.
+
+    This uses fixed synthetic subject matter only, with no learner records.
+    """
     from app.api import classrooms as api
 
     body = api.ClassroomRequest(
@@ -64,16 +67,44 @@ async def _classroom():
     if not (blueprint.teaching_design and blueprint.class_quality_rubric
             and blueprint.mastery_rubric and blueprint.scenes):
         return "invalid_plan"
-    brief = blueprint.scenes[0]
-    scene = await api.generate_json(api.SCENE_POLICY, api.Scene, {
-        "blueprint": blueprint.model_dump(),
-        "requested_scene": brief.model_dump(),
-        "previous_scenes": [],
-        "request": request,
-        **context,
-    })
-    return "ok" if (scene.id, scene.type) == (brief.id, brief.type) else "invalid_scene"
+    scenes = []
 
+    def scene_context(brief, preceding, diagnostic=None):
+        return {
+            "blueprint": blueprint.model_dump(),
+            "requested_scene": brief.model_dump(),
+            "previous_scenes": [scene.model_dump() for scene in preceding],
+            "request": request,
+            **context,
+            **({"quality_review_feedback": diagnostic} if diagnostic else {}),
+        }
+
+    for brief in blueprint.scenes if full else blueprint.scenes[:1]:
+        scene = await api.generate_json(api.SCENE_POLICY, api.Scene, scene_context(brief, scenes))
+        if (scene.id, scene.type) != (brief.id, brief.type):
+            return "invalid_scene"
+        if any(action.role_id not in {r.id for r in blueprint.roster} for action in scene.actions):
+            return "invalid_speaker"
+        scenes.append(scene)
+        if full:
+            logger.info("[LaunchCheck] synthetic_classroom_scene=%d/%d",
+                        len(scenes), len(blueprint.scenes))
+    if not full:
+        return "ok"
+
+    async def no_persistence(_scenes):
+        return None
+
+    scenes, review = await api.review_and_repair(
+        blueprint, scenes, generate=api.generate_json,
+        make_scene_context=scene_context, on_repair=no_persistence,
+    )
+    classroom = api.Classroom(blueprint=blueprint, scenes=scenes)
+    if not review or len(classroom.scenes) != len(blueprint.scenes):
+        return "invalid_complete_class"
+    logger.info("[LaunchCheck] synthetic_classroom_quality=ok criteria=%d scenes=%d",
+                len(review["findings"]), len(classroom.scenes))
+    return "ok"
 
 async def _scout():
     from app.api.opportunities import daily_scout, _connection
@@ -103,6 +134,12 @@ async def _check(name, fn, timeout=40):
 
 async def run_launch_probe():
     if not enabled():
+        return
+    # Run only the authoring gate on demand. Do not repeat paid nightly,
+    # retrieval or opportunity jobs when verifying multi-scene authoring.
+    if os.getenv("LAUNCH_PROBE_MODE") == "full_classroom":
+        await _check("classroom_full_generation_and_review", lambda: _classroom(full=True), 900)
+        logger.info("[LaunchCheck] finished")
         return
     from app.api import classrooms as api
     from app.config import get_db_conn
