@@ -689,7 +689,15 @@ async def test_unit_map(monkeypatch):
             assert (await client.post(route,json=dict(payload,child=learner),headers=adult)).status_code == 403
             assert (await client.post(route,json=payload,headers=adult)).json()["created"]
             assert not (await client.post(route,json=payload,headers=adult)).json()["created"]
-            assigned = (await client.get(root,headers=kid)).json()[0]["item"]
+            # The learner Today uses this owner-scoped index, even before any classroom exists.
+            summaries = checked(await client.get(root, headers=kid))
+            assert len(summaries) == 1
+            assert summaries[0]["topic"] == "Energy" and summaries[0]["count"] == 1
+            assigned = summaries[0]["item"]
+            assert assigned.startswith("new-")
+            assert assigned not in {row["item"] for row in checked(await client.get(root, headers=adult))}
+            assert assigned not in {row["item"] for row in checked(await client.get(root))}
+            assert checked(await client.get(root + "/" + assigned, headers=adult)) is None
             copy = (await client.get(root+"/"+assigned,headers=kid)).json()
             assert copy["request"]["level"] == "6" and len(copy["parts"]) == 1
             part = copy["parts"][0]
