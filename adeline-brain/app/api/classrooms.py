@@ -973,6 +973,12 @@ async def build_document(student_id, item_id):
                 blueprint, scenes, generate=generate_json,
                 make_scene_context=repair_context,
                 on_repair=persist_repair,
+                review_context={
+                    "request": doc["request"],
+                    "learner_context": learner_ctx,
+                    "curriculum_targets": doc.get("curriculum_targets", []),
+                    "supplied_resources": sources,
+                },
             )
             doc["quality_review"] = quality_review
 
