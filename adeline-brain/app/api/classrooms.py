@@ -89,10 +89,48 @@ def provider_pause():
         )
 
 
+# Order is intentional: the provider must allocate the required pedagogical
+# stages before authoring optional extensions. The persisted Blueprint remains
+# an ordered list; existing saved plans and older providers are not migrated.
+AUTHORING_SCENE_GROUPS = (
+    ("opening", True, ("introduce",)),
+    ("initial_attempt", False, ("independent_attempt",)),
+    ("explanation", False, ("explain",)),
+    ("practice", False, ("practice",)),
+    ("additional_instruction", True, ("explain", "practice", "apply")),
+    ("independent_check", False, ("independent_check",)),
+    ("follow_up", True, ("apply", "reflect")),
+)
+
+
+def normalize_authoring_blueprint(content):
+    data = json.loads(content)
+    if not isinstance(data, dict) or not isinstance(data.get("scenes"), dict):
+        return data  # Backward-compatible list form, still validated below.
+    groups = data["scenes"]
+    expected = {name for name, _, _ in AUTHORING_SCENE_GROUPS}
+    if set(groups) != expected:
+        raise ValueError("Return all seven named scene groups; optional groups may be empty arrays.")
+    scenes = []
+    for name, multiple, purposes in AUTHORING_SCENE_GROUPS:
+        value = groups[name]
+        if multiple and not isinstance(value, list):
+            raise ValueError(f"Scene group {name} must be an array.")
+        items = value if multiple else [value]
+        for item in items:
+            if not isinstance(item, dict) or item.get("purpose") not in purposes:
+                raise ValueError(f"Scene group {name} needs purpose from {purposes}.")
+            scenes.append(item)
+    return {**data, "scenes": scenes}
+
+
 def validate_draft(schema, content, context):
     from app.services.classroom_assessment import Review, RubricReview, checked_findings, checked_rubric_review
 
-    draft = schema.model_validate_json(content)
+    if schema is Blueprint and context.get("authoring_revision") == CLASSROOM_AUTHORING_REVISION:
+        draft = schema.model_validate(normalize_authoring_blueprint(content))
+    else:
+        draft = schema.model_validate_json(content)
     # Cross-document rules belong inside the repair loop too.
     if schema is Scene:
         brief = context["requested_scene"]
@@ -359,31 +397,47 @@ def authoring_contract(schema, context):
 
         definitions = contract["$defs"]
         mechanisms = [item["id"] for item in context["runtime_capabilities"]["mechanisms"]]
-        non_independent = ["introduce", "explain", "practice", "apply", "reflect"]
-        variants = (
-            ("IndependentSceneBrief", ["quiz", "pbl"],
-             ["independent_attempt", "independent_check"], {"type": "null"}),
-            ("InteractiveSceneBrief", ["interactive"], non_independent,
-             {"type": "string", "enum": mechanisms}),
-            ("OtherSceneBrief", ["slide", "quiz", "pbl"], non_independent,
-             {"type": "null"}),
-        )
-        for name, types, purposes, mechanism in variants:
+        def scene_variant(name, types, purposes, mechanism):
             variant = deepcopy(brief)
             variant["title"] = name
             variant["properties"]["type"] = {"type": "string", "enum": types}
-            variant["properties"]["purpose"] = {"type": "string", "enum": purposes}
+            variant["properties"]["purpose"] = {"type": "string", "enum": list(purposes)}
             variant["properties"]["mechanism"] = mechanism
             definitions[name] = variant
-        contract["properties"]["scenes"]["items"] = {
-            "anyOf": [{"$ref": "#/$defs/" + name} for name, *_ in variants]
+            return {"$ref": "#/$defs/" + name}
+
+        # A list with anyOf items allowed the model to omit the check or put
+        # explanation before the diagnostic. Require distinct objects instead.
+        properties = {}
+        limits = {"opening": 2, "additional_instruction": 3, "follow_up": 3}
+        for name, multiple, purposes in AUTHORING_SCENE_GROUPS:
+            prefix = "".join(part.title() for part in name.split("_"))
+            independent = name in {"initial_attempt", "independent_check"}
+            regular = scene_variant(
+                prefix + "SceneBrief", ["quiz", "pbl"] if independent else ["slide", "quiz", "pbl"],
+                purposes, {"type": "null"},
+            )
+            shape = regular if independent else {
+                "anyOf": [
+                    regular,
+                    scene_variant(prefix + "InteractiveSceneBrief", ["interactive"], purposes,
+                                  {"type": "string", "enum": mechanisms}),
+                ],
+            }
+            properties[name] = (
+                {"type": "array", "items": shape, "maxItems": limits[name]} if multiple else shape
+            )
+        contract["properties"]["scenes"] = {
+            "type": "object",
+            "properties": properties,
+            "description": (
+                "Named scene groups in teaching order. Every required stage is a substantive distinct task. "
+                "Optional groups may be empty arrays. Workshop practice uses interactive or pbl; "
+                "the last scene is pbl, quiz or interactive, never slide. No fixed total length. "
+                "Each scene has concrete learner evidence."
+            ),
         }
-        contract["properties"]["scenes"]["description"] = (
-            "Order independent_attempt, explain, practice/apply, independent_check. "
-            "Workshop practice uses interactive or pbl. Workshop last scene is "
-            "pbl, quiz or interactive, never slide. Add optional scenes without "
-            "breaking the order. Each scene has concrete learner evidence."
-        )
+
     if schema is Scene:
         properties = contract["properties"]
         # JSON Schema cannot express a dynamic dictionary in strict output mode.
@@ -614,10 +668,15 @@ async def generate_json(policy, schema, context):
                 "Check ALL scenes against this checklist before returning the plan."
                 "\nExample of a workshop's STRUCTURE only (author original titles, objectives,"
                 " brief and evidence for the learner and topic; add or vary scenes as warranted): "
-                "[{\"type\":\"pbl\",\"purpose\":\"independent_attempt\",\"mechanism\":null},"
-                "{\"type\":\"slide\",\"purpose\":\"explain\",\"mechanism\":null},"
-                "{\"type\":\"pbl\",\"purpose\":\"practice\",\"mechanism\":null},"
-                "{\"type\":\"pbl\",\"purpose\":\"independent_check\",\"mechanism\":null}]. "
+                "{\"opening\":[],\"initial_attempt\":{\"type\":\"pbl\",\"purpose\":\"independent_attempt\",\"mechanism\":null},"
+                "\"explanation\":{\"type\":\"slide\",\"purpose\":\"explain\",\"mechanism\":null},"
+                "\"practice\":{\"type\":\"pbl\",\"purpose\":\"practice\",\"mechanism\":null},"
+                "\"additional_instruction\":[],"
+                "\"independent_check\":{\"type\":\"pbl\",\"purpose\":\"independent_check\",\"mechanism\":null},"
+                "\"follow_up\":[{\"type\":\"pbl\",\"purpose\":\"apply\",\"mechanism\":null}]}. "
+                "The scenes field is an object with all seven named groups, not a list; use empty arrays "
+                "for optional opening, additional_instruction and follow_up. If a portfolio application "
+                "is requested, author it in follow_up without replacing the independent_check. "
                 "Hands-on work can use pbl with mechanism=null; an interactive scene instead "
                 "MUST name a supported mechanism ID. Do not add a trailing summary or reflection slide "
                 "to a workshop: combine reflection with an actual final learner task. The example "
@@ -815,7 +874,11 @@ async def generate_json(policy, schema, context):
                                     "content": "Repair this draft. Preserve valid teaching and correct these errors: "
                                     + issues[:4000]
                                     + (
-                                        " Recheck EVERY scene.evidence: provide concrete learner work, "
+                                        " Return scenes as the seven named groups in the schema, not a list. "
+                                        "initial_attempt, explanation, practice and independent_check each need "
+                                        "a distinct required scene with its exact purpose. Put an additional "
+                                        "application in follow_up, not in place of independent_check. "
+                                        "Recheck EVERY scene.evidence: provide concrete learner work, "
                                         "including intro/explanation/reflection scenes. For a workshop, "
                                         "end with pbl/quiz/interactive work, not a summary slide, and "
                                         "avoid three consecutive slides. Place an explain scene AFTER "
