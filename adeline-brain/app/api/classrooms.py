@@ -40,7 +40,7 @@ from app.curriculum.classroom_quality import (
     validate_teaching_plan,
     validate_teaching_scene,
 )
-from app.curriculum.classroom_review import review_and_repair
+from app.curriculum.classroom_review import QualityReview, checked_review_ids, review_and_repair
 from app.curriculum.equine_anatomy import restore_equine_anatomy
 from app.curriculum.estuary_classroom import (
     ESTUARY_ITEM,
@@ -90,6 +90,8 @@ def provider_pause():
 
 
 def validate_draft(schema, content, context):
+    from app.services.classroom_assessment import Review, RubricReview, checked_findings, checked_rubric_review
+
     draft = schema.model_validate_json(content)
     # Cross-document rules belong inside the repair loop too.
     if schema is Scene:
@@ -120,6 +122,20 @@ def validate_draft(schema, content, context):
                 draft, context["runtime_capabilities"],
                 require_rubrics=context.get("rubric_contract") == RUBRIC_CONTRACT_REVISION,
             )
+    if schema is QualityReview:
+        checked_review_ids(
+            draft, {c["id"] for c in context["class_quality_rubric"]["criteria"]},
+            {s["id"] for s in context["scene_briefs"]},
+        )
+    elif schema is Review:
+        # The evaluator still enforces actual independence before persisting.
+        # Repair invented target IDs and nonverbatim quotes instead of losing
+        # the entire assessment after the provider call returns.
+        checked_findings(draft, context["targets"], context["learner_work"], independent=False)
+    elif schema is RubricReview:
+        checked_rubric_review(
+            draft, context["rubric"], context["learner_work"], context["independent"]
+        )
     return draft
 
 
@@ -291,7 +307,27 @@ def authoring_contract(schema, context):
     Saved documents still use the backward-compatible Pydantic models. JSON-mode
     providers need these same stronger instructions, not the permissive read schema.
     """
+    from app.services.classroom_assessment import Review, RubricReview
+
     contract = schema.model_json_schema()
+    # Structured provider output is especially important for review decisions:
+    # bind to the exact task's IDs, not a generic schema or a guessed verdict.
+    if schema is QualityReview:
+        ids = [c["id"] for c in context["class_quality_rubric"]["criteria"]]
+        props = contract["$defs"]["QualityFinding"]["properties"]
+        props["criterion_id"] = {"type": "string", "enum": ids}
+        props["scene_id"] = {"type": "string", "enum": [s["id"] for s in context["scene_briefs"]]}
+        props["verdict"] = {"type": "string", "enum": ["pass", "revise"]}
+        contract["properties"]["findings"].update(minItems=len(ids), maxItems=len(ids))
+    elif schema is Review:
+        ids = [target["id"] for target in context["targets"]]
+        if ids:
+            contract["$defs"]["Finding"]["properties"]["skill_id"] = {"type": "string", "enum": ids}
+        contract["properties"]["findings"]["maxItems"] = min(4, len(ids))
+    elif schema is RubricReview:
+        ids = [c["id"] for c in context["rubric"]["criteria"]]
+        contract["$defs"]["RubricObservation"]["properties"]["criterion_id"] = {"type": "string", "enum": ids}
+        contract["properties"]["observations"].update(minItems=len(ids), maxItems=len(ids))
     if (
         schema is Blueprint
         and context.get("authoring_revision") == CLASSROOM_AUTHORING_REVISION
@@ -506,10 +542,16 @@ def authoring_contract(schema, context):
 
 
 def authoring_response_format(provider, schema, context):
-    if provider == "groq" or schema not in (Scene, Blueprint) or (
-        provider != "openai"
-        and context.get("authoring_revision") != CLASSROOM_AUTHORING_REVISION
-    ):
+    from app.services.classroom_assessment import Review, RubricReview
+
+    strict_authoring = schema in (Scene, Blueprint) and (
+        provider == "openai" or (
+            provider == "gemini"
+            and context.get("authoring_revision") == CLASSROOM_AUTHORING_REVISION
+        )
+    )
+    strict_review = provider == "openai" and schema in (QualityReview, Review, RubricReview)
+    if not (strict_authoring or strict_review):
         return {"type": "json_object"}
     return {
         "type": "json_schema",
