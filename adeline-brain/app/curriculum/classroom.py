@@ -532,6 +532,9 @@ or prefilled observations. Projects have usable steps/materials and inspectable
 outputs. Quizzes target reasoning or a misconception; correct answer must exist.
 Interactive simulations must accurately describe their supported mathematical
 model, use sensible labeled inputs/units, and ask for prediction then observation.
+For mixture_fraction, both slider minima must be nonnegative and their SUM
+must be strictly positive (e.g. water minimum 1 mL, salt solution minimum 0 mL);
+a zero-total mixture is undefined even if the initial slider values are positive.
 Every scene includes substantive family roles and success criteria. Never put
 answer keys in slide text, dialogue, or learner tasks before a quiz submission.
 Do not invent sources, saved work, external links, historical records or controls
