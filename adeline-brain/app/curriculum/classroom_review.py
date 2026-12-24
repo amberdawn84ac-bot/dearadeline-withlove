@@ -16,7 +16,7 @@ from app.curriculum.classroom import Blueprint, Classroom
 RepairField = Literal[
     "title", "content", "key_points", "actions", "learner_task",
     "success_criteria", "family_roles", "question", "simulation", "sorting",
-    "interaction", "visual", "worked_example", "source_uses", "portfolio_title",
+    "interaction", "visual", "worked_example", "source_uses",
     "materials", "steps",
 ]
 GapType = Literal[
@@ -258,8 +258,7 @@ def validate_review_decisions(review: QualityReview, briefs: list[dict]) -> None
             forbidden.update(("interaction", "simulation", "sorting"))
         if brief.get("type") != "quiz":
             forbidden.add("question")
-        if brief.get("type") != "pbl" or brief.get("purpose") != "apply":
-            forbidden.add("portfolio_title")
+        # Portfolio identity is precommitted on new plans, not a repair field.
         if forbidden.intersection(finding.repair_fields):
             raise ValueError("Repair fields must be supported by the named scene type and purpose.")
 
