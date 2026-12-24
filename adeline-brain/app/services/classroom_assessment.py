@@ -6,6 +6,7 @@ can demonstrate a target; supported work and uncertainty become practice/review.
 
 import hashlib
 import json
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -47,7 +48,7 @@ the learner actually wrote. Do not treat a selected answer, prediction, completi
 or supported/copy-pasted response as proof of independent proficiency.
 Never manufacture evidence, invent student history, award academic credit, or
 change the rubric to improve a score. If insufficient evidence, say so.
-Quote verbatim from learner_work.text for any supported level.
+For each supported level select a supplied learner_evidence_ref from the current learner_evidence_catalog. The server copies that exact text. Use null only when there is no relevant evidence.
 Return one observation for each rubric criterion and a concrete next step.
 The performance-level descriptions are anchors, not automatic grades."""
 
@@ -81,7 +82,7 @@ The target list is an allowlist, NOT proof that the activity addresses each targ
 Read task and lesson_material separately: the task states what the learner was asked to do; teaching prose, hints, and model answers are NOT learner evidence.
 Use the server-supplied independent flag and evidence_conditions. No recorded assistance is not proof of real-world independence beyond this saved attempt. If independent is false, never return demonstrated.
 Return only targets actually assessed by this task; omit unrelated targets. Judge the complete curriculum target rather than the formatting or completion of the whole assignment. Do not require optional enrichment, extra illustrations, peer work, or every project rubric criterion if the actual response already demonstrates the full target. Conversely, no rubric score alone establishes the target.
-Quote the learner's own exact words, not teaching prose, feedback or answer options.
+For every finding select one supplied learner_evidence_ref from the current learner_evidence_catalog, as narrow as possible while supporting the finding. The server copies the actual saved words. Never invent a quote or reference teaching prose, feedback or answer options.
 A prediction, click, correct multiple choice, copied answer, trial settings or formula match alone cannot demonstrate a target.
 Demonstrated requires a substantive correct independent explanation or application addressing the complete target.
 Use developing for observed misconceptions, not merely missing work; use needs_review for insufficient or ambiguous evidence.
@@ -91,6 +92,73 @@ a short worked example using different values and a fresh check without its answ
 a suspected prerequisite gap from the demonstrated misconception. For needs_review ask a neutral
 diagnostic question without assuming an error. For demonstrated ask for transfer to a new context.
 Never return secure, grades, academic credits or unrelated prerequisites. No diagnosis of ability from age or one attempt."""
+
+
+def learner_evidence_catalog(text: str) -> list[dict]:
+    """Bounded, exact contiguous excerpts of the immutable saved learner text.
+
+    Prefer sentence boundaries. A very long sentence is split without changing
+    its original text. Adjacent excerpts allow an explanation spanning sentences.
+    IDs depend on the entire current attempt so a stale reference cannot resolve.
+    """
+    fingerprint = hashlib.sha256(text.encode()).hexdigest()[:24]
+    boundaries = [m.start() for m in re.finditer(r"(?<=[.!?])\s+|\n+", text)]
+    chunks = []
+    start = 0
+    while start < len(text):
+        while start < len(text) and text[start].isspace():
+            start += 1
+        if start == len(text):
+            break
+        limit = min(start + 600, len(text))
+        # Avoid a massive catalog of single-character sentences, while keeping
+        # student-visible excerpts compact. Pick the first usable sentence end.
+        end = next((b for b in boundaries if start + 100 <= b <= limit), None)
+        if end is None:
+            if limit == len(text):
+                end = limit
+            else:
+                end = next((i for i in range(limit, start + 100, -1)
+                            if text[i].isspace()), limit)
+        while end > start and text[end - 1].isspace():
+            end -= 1
+        chunks.append((start, end))
+        start = end
+
+    spans = set(chunks)
+    for i, (start, _) in enumerate(chunks):
+        for _, end in chunks[i + 1:i + 3]:
+            if end - start <= 1500:
+                spans.add((start, end))
+    # A short explanation may only be complete in its entirety.
+    if chunks and chunks[-1][1] - chunks[0][0] <= 1500:
+        spans.add((chunks[0][0], chunks[-1][1]))
+    return [
+        {"ref": f"work-{fingerprint}-{start}-{end}", "text": text[start:end]}
+        for start, end in sorted(spans)
+    ]
+
+
+def resolve_assessment_review(schema, content: str, learner_text: str):
+    """Convert provider-only references to stored verbatim quotes, fail closed."""
+    data = json.loads(content)
+    list_key = "findings" if schema is Review else "observations"
+    if not isinstance(data, dict) or not isinstance(data.get(list_key), list):
+        raise ValueError("Review must provide its required result array.")
+    references = {p["ref"]: p["text"] for p in learner_evidence_catalog(learner_text)}
+    for finding in data[list_key]:
+        if not isinstance(finding, dict):
+            raise ValueError("Review findings must be objects.")
+        if "evidence_quote" in finding or "learner_evidence_ref" not in finding:
+            raise ValueError("Select a supplied learner_evidence_ref; never invent a quote.")
+        ref = finding.pop("learner_evidence_ref")
+        if ref is None and schema is RubricReview:
+            finding["evidence_quote"] = None
+        elif isinstance(ref, str) and ref in references:
+            finding["evidence_quote"] = references[ref]
+        else:
+            raise ValueError("Review must select a supplied learner_evidence_ref from the current learner's work.")
+    return schema.model_validate(data)
 
 
 def checked_findings(review: Review, targets, content, independent: bool) -> list[dict]:
