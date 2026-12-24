@@ -13,6 +13,7 @@ from app.services.classroom_assessment import (
     Finding,
     Review,
     assess_saved_work,
+    assessment_context,
     checked_findings,
 )
 from app.services.curriculum_state import evaluate_evidence
@@ -104,11 +105,11 @@ def db():
         CREATE TABLE "User" (id text PRIMARY KEY,role text,"gradeLevel" text);
         INSERT INTO "User" VALUES ('child','STUDENT','9'),('parent','PARENT',NULL),('other','STUDENT','9');
         CREATE TABLE "StudentExperience"(id text PRIMARY KEY,"studentId" text,"planItemId" text,"metadataJson" jsonb,"updatedAt" timestamp);
-        CREATE TABLE "CurriculumConcept"(id text PRIMARY KEY,title text,track "Track");
+        CREATE TABLE "CurriculumConcept"(id text PRIMARY KEY,title text,description text,track "Track");
         CREATE TABLE "OASStandard"(code text PRIMARY KEY,description text,track text);
         CREATE TABLE "TranscriptEntry"(id text PRIMARY KEY,"studentId" text,"lessonId" text,"courseTitle" text,track "Track",
             "oasStandards" text[],"activityDescription" text,"creditHours" float,"creditType" "CreditType","completedAt" timestamp,"sealedAt" timestamp);
-        INSERT INTO "CurriculumConcept" VALUES ('ratio-1','Compare ratios','APPLIED_MATHEMATICS');
+        INSERT INTO "CurriculumConcept" VALUES ('ratio-1','Compare ratios','Explain and compare the proportional relationship between quantities.','APPLIED_MATHEMATICS');
     """,
         exec=True,
     )
@@ -172,6 +173,34 @@ def test_ungrounded_or_unmapped_reviews_cannot_update_learning():
             checked_findings(Review(findings=[bad]), [{"id": "ratio-1"}], work, True)
 
 
+def test_assessment_context_separates_learner_evidence_from_teaching_and_feedback():
+    targets = [{"id": "ratio-1", "title": "Compare ratios",
+                "description": "Explain and compare proportional relationships."}]
+    task = {"id": "ratio", "title": "Field note", "type": "pbl",
+            "learner_task": "Explain your own measurement.",
+            "content": "This is the teacher's example.", "question": None}
+    saved = {"text": "My mixtures have the same ratio because I doubled both quantities in the second mixture.",
+             "feedback": {"review": "Saved for review."}, "support": [],
+             "previous_feedback_available": False}
+    ctx = assessment_context(targets, "8", task, "independent_check", saved)
+    assert ctx["independent"] is True
+    assert ctx["targets"] == targets
+    assert ctx["task"]["purpose"] == "independent_check"
+    assert "content" not in ctx["task"]
+    assert ctx["lesson_material"]["content"] == task["content"]
+    assert ctx["learner_work"] == {"text": saved["text"]}
+    assert not ctx["evidence_conditions"]["previous_feedback_available"]
+    for altered_task, purpose, altered_work in [
+        (task, "practice", saved),
+        (task, "independent_check", {**saved, "support": [{"teaching_move": "model"}]}),
+        (task, "independent_check", {**saved, "previous_feedback_available": True}),
+        ({**task, "question": {"prompt": "Select one"}}, "independent_check", saved),
+        ({**task, "sorting": {"items": ["a"]}}, "independent_check", saved),
+        (task, "independent_check", {**saved, "text": "I clicked Next."}),
+    ]:
+        assert not assessment_context(targets, "8", altered_task, purpose, altered_work)["independent"]
+
+
 async def seed_classroom(db):
     b = blueprint()
     b["scenes"][2]["purpose"] = "independent_check"
@@ -230,6 +259,10 @@ async def test_saved_work_review_retry_progress_and_credit_are_durable(db):
         assert result["status"] == "reviewed"
         await assess_saved_work("child", "lesson", "work-12345", generate)
         assert generate.await_count == 1
+        ctx = generate.await_args.args[2]
+        assert ctx["independent"] is True
+        assert ctx["targets"][0]["description"] == "Explain and compare the proportional relationship between quantities."
+        assert ctx["learner_work"] == {"text": text}
         assert await db.fetchval('SELECT "evidenceCount" FROM "StudentSkillState"') == 1
         scope = credits.ScopeRequest(
             title="Applied ratio studies",
