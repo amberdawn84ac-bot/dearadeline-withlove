@@ -293,14 +293,18 @@ def test_authoring_supplied_images_can_only_use_exact_vetted_urls():
     assert "image" not in native["type"]["enum"] and native["url"] == {"type": "null"}
 
 
-def test_only_application_projects_can_offer_portfolio_and_practice_needs_steps():
+def test_only_independent_or_application_projects_can_offer_portfolio_and_practice_needs_steps():
     ctx = {**context(), "requested_scene": {"id": "practice", "type": "pbl", "purpose": "practice"}}
     contract = api.authoring_contract(api.Scene, ctx)
     assert contract["properties"]["portfolio_title"] == {"type": "null"}
     assert contract["properties"]["steps"]["minItems"] == 2
     assert contract["properties"]["source_uses"]["maxItems"] == 0
-    ctx["requested_scene"]["purpose"] = "apply"
-    assert api.authoring_contract(api.Scene, ctx)["properties"]["portfolio_title"] != {"type": "null"}
+    for purpose in ("apply", "independent_check"):
+        ctx["requested_scene"]["purpose"] = purpose
+        assert api.authoring_contract(api.Scene, ctx)["properties"]["portfolio_title"] != {"type": "null"}
+        ctx["requested_scene"]["portfolio_title"] = "Field-team sampling note"
+        assert api.authoring_contract(api.Scene, ctx)["properties"]["portfolio_title"]["enum"] == ["Field-team sampling note"]
+        ctx["requested_scene"].pop("portfolio_title")
 
 
 def review_contexts():
@@ -491,3 +495,35 @@ def test_mixture_slider_domain_is_explicit_and_fails_closed():
     sample["x"]["minimum"] = 1
     assert Simulation.model_validate(sample).x.minimum == 1
     assert "SUM\nmust be strictly positive" in SCENE_POLICY
+
+
+def test_explicit_portfolio_request_requires_planned_independent_artifact():
+    from app.curriculum.classroom_quality import portfolio_requested, validate_teaching_plan, validate_teaching_scene
+
+    assert portfolio_requested({"learning_need": "Save a portfolio field-team note."})
+    assert portfolio_requested({"portfolio_required": True})
+    assert not portfolio_requested({"topic": "History of portfolio management"})
+    assert not portfolio_requested({"learning_need": "Do not save a portfolio note."})
+    plan = valid_plan()
+    with pytest.raises(ValueError, match="explicitly requires a portfolio artifact"):
+        validate_teaching_plan(Blueprint.model_validate(plan), authoring_capabilities(), require_portfolio=True)
+    independent = next(s for s in plan["scenes"] if s["purpose"] == "independent_check")
+    independent["type"] = "pbl"
+    independent["portfolio_title"] = "Field-team sampling note"
+    bp = Blueprint.model_validate(plan)
+    validate_teaching_plan(bp, authoring_capabilities(), require_portfolio=True)
+    project = next(s for s in estuary_classroom().scenes if s.portfolio_title)
+    project = project.model_copy(update={"id": independent["id"], "portfolio_title": independent["portfolio_title"]})
+    sources = [{"id": use.source_id} for use in project.source_uses]
+    validate_teaching_scene(project, independent, [], sources)
+    with pytest.raises(ValueError, match="planned portfolio_title"):
+        validate_teaching_scene(project.model_copy(update={"portfolio_title": None}), independent, [], sources)
+    independent["purpose"] = "practice"
+    with pytest.raises(ValueError, match="Plan portfolio titles only"):
+        Blueprint.model_validate(plan)
+
+
+def test_portfolio_required_request_has_distinct_cache_identity():
+    regular = api.ClassroomRequest(topic="Water sampling", track="CREATION_SCIENCE", level="8")
+    required = regular.model_copy(update={"portfolio_required": True})
+    assert api.classroom_slug(regular, "student") != api.classroom_slug(required, "student")
