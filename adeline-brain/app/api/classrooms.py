@@ -40,7 +40,10 @@ from app.curriculum.classroom_quality import (
     validate_teaching_plan,
     validate_teaching_scene,
 )
-from app.curriculum.classroom_review import QualityReview, checked_review_ids, review_and_repair
+from app.curriculum.classroom_review import (
+    QualityReview, checked_review_ids, review_and_repair,
+    resolve_quality_review, scene_evidence_catalog,
+)
 from app.curriculum.equine_anatomy import restore_equine_anatomy
 from app.curriculum.estuary_classroom import (
     ESTUARY_ITEM,
@@ -127,7 +130,9 @@ def normalize_authoring_blueprint(content):
 def validate_draft(schema, content, context):
     from app.services.classroom_assessment import Review, RubricReview, checked_findings, checked_rubric_review
 
-    if schema is Blueprint and context.get("authoring_revision") == CLASSROOM_AUTHORING_REVISION:
+    if schema is QualityReview:
+        draft = resolve_quality_review(content, context["scenes"])
+    elif schema is Blueprint and context.get("authoring_revision") == CLASSROOM_AUTHORING_REVISION:
         draft = schema.model_validate(normalize_authoring_blueprint(content))
     else:
         draft = schema.model_validate_json(content)
@@ -357,10 +362,19 @@ def authoring_contract(schema, context):
         props["criterion_id"] = {"type": "string", "enum": ids}
         props["scene_id"] = {"type": "string", "enum": [s["id"] for s in context["scene_briefs"]]}
         props["verdict"] = {"type": "string", "enum": ["pass", "revise"]}
-        props["scene_quote"] = {
-            "type": "string", "minLength": 5, "maxLength": 600,
-            "description": "An exact contiguous learner-facing passage from the named current scene.",
+        # Model selects a real passage; the server stores the exact quote.
+        # Avoid large enums for unusually complex classrooms; local validation
+        # always rejects unknown or cross-scene references.
+        refs = [entry["ref"] for entry in scene_evidence_catalog(context["scenes"])]
+        if not refs:
+            raise ValueError("Quality review requires visible scene evidence.")
+        props.pop("scene_quote")
+        props["scene_evidence_ref"] = {
+            "type": "string",
+            "description": "A supplied current scene_evidence_catalog reference belonging to scene_id.",
         }
+        if len(refs) <= 250:
+            props["scene_evidence_ref"]["enum"] = refs
         contract["properties"]["findings"].update(minItems=len(ids), maxItems=len(ids))
     elif schema is Review:
         ids = [target["id"] for target in context["targets"]]
@@ -649,6 +663,11 @@ async def generate_json(policy, schema, context):
             + ", ".join(t.value for t in Track)
             + "\nIntegrate only tracks with a substantive connection; never force all ten into one lesson."
         )
+    if schema is QualityReview:
+        context = {
+            **context,
+            "scene_evidence_catalog": scene_evidence_catalog(context["scenes"]),
+        }
     messages = [
         {
             "role": "system",
