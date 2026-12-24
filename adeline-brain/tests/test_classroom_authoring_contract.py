@@ -448,6 +448,9 @@ async def test_real_provider_review_contract_retries_invalid_verdict_and_duplica
     assert "scene_evidence_catalog" in json.loads(calls[0].kwargs["messages"][1]["content"])
     assert len(calls) == 3
     assert all(c.kwargs["response_format"]["json_schema"]["strict"] for c in calls)
+    assert all(c.kwargs["model"] == "gpt-5.4-mini" for c in calls)
+    assert all(c.kwargs["max_completion_tokens"] == 3000 and c.kwargs["reasoning_effort"] == "low" for c in calls)
+    assert all("max_tokens" not in c.kwargs for c in calls)
     assert "exactly once" in calls[-1].kwargs["messages"][-1]["content"]
     assert "independent evidence reviewer, not Adeline the author" in calls[0].kwargs["messages"][0]["content"]
 
