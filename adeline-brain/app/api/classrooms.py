@@ -756,9 +756,15 @@ async def generate_json(policy, schema, context):
         if key and _provider_retry_at <= time.time():
             providers.append(("gemini", key, GEMINI_BASE_URL, GEMINI_MODEL))
         if OPENAI_API_KEY and _fallback_retry_at <= time.time():
-            providers.append(
-                ("openai", OPENAI_API_KEY, "https://api.openai.com/v1", "gpt-4o-mini")
-            )
+            # Quality judgment needs a separately calibrated reviewer, not the
+            # low-cost scene author. Keep authoring/learner review routing unchanged.
+            quality_review = schema is QualityReview
+            model = "gpt-5.4-mini" if quality_review else "gpt-4o-mini"
+            candidate = ("openai", OPENAI_API_KEY, "https://api.openai.com/v1", model)
+            if quality_review:
+                providers.insert(0, candidate)
+            else:
+                providers.append(candidate)
         if GROQ_API_KEY and _groq_retry_at <= time.time():
             providers.append(("groq", GROQ_API_KEY, GROQ_BASE_URL, GROQ_MODEL))
         for provider, api_key, base_url, model in providers:
@@ -779,13 +785,20 @@ async def generate_json(policy, schema, context):
                         break
                     try:
                         requests += 1
+                        # Reasoning-capable reviewer uses the current
+                        # completion budget (includes reasoning tokens).
+                        budget = (
+                            {"max_completion_tokens": 3000, "reasoning_effort": "low"}
+                            if provider == "openai" and schema is QualityReview
+                            else {"max_tokens": 10000}
+                        )
                         response = await client.chat.completions.create(
                             model=model,
-                            max_tokens=10000,
                             response_format=response_format,
                             messages=provider_messages,
+                            **budget,
                         )
-                    except openai.BadRequestError as exc:
+                    except (openai.BadRequestError, openai.NotFoundError) as exc:
                         issue = str(exc).lower()
                         if (
                             provider == "gemini"
