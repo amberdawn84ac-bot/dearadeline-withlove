@@ -339,7 +339,12 @@ def test_openai_enforces_review_verdicts_and_real_ids_at_generation_time():
         assert api.authoring_response_format("gemini", schema, ctx) == {"type": "json_object"}
     contract = api.authoring_contract(QualityReview, quality)
     assert contract["$defs"]["QualityFinding"]["properties"]["verdict"]["enum"] == ["pass", "revise"]
-    assert contract["$defs"]["QualityFinding"]["properties"]["scene_quote"]["type"] == "string"
+    from app.curriculum.classroom_review import scene_evidence_catalog
+    props = contract["$defs"]["QualityFinding"]["properties"]
+    assert "scene_quote" not in props
+    assert props["scene_evidence_ref"]["enum"] == [
+        entry["ref"] for entry in scene_evidence_catalog(quality["scenes"])
+    ]
     assert contract["$defs"]["QualityFinding"]["properties"]["scene_id"]["enum"] == [
         scene["id"] for scene in quality["scene_briefs"]
     ]
@@ -354,9 +359,13 @@ def test_review_rejects_duplicate_ids_and_invented_quotes_before_persistence():
 
     quality, skill, formative = review_contexts()
     ids = [c["id"] for c in quality["class_quality_rubric"]["criteria"]]
+    from app.curriculum.classroom_review import scene_evidence_catalog
+    catalog = scene_evidence_catalog(quality["scenes"])
+    passage = next(p for p in catalog if p["scene_id"] == quality["scene_briefs"][0]["id"])
     finding = {
-        "criterion_id": ids[0], "scene_id": quality["scene_briefs"][0]["id"],
+        "criterion_id": ids[0], "scene_id": passage["scene_id"],
         "verdict": "pass", "observation": "This is a specific teaching observation.",
+        "scene_evidence_ref": passage["ref"], "revision": None,
     }
     with pytest.raises(ValueError, match="exactly once"):
         api.validate_draft(QualityReview, json.dumps({"findings": [finding] * len(ids)}), quality)
@@ -364,10 +373,23 @@ def test_review_rejects_duplicate_ids_and_invented_quotes_before_persistence():
         api.validate_draft(QualityReview, json.dumps({"findings": [
             {**finding, "criterion_id": identity, "scene_id": "invented"} for identity in ids
         ]}), quality)
-    with pytest.raises(ValueError, match="verbatim learner-facing"):
+    with pytest.raises(ValueError, match="supplied scene_evidence_ref"):
+        api.validate_draft(QualityReview, json.dumps({"findings": [
+            {**finding, "criterion_id": identity, "scene_evidence_ref": "made-up"} for identity in ids
+        ]}), quality)
+    with pytest.raises(ValueError, match="supplied scene_evidence_ref"):
         api.validate_draft(QualityReview, json.dumps({"findings": [
             {**finding, "criterion_id": identity, "scene_quote": "Made-up scene quote"} for identity in ids
         ]}), quality)
+    other = next(p for p in catalog if p["scene_id"] != passage["scene_id"])
+    with pytest.raises(ValueError, match="named real scene"):
+        api.validate_draft(QualityReview, json.dumps({"findings": [
+            {**finding, "criterion_id": identity, "scene_evidence_ref": other["ref"]} for identity in ids
+        ]}), quality)
+    resolved = api.validate_draft(QualityReview, json.dumps({"findings": [
+        {**finding, "criterion_id": identity} for identity in ids
+    ]}), quality)
+    assert all(f.scene_quote == passage["text"] for f in resolved.findings)
     answer = {
         "skill_id": "SCI.8.TEST", "result": "demonstrated", "confidence": 0.95,
         "evidence_quote": "Invented learner quote", "reasoning": "A specific justification.",
@@ -393,11 +415,14 @@ async def test_real_provider_review_contract_retries_invalid_verdict_and_duplica
         "_groq_retry_at": 0,
     }.items():
         monkeypatch.setattr(api, key, value)
+    from app.curriculum.classroom_review import scene_evidence_catalog
     ctx, _, _ = review_contexts()
+    passage = next(p for p in scene_evidence_catalog(ctx["scenes"])
+                   if p["scene_id"] == ctx["scene_briefs"][0]["id"])
     valid = {"findings": [{
         "criterion_id": c["id"], "scene_id": ctx["scene_briefs"][0]["id"],
         "verdict": "pass", "observation": "The scene provides a specific teaching example.",
-        "scene_quote": ctx["scenes"][0]["content"][:80],
+        "scene_evidence_ref": passage["ref"],
         "revision": None,
     } for c in ctx["class_quality_rubric"]["criteria"]]}
     invalid = deepcopy(valid)
@@ -413,9 +438,52 @@ async def test_real_provider_review_contract_retries_invalid_verdict_and_duplica
     manager.__aexit__ = AsyncMock(return_value=False)
     with patch("openai.AsyncOpenAI", return_value=manager):
         result = await api.generate_json("Review the classroom.", QualityReview, ctx)
-    assert result.model_dump() == valid
+    expected = deepcopy(valid)
+    for finding in expected["findings"]:
+        finding.pop("scene_evidence_ref")
+        finding["scene_quote"] = passage["text"]
+    assert result.model_dump() == expected
     calls = client.chat.completions.create.await_args_list
+    assert "scene_evidence_catalog" in json.loads(calls[0].kwargs["messages"][1]["content"])
     assert len(calls) == 3
     assert all(c.kwargs["response_format"]["json_schema"]["strict"] for c in calls)
     assert "exactly once" in calls[-1].kwargs["messages"][-1]["content"]
     assert "independent evidence reviewer, not Adeline the author" in calls[0].kwargs["messages"][0]["content"]
+
+
+def test_quality_evidence_catalog_does_not_cite_keys_or_stale_passages():
+    from app.curriculum.classroom_review import scene_evidence_catalog, resolve_quality_review
+
+    current = {
+        "id": "s-test", "content": "a" * 605 + " actual newer explanation",
+        "learner_task": "Compare the samples using a clear reasoning step.",
+        "question": {"prompt": "How do you compare?", "choices": [],
+                     "answer": "hidden-solution-key", "explanation": "hidden-quiz-explanation"},
+    }
+    catalog = scene_evidence_catalog([current])
+    assert all(5 <= len(p["text"]) <= 600 for p in catalog)
+    assert all("hidden-" not in p["text"] for p in catalog)
+    assert "".join(p["text"] for p in catalog[:2]) == current["content"]
+    task = next(p for p in catalog if p["text"] == current["learner_task"])
+    findings = [{"criterion_id": key, "scene_id": current["id"],
+                 "verdict": "pass", "observation": "The task requires actual comparison.",
+                 "scene_evidence_ref": task["ref"], "revision": None}
+                for key in ("reasoning", "application")]
+    current["learner_task"] = "Use a different comparison after revision."
+    resolved = resolve_quality_review(json.dumps({"findings": findings}), [current])
+    assert all(f.scene_quote == current["learner_task"] for f in resolved.findings)
+
+
+def test_mixture_slider_domain_is_explicit_and_fails_closed():
+    from app.curriculum.classroom import SCENE_POLICY, Simulation
+
+    sample = {"model": "mixture_fraction",
+              "x": {"label": "Water", "unit": "mL", "minimum": 0, "maximum": 100, "initial": 50, "step": 1},
+              "y": {"label": "Solution", "unit": "mL", "minimum": 0, "maximum": 100, "initial": 50, "step": 1},
+              "output_label": "Fraction", "explanation": "Compare one part to the total.",
+              "prediction_prompt": "Predict the fraction.", "observation_prompt": "Compare the actual fraction."}
+    with pytest.raises(ValueError, match="nonzero total"):
+        Simulation.model_validate(sample)
+    sample["x"]["minimum"] = 1
+    assert Simulation.model_validate(sample).x.minimum == 1
+    assert "SUM\nmust be strictly positive" in SCENE_POLICY
