@@ -366,7 +366,17 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
                     # never student content or credentials.
                     print(f"LIVE_QUALITY {finding.criterion_id} {finding.scene_id} "
                           f"{finding.verdict}: {finding.observation} "
-                          f"revision={finding.revision}")
+                          f"quote={finding.scene_quote!r} revision={finding.revision}")
+                    if finding.verdict == "revise":
+                        actual_scene = next(s for s in context["scenes"] if s["id"] == finding.scene_id)
+                        # Log the actual synthetic material for inspection, not
+                        # imagined fail/pass reasoning. Only this opt-in test runs it.
+                        print("LIVE_REVIEWED_SCENE " + json.dumps({
+                            name: actual_scene.get(name) for name in (
+                                "id", "title", "content", "learner_task", "worked_example",
+                                "success_criteria", "steps", "visual",
+                            )
+                        }, ensure_ascii=False))
             return result
         if schema is classrooms.Blueprint:
             assert [t["id"] for t in context["curriculum_targets"]] == [skill]
