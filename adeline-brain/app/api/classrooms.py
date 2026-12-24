@@ -38,7 +38,7 @@ from app.curriculum.classroom import (
 )
 from app.curriculum.classroom_quality import (
     validate_teaching_plan,
-    validate_teaching_scene,
+    validate_teaching_scene, portfolio_requested,
 )
 from app.curriculum.classroom_review import (
     QualityReview, checked_review_ids, review_and_repair,
@@ -170,6 +170,7 @@ def validate_draft(schema, content, context):
             validate_teaching_plan(
                 draft, context["runtime_capabilities"],
                 require_rubrics=context.get("rubric_contract") == RUBRIC_CONTRACT_REVISION,
+                require_portfolio=portfolio_requested(context),
             )
     if schema is QualityReview:
         checked_review_ids(
@@ -260,6 +261,7 @@ class ClassroomRequest(BaseModel):
     targets: list[str] = Field(default_factory=list, max_length=30)
     materials: str = Field(default="", max_length=2000)
     learning_need: str = Field(default="", max_length=2000)
+    portfolio_required: bool = False
     learner_context: LearnerContext | None = None
     action: Literal["plan", "build"] = "plan"
 
@@ -294,7 +296,7 @@ def classroom_slug(request, learner_id=None):
                     request.level, request.materials, request.learning_need
                 )
                 else None,
-            ],
+            ] + (["portfolio-artifact-v1"] if portfolio_requested({"learning_need": request.learning_need, "portfolio_required": getattr(request, "portfolio_required", False)}) else []),
             ensure_ascii=False,
         ).encode()
     ).hexdigest()[:32]
@@ -429,6 +431,8 @@ def authoring_contract(schema, context):
             variant["properties"]["type"] = {"type": "string", "enum": types}
             variant["properties"]["purpose"] = {"type": "string", "enum": list(purposes)}
             variant["properties"]["mechanism"] = mechanism
+            if "pbl" not in types or not set(purposes).intersection({"independent_check", "apply"}):
+                variant["properties"]["portfolio_title"] = {"type": "null"}
             definitions[name] = variant
             return {"$ref": "#/$defs/" + name}
 
@@ -492,9 +496,11 @@ def authoring_contract(schema, context):
             }
         if brief.get("type") and (
             brief["type"] != "pbl"
-            or brief.get("purpose") and brief["purpose"] != "apply"
+            or brief.get("purpose") and brief["purpose"] not in {"independent_check", "apply"}
         ):
             properties["portfolio_title"] = {"type": "null"}
+        elif brief.get("portfolio_title"):
+            properties["portfolio_title"] = {"type": "string", "enum": [brief["portfolio_title"]]}
         mechanism = brief.get("mechanism")
         if brief.get("type") == "interactive" and mechanism:
             catalog = context["runtime_capabilities"]["mechanisms"]
@@ -722,13 +728,22 @@ async def generate_json(policy, schema, context):
                 "\"independent_check\":{\"type\":\"pbl\",\"purpose\":\"independent_check\",\"mechanism\":null},"
                 "\"follow_up\":[{\"type\":\"pbl\",\"purpose\":\"apply\",\"mechanism\":null}]}. "
                 "The scenes field is an object with all seven named groups, not a list; use empty arrays "
-                "for optional opening, additional_instruction and follow_up. If a portfolio application "
-                "is requested, author it in follow_up without replacing the independent_check. "
+                "for optional opening, additional_instruction and follow_up. "
+                "For a substantive work product planned for the portfolio, set SceneBrief.portfolio_title "
+                "to a specific artifact title on a pbl independent_check or apply scene. An independent "
+                "project may itself be the portfolio artifact; do not duplicate it with busywork. "
+                "Leave portfolio_title null for diagnostic, ordinary practice and quiz scenes. "
                 "Hands-on work can use pbl with mechanism=null; an interactive scene instead "
                 "MUST name a supported mechanism ID. Do not add a trailing summary or reflection slide "
                 "to a workshop: combine reflection with an actual final learner task. The example "
                 "is not a fixed length or topic template."
             )
+            if portfolio_requested(context):
+                messages[0]["content"] += (
+                    "\nThe request explicitly requires a portfolio artifact. "
+                    "At least one pbl independent_check or apply SceneBrief MUST have a non-null "
+                    "portfolio_title and evidence describing the actual independent artifact."
+                )
         elif schema is Scene:
             messages[0]["content"] += (
                 "\nTreat quality_review_feedback as mandatory correction instructions when present. "
@@ -747,8 +762,9 @@ async def generate_json(policy, schema, context):
                 "Independent tasks must use a new case. For each source actually used, give its exact "
                 "supplied source_id and specify what it supports. Never turn a search result description "
                 "into a direct quotation or evidence for a claim it does not support. For an application "
-                "project that produces a substantive write-up, give it a descriptive portfolio_title. "
-                "Leave that field null for ordinary practice or reflection."
+                "or independent-check project producing a substantive artifact, use the planned "
+                "portfolio_title exactly; no extra artifact is needed. Leave that field null "
+                "for ordinary practice, diagnostic attempts, quizzes or reflection."
             )
     async with _generation_slots:
         provider_pause()
