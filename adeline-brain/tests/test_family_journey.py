@@ -327,15 +327,17 @@ async def test_live_quality_calibration():
         "family_roles": {"elementary": "Draw the cups.", "middle": "Describe the cups.",
                          "high_school": "Describe an observation."},
     })
+    results = {}
     for label, scenes in (("complete", good), ("missing_concept", bad)):
         result = await classrooms.generate_json(POLICY, QualityReview, {**context, "scenes": scenes})
+        results[label] = result
         print("LIVE_QUALITY_CALIBRATION", label,
-              [(f.criterion_id, f.verdict, f.gap_type) for f in result.findings], flush=True)
-        if label == "complete":
-            assert all(f.verdict == "pass" for f in result.findings), result.model_dump()
-        else:
-            assert any(f.criterion_id == "density_teaching" and f.verdict == "revise"
-                       for f in result.findings), result.model_dump()
+              json.dumps(result.model_dump(), ensure_ascii=False), flush=True)
+    # Evaluate both controls even if the first fails, without running
+    # expensive full lesson generation unless both pass.
+    assert all(f.verdict == "pass" for f in results["complete"].findings), results["complete"].model_dump()
+    assert any(f.criterion_id == "density_teaching" and f.verdict == "revise"
+               for f in results["missing_concept"].findings), results["missing_concept"].model_dump()
 
 
 @pytest.mark.asyncio
