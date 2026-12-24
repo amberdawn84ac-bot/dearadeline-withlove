@@ -3,6 +3,7 @@
 A model opinion is never proof of factual accuracy. Structural checks happen
 separately in the classroom authoring contract. Only reviewed classrooms publish.
 """
+import json
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -37,11 +38,12 @@ POLICY = """Critically review this COMPLETE Dear Adeline class against its
 own precommitted class_quality_rubric. You are an independent teaching reviewer,
 not the lesson's author. Assess every criterion once, citing a real scene ID,
 a specific observable strength or defect, and an actionable revision if deficient.
-For each verdict, quote an exact, contiguous learner-facing phrase from the
-named current scene in scene_quote (content, learner_task, worked_example,
-success criteria, steps, narration or visible prompt/visual text). If identifying
-an omission, quote the nearest relevant task or explanation and explain what
-required element is absent. Do not repeat a prior review as scene evidence.
+For each verdict choose a scene_evidence_ref from the supplied current
+scene_evidence_catalog, from the SAME named scene. The referenced passage must
+support your specific observation. If identifying an omission, select the nearest
+relevant task or explanation and explain what required element is absent.
+The server resolves the reference to exact learner-facing text; do not
+generate or paraphrase a quote. Do not repeat a prior review as scene evidence.
 Flag generic exposition, unsupported scientific or historical claims, missing
 concept explanations, false promises of visual or practical interactions, empty
 activities, inaccessible steps, answer leakage, inadequate age differentiation,
@@ -123,7 +125,52 @@ def scene_evidence_text(scene: dict) -> list[str]:
             collect(element.get(name))
     for name in ("prediction_prompt", "observation_prompt"):
         collect((scene.get("interaction") or {}).get(name))
+        collect((scene.get("simulation") or {}).get(name))
     return result
+
+
+def scene_evidence_catalog(scenes: list[dict]) -> list[dict[str, str]]:
+    """Deterministic selectable references to CURRENT visible scene passages.
+
+    References are scoped to this review only; the stored audit uses the
+    actual text, never a model-generated quotation or a stale reference.
+    """
+    catalog = []
+    for scene_index, scene in enumerate(scenes):
+        index = 0
+        for passage in scene_evidence_text(scene):
+            # Long worked examples are still citeable without exceeding the
+            # persisted quote limit. Slice exactly; do not rewrite whitespace.
+            for offset in range(0, len(passage), 600):
+                excerpt = passage[offset:offset + 600]
+                if len(excerpt.strip()) < 5:
+                    continue
+                index += 1
+                catalog.append({
+                    "ref": f"s{scene_index + 1}p{index}",
+                    "scene_id": scene["id"],
+                    "text": excerpt,
+                })
+    return catalog
+
+
+def resolve_quality_review(content: str, scenes: list[dict]) -> QualityReview:
+    """Resolve the reviewer-selected reference to verbatim evidence, fail closed."""
+    data = json.loads(content)
+    if not isinstance(data, dict) or not isinstance(data.get("findings"), list):
+        raise ValueError("Review must provide a findings array.")
+    references = {entry["ref"]: entry for entry in scene_evidence_catalog(scenes)}
+    for finding in data["findings"]:
+        if not isinstance(finding, dict):
+            raise ValueError("Review findings must be objects.")
+        ref = finding.pop("scene_evidence_ref", None)
+        if not isinstance(ref, str) or ref not in references or "scene_quote" in finding:
+            raise ValueError("Review must select a supplied scene_evidence_ref, not invent a quote.")
+        passage = references[ref]
+        if finding.get("scene_id") != passage["scene_id"]:
+            raise ValueError("Evidence reference must identify learner-facing text in the named real scene.")
+        finding["scene_quote"] = passage["text"]
+    return QualityReview.model_validate(data)
 
 
 def checked_review_ids(
