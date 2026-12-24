@@ -354,7 +354,17 @@ def test_openai_enforces_review_verdicts_and_real_ids_at_generation_time():
     ]
     findings = contract["properties"]["findings"]
     assert findings["minItems"] == findings["maxItems"] == len(quality["class_quality_rubric"]["criteria"])
-    assert api.authoring_contract(Review, skill)["properties"]["findings"]["maxItems"] == 1
+    skill_contract = api.authoring_contract(Review, skill)
+    assert skill_contract["properties"]["findings"]["maxItems"] == 1
+    from app.services.classroom_assessment import learner_evidence_catalog
+    skill_props = skill_contract["$defs"]["Finding"]["properties"]
+    assert "evidence_quote" not in skill_props
+    assert skill_props["learner_evidence_ref"]["enum"] == [
+        p["ref"] for p in learner_evidence_catalog(skill["learner_work"]["text"])
+    ]
+    rubric_props = api.authoring_contract(RubricReview, formative)["$defs"]["RubricObservation"]["properties"]
+    assert "evidence_quote" not in rubric_props
+    assert rubric_props["learner_evidence_ref"]["anyOf"][1] == {"type": "null"}
 
 
 def test_review_rejects_duplicate_ids_and_invented_quotes_before_persistence():
@@ -394,19 +404,94 @@ def test_review_rejects_duplicate_ids_and_invented_quotes_before_persistence():
         {**finding, "criterion_id": identity} for identity in ids
     ]}), quality)
     assert all(f.scene_quote == passage["text"] for f in resolved.findings)
+    from app.services.classroom_assessment import learner_evidence_catalog
+    passage = learner_evidence_catalog(skill["learner_work"]["text"])[0]
     answer = {
         "skill_id": "SCI.8.TEST", "result": "demonstrated", "confidence": 0.95,
-        "evidence_quote": "Invented learner quote", "reasoning": "A specific justification.",
+        "learner_evidence_ref": passage["ref"], "reasoning": "A specific justification.",
         "next_step": "Explain a different example.",
     }
-    with pytest.raises(ValueError, match="quote actual learner work"):
-        api.validate_draft(Review, json.dumps({"findings": [answer]}), skill)
+    result = api.validate_draft(Review, json.dumps({"findings": [answer]}), skill)
+    assert result.findings[0].evidence_quote == passage["text"]
+    for bad in (
+        {**answer, "evidence_quote": "Invented learner quote"},
+        {**answer, "learner_evidence_ref": "made-up"},
+        {**answer, "learner_evidence_ref": None},
+    ):
+        with pytest.raises(ValueError, match="learner_evidence_ref"):
+            api.validate_draft(Review, json.dumps({"findings": [bad]}), skill)
+    with pytest.raises(ValueError, match="distinct supplied curriculum targets"):
+        api.validate_draft(Review, json.dumps({"findings": [answer, answer]}), skill)
     observations = [{
-        "criterion_id": c["id"], "level": "proficient", "evidence_quote": "Invented quote",
+        "criterion_id": c["id"], "level": "proficient", "learner_evidence_ref": passage["ref"],
         "explanation": "A specific explanation.", "next_step": "Try a different example.",
     } for c in formative["rubric"]["criteria"]]
-    with pytest.raises(ValueError, match="quote the actual learner"):
-        api.validate_draft(RubricReview, json.dumps({"observations": observations}), formative)
+    result = api.validate_draft(RubricReview, json.dumps({"observations": observations}), formative)
+    assert all(o.evidence_quote == passage["text"] for o in result.observations)
+    invalid = [{**o, "learner_evidence_ref": "made-up"} for o in observations]
+    with pytest.raises(ValueError, match="learner_evidence_ref"):
+        api.validate_draft(RubricReview, json.dumps({"observations": invalid}), formative)
+    from app.services.classroom_assessment import checked_rubric_review
+    absent = [{**o, "learner_evidence_ref": None} for o in observations]
+    result = api.validate_draft(RubricReview, json.dumps({"observations": absent}), formative)
+    checked = checked_rubric_review(result, formative["rubric"], formative["learner_work"], True)
+    assert all(o["level"] == "insufficient_evidence" for o in checked)
+
+
+def test_exact_learner_references_are_bounded_and_attempt_specific():
+    from app.services.classroom_assessment import learner_evidence_catalog, resolve_assessment_review, Review
+
+    text = "  I saw a boundary.\n" + ("The measured value changed.  " * 240) + "\nLast observation: 4."
+    catalog = learner_evidence_catalog(text)
+    assert catalog
+    assert len({p["ref"] for p in catalog}) == len(catalog)
+    assert all(p["text"] in text and 0 < len(p["text"]) <= 1500 for p in catalog)
+    assert any("Last observation: 4." in p["text"] for p in catalog)
+    assert any("\n" in p["text"] or "  " in p["text"] for p in catalog)
+    assert not learner_evidence_catalog(" \n ")
+    other = learner_evidence_catalog(text + " Additional evidence.")
+    assert not {p["ref"] for p in catalog}.intersection(p["ref"] for p in other)
+    answer = {"skill_id": "ratio", "result": "demonstrated", "confidence": .95,
+              "learner_evidence_ref": catalog[0]["ref"], "reasoning": "The observation supports the claim.",
+              "next_step": "Try the same concept in another setting."}
+    with pytest.raises(ValueError, match="current learner"):
+        resolve_assessment_review(Review, json.dumps({"findings": [answer]}), text + " Different work.")
+
+
+@pytest.mark.asyncio
+async def test_skill_provider_uses_current_evidence_catalog_and_reasoning_reviewer(monkeypatch):
+    from app.services.classroom_assessment import Review, learner_evidence_catalog
+
+    for key, value in {
+        "GEMINI_API_KEY": "", "GOOGLE_API_KEY": "", "OPENAI_API_KEY": "test",
+        "GROQ_API_KEY": "", "_provider_retry_at": 0, "_fallback_retry_at": 0,
+        "_groq_retry_at": 0,
+    }.items():
+        monkeypatch.setattr(api, key, value)
+    _, ctx, _ = review_contexts()
+    passage = learner_evidence_catalog(ctx["learner_work"]["text"])[0]
+    valid = {"findings": [{
+        "skill_id": ctx["targets"][0]["id"], "result": "demonstrated", "confidence": .95,
+        "learner_evidence_ref": passage["ref"], "reasoning": "The learner explains the given mechanism.",
+        "next_step": "Apply the same concept to a different setting.",
+    }]}
+    invalid = deepcopy(valid)
+    invalid["findings"][0]["learner_evidence_ref"] = "invented"
+    client = MagicMock()
+    client.chat.completions.create = AsyncMock(side_effect=[response(invalid), response(valid)])
+    manager = MagicMock()
+    manager.__aenter__ = AsyncMock(return_value=client)
+    manager.__aexit__ = AsyncMock(return_value=False)
+    with patch("openai.AsyncOpenAI", return_value=manager):
+        result = await api.generate_json("Assess the learner evidence.", Review, ctx)
+    assert result.findings[0].evidence_quote == passage["text"]
+    calls = client.chat.completions.create.await_args_list
+    assert len(calls) == 2
+    assert all(c.kwargs["model"] == "gpt-5.4-mini" for c in calls)
+    assert all(c.kwargs["max_completion_tokens"] == 3000 for c in calls)
+    sent = json.loads(calls[0].kwargs["messages"][1]["content"])
+    assert sent["learner_evidence_catalog"] == learner_evidence_catalog(ctx["learner_work"]["text"])
+    assert "learner_evidence_ref" in calls[-1].kwargs["messages"][-1]["content"]
 
 
 @pytest.mark.asyncio
