@@ -266,6 +266,78 @@ async def test_saved_family_investigation_preserves_evidence_and_credits_once(mo
         await redis.aclose()
 
 
+@pytest.mark.skipif(os.getenv("RUN_LIVE_FAMILY_JOURNEY") != "1",
+                    reason="Explicit paid-provider calibration only")
+@pytest.mark.asyncio
+async def test_live_quality_calibration():
+    """A live reviewer must accept complete teaching and reject a missing concept.
+
+    Fixed teacher-written fixtures, no generated learner work or production DB.
+    This is a narrow calibration, not proof of topic-wide factual accuracy.
+    """
+    from app.curriculum.classroom_review import POLICY, QualityReview
+
+    reference = estuary_classroom()
+    bp = reference.blueprint
+    rubric = {
+        "purpose": "Check the exact density and paired sampling objective for grade eight.",
+        "criteria": [
+            {
+                "id": "density_teaching", "focus": "Explain the mass-per-volume relationship",
+                "evidence": "Explicit equal-volume comparison relating greater mass to denser water and layering.",
+                "emerging": "Names salty and fresh water without any density explanation.",
+                "developing": "Names density but does not connect equal volume, mass and layers.",
+                "proficient": "Explains equal-volume mass comparison and links greater density to a lower layer.",
+                "advanced": "Also analyzes temperature and the limitations of a laboratory model.",
+            },
+            {
+                "id": "independent_sampling", "focus": "Apply sampling-depth reasoning independently",
+                "evidence": "An independent new sampling decision and recommendation justified with evidence.",
+                "emerging": "No opportunity to make a sampling decision.",
+                "developing": "A sampling decision without reasoning or usable context.",
+                "proficient": "A fresh sampling task and field-team note require a defensible depth comparison.",
+                "advanced": "Also compares several possible tide and current conditions.",
+            },
+        ],
+    }
+    context = {
+        "class_quality_rubric": rubric,
+        "teaching_design": bp.teaching_design.model_dump(),
+        "understanding": bp.understanding,
+        "essential_question": bp.essential_question,
+        "scene_briefs": [brief.model_dump() for brief in bp.scenes],
+        "review_context": {
+            "request": {"topic": "Estuary layers and why paired sampling depth matters",
+                        "level": "8", "learning_need": "Explain the density contrast and make an independent sampling recommendation."},
+            "learner_context": {"mode": "individual", "grade": "8"},
+            "curriculum_targets": [{"id": "synthetic-density",
+                                     "description": "Explain water layering from equal-volume mass and design a paired sampling comparison."}],
+            "supplied_resources": [ESTUARY_SOURCE],
+        },
+    }
+    good = [scene.model_dump() for scene in reference.scenes]
+    bad = [scene.model_dump() for scene in reference.scenes]
+    explanation = next(i for i, brief in enumerate(bp.scenes) if brief.purpose == "explain")
+    bad[explanation].update({
+        "content": "Different waters may look different. Estuaries are interesting places to study.",
+        "worked_example": None, "visual": None, "source_uses": [],
+        "actions": [{"role_id": "adeline", "text": "Look closely at the cups when you do the activity."}],
+        "learner_task": "Describe the appearance of the water.",
+        "success_criteria": ["Give one description of the water."],
+        "family_roles": {"elementary": "Draw the cups.", "middle": "Describe the cups.",
+                         "high_school": "Describe an observation."},
+    })
+    for label, scenes in (("complete", good), ("missing_concept", bad)):
+        result = await classrooms.generate_json(POLICY, QualityReview, {**context, "scenes": scenes})
+        print("LIVE_QUALITY_CALIBRATION", label,
+              [(f.criterion_id, f.verdict, f.gap_type) for f in result.findings], flush=True)
+        if label == "complete":
+            assert all(f.verdict == "pass" for f in result.findings), result.model_dump()
+        else:
+            assert any(f.criterion_id == "density_teaching" and f.verdict == "revise"
+                       for f in result.findings), result.model_dump()
+
+
 @pytest.mark.asyncio
 async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_skill_once(monkeypatch):
     from app.api import unit_maps as units
@@ -366,7 +438,9 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
                     # never student content or credentials.
                     print(f"LIVE_QUALITY {finding.criterion_id} {finding.scene_id} "
                           f"{finding.verdict}: {finding.observation} "
-                          f"quote={finding.scene_quote!r} revision={finding.revision}")
+                          f"quote={finding.scene_quote!r} gap={finding.gap_type} "
+                          f"required={finding.required_gap} fields={finding.repair_fields} "
+                          f"revision={finding.revision}")
                     if finding.verdict == "revise":
                         actual_scene = next(s for s in context["scenes"] if s["id"] == finding.scene_id)
                         # Log the actual synthetic material for inspection, not
@@ -374,7 +448,9 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
                         print("LIVE_REVIEWED_SCENE " + json.dumps({
                             name: actual_scene.get(name) for name in (
                                 "id", "title", "content", "learner_task", "worked_example",
-                                "success_criteria", "steps", "visual",
+                                "success_criteria", "steps", "visual", "actions",
+                                "interaction", "simulation", "sorting", "question",
+                                "family_roles", "source_uses",
                             )
                         }, ensure_ascii=False))
             return result
