@@ -14,8 +14,8 @@ async def known_skills(conn, identities: list[str]) -> list[dict]:
     if not identities:
         return []
     rows = await conn.fetch(
-        """SELECT code AS id,description AS title,track FROM "OASStandard" WHERE code=ANY($1::text[])
-        UNION ALL SELECT id,title,track::text FROM "CurriculumConcept" WHERE id=ANY($1::text[])""",
+        """SELECT code AS id,description AS title,track,description FROM "OASStandard" WHERE code=ANY($1::text[])
+        UNION ALL SELECT id,title,track::text,description FROM "CurriculumConcept" WHERE id=ANY($1::text[])""",
         identities,
     )
     return list({r["id"]: dict(r) for r in rows}.values())
