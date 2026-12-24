@@ -43,6 +43,7 @@ from app.curriculum.classroom_quality import (
 from app.curriculum.classroom_review import (
     QualityReview, checked_review_ids, review_and_repair,
     resolve_quality_review, scene_evidence_catalog,
+    validate_review_decisions, validate_repair_changes,
 )
 from app.curriculum.equine_anatomy import restore_equine_anatomy
 from app.curriculum.estuary_classroom import (
@@ -151,6 +152,11 @@ def validate_draft(schema, content, context):
                 context["previous_scenes"],
                 context["supplied_resources"],
             )
+        if context.get("quality_repair_fields"):
+            validate_repair_changes(
+                context["scene_being_revised"], draft.model_dump(),
+                context["quality_repair_fields"],
+            )
     if schema is Blueprint and "track" in context:
         if draft.teaching_design is None:
             raise ValueError("Include an explicit teaching_design.")
@@ -171,6 +177,7 @@ def validate_draft(schema, content, context):
             {s["id"] for s in context["scene_briefs"]},
             scenes=context["scenes"],
         )
+        validate_review_decisions(draft, context["scene_briefs"])
     elif schema is Review:
         # The evaluator still enforces actual independence before persisting.
         # Repair invented target IDs and nonverbatim quotes instead of losing
@@ -688,6 +695,11 @@ async def generate_json(policy, schema, context):
                 "check sequence as a whole; never demand preteaching before the initial diagnostic "
                 "or peer collaboration for an individual independent submission. "
                 "Assess meaningful action and clarity without requiring every scene to be interactive. "
+                "Class quality criteria are class-wide and limited to the precise objective and grade; "
+                "proficient descriptors must describe necessary teaching, usable tasks and independent "
+                "evidence (not optional ecological or historical extensions, peer discussion or "
+                "extra representations). Put enrichment in advanced, not proficient. Formative "
+                "feedback belongs in practice; do not require it during an independent submission. "
                 "\nFor every scene set evidence to the concrete work a learner will produce. "
                 "Set mechanism to an installed activity ID for every interactive scene and null elsewhere. "
                 "Use both one independent_attempt and a later, distinct independent_check, even if "
@@ -721,6 +733,8 @@ async def generate_json(policy, schema, context):
             messages[0]["content"] += (
                 "\nTreat quality_review_feedback as mandatory correction instructions when present. "
                 "Respond to each specific concern without changing id, type, or mechanism. "
+                "When quality_repair_fields is provided, make substantive edits in each named field "
+                "to resolve its required gap. Review quality_repair_requirements before returning. "
                 "\nAlign scene tasks, worked examples, and success criteria with the "
                 "blueprint mastery_rubric. Do not display or promise awarded mastery. "
                 "Keep teacher-facing class_quality_rubric for self-review. "
