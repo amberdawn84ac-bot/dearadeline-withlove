@@ -11,6 +11,21 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.curriculum.classroom import Blueprint, Classroom
 
 
+# Only actual, editable learner-facing fields (or source/answer accuracy)
+# can be targeted by a repair. The planned identity/mechanism is not editable.
+RepairField = Literal[
+    "title", "content", "key_points", "actions", "learner_task",
+    "success_criteria", "family_roles", "question", "simulation", "sorting",
+    "interaction", "visual", "worked_example", "source_uses", "portfolio_title",
+    "materials", "steps",
+]
+GapType = Literal[
+    "concept_explanation", "practice_feedback", "meaningful_practice",
+    "independent_evidence", "task_clarity", "objective_alignment",
+    "factual_accuracy", "source_or_delivery", "accessibility", "answer_leakage",
+    "safety",
+]
+
 class QualityFinding(BaseModel):
     model_config = ConfigDict(extra="forbid")
     criterion_id: str
@@ -21,6 +36,11 @@ class QualityFinding(BaseModel):
     # cite actual learner-facing scene text (validated before they can publish).
     scene_quote: str | None = Field(default=None, min_length=5, max_length=600)
     revision: str | None = Field(default=None, max_length=700)
+    # Optional for stored/historical reviews. New provider revisions must
+    # identify a required gap and the actual fields to change.
+    gap_type: GapType | None = None
+    required_gap: str | None = Field(default=None, min_length=15, max_length=400)
+    repair_fields: list[RepairField] = Field(default_factory=list, max_length=5)
 
     @model_validator(mode="after")
     def actionable(self):
@@ -53,11 +73,26 @@ source metadata to evaluate task fit. Source metadata establishes only what it
 actually says, not proof that a linked page was read. Never invent source access
 or student work. Flag unsupported specific claims that need verification; basic
 established subject explanations do not require invented citations.
-On subsequent passes, independently recheck every criterion against the complete
-revised class. Consider the preceding review, verify whether the named defects
-were actually repaired, and report concrete remaining/new defects, not merely a
-preference for alternative wording. Never pass a criterion with a substantive gap.
+Inspect the COMPLETE class before evaluating any criterion. Decide whether
+the exact objective and proficient descriptor are met by the class as a whole,
+using the appropriate stage(s). Do not require a topic extension (for example
+ecology, history, or a second representation) unless it is necessary for the
+explicit objective or proficient descriptor. Never pass a substantive gap.
+For a revision, required_gap must name the SPECIFIC necessary requirement not
+met, not a desired enhancement, and gap_type identifies why it blocks learning.
+Select the scene where that requirement properly belongs and one to five
+repair_fields that must actually change. For concept_explanation select an
+explain or practice scene; for practice_feedback or meaningful_practice select
+a practice scene. For independent_evidence select the diagnostic, independent
+check or application scene. For other real defects use the corresponding gap
+type. An independent proposal does not need formative interventions before
+submission: check whether practice elsewhere gives meaningful feedback.
+A diagram or model embedded in interaction is real even if visual is null;
+look at its actual data, prompts, narration and controls before judging delivery.
 Rubric descriptions are fixed: never revise them to pass the class.
+Each pass is a fresh judgment of the currently supplied material and criteria,
+not a comparison to a previous reviewer verdict. Report concrete remaining
+defects rather than preference for alternative wording.
 NONNEGOTIABLE PEDAGOGICAL BOUNDARIES (the rubric cannot override these):
 - An independent_attempt is intentionally a low-stakes diagnostic BEFORE
   instruction. It may expose missing knowledge. Judge its clarity, accessibility
@@ -78,11 +113,13 @@ NONNEGOTIABLE PEDAGOGICAL BOUNDARIES (the rubric cannot override these):
   enhancements as prerequisites for publishing. Do flag actual scientific errors,
   missing required explanations, answer leakage, inaccessible activities and
   inadequate task instructions. Ground each observation in actual scene details.
-The previous review is a set of hypotheses, not authoritative findings: inspect
-the current scenes before choosing a new verdict. Do not repeat an already
-addressed concern without concrete evidence that it remains.
-Use only verdict "pass" or "revise" for each finding; for "revise" give a
-nonempty concrete revision instruction, otherwise use null. No other verdicts.
+Never repeat a concern without concrete evidence that it remains. Inspect all
+learner-facing fields, not just the selected quotation. The selected passage
+anchors the judgment; it is not the entire evidence base.
+Use only verdict "pass" or "revise" for each finding. A revise verdict requires
+a nonempty concrete revision, required_gap, gap_type and nonempty repair_fields.
+A pass has null revision, required_gap and gap_type, and empty repair_fields.
+No other verdicts.
 Output only JSON. This judgment is a draft quality review, not scientific
 verification or evidence of actual student learning."""
 
@@ -111,8 +148,8 @@ def scene_evidence_text(scene: dict) -> list[str]:
             for item in value.values():
                 collect(item)
 
-    for name in ("title", "content", "learner_task", "worked_example", "success_criteria",
-                 "steps", "family_roles"):
+    for name in ("title", "content", "key_points", "learner_task", "worked_example",
+                 "success_criteria", "steps", "materials", "family_roles"):
         collect(scene.get(name))
     for action in scene.get("actions") or []:
         collect(action.get("text"))
@@ -123,9 +160,25 @@ def scene_evidence_text(scene: dict) -> list[str]:
     for element in (scene.get("visual") or {}).get("elements", []):
         for name in ("text", "alt", "labels", "headers", "rows"):
             collect(element.get(name))
+    interaction = scene.get("interaction") or {}
     for name in ("prediction_prompt", "observation_prompt"):
-        collect((scene.get("interaction") or {}).get(name))
+        collect(interaction.get(name))
         collect((scene.get("simulation") or {}).get(name))
+    # Include real installed activity text, not only separate visual objects.
+    # Never collect solution positions, match IDs or server-only explanations.
+    for name in ("series_a_label", "series_b_label"):
+        collect(interaction.get(name))
+    for node in interaction.get("nodes", []):
+        collect(node.get("label"))
+        collect(node.get("detail"))
+    for edge in interaction.get("edges", []):
+        collect(edge.get("label"))
+    for collection, field in (("steps", "label"), ("choices", "label"), ("pairs", "prompt")):
+        for item in interaction.get(collection, []):
+            collect(item.get(field))
+    for collection in ("categories", "items"):
+        for item in (scene.get("sorting") or {}).get(collection, []):
+            collect(item.get("label"))
     return result
 
 
@@ -173,6 +226,67 @@ def resolve_quality_review(content: str, scenes: list[dict]) -> QualityReview:
     return QualityReview.model_validate(data)
 
 
+def validate_review_decisions(review: QualityReview, briefs: list[dict]) -> None:
+    """Reject misdirected/underspecified new provider judgments, not real gaps."""
+    by_id = {brief["id"]: brief for brief in briefs}
+    stage_constraints = {
+        "concept_explanation": {"explain", "practice"},
+        "practice_feedback": {"practice"},
+        "meaningful_practice": {"practice"},
+        "independent_evidence": {"independent_attempt", "independent_check", "apply"},
+    }
+    for finding in review.findings:
+        if finding.verdict == "pass":
+            if finding.revision or finding.gap_type or finding.required_gap or finding.repair_fields:
+                raise ValueError("A passing quality criterion must not contain a blocking gap or repair.")
+            continue
+        if not finding.gap_type or not finding.required_gap or not finding.repair_fields:
+            raise ValueError("A revision needs gap_type, a specific required_gap and repair_fields.")
+        if len(set(finding.repair_fields)) != len(finding.repair_fields):
+            raise ValueError("Use distinct repair_fields.")
+        brief = by_id.get(finding.scene_id)
+        if brief is None:
+            raise ValueError("Review must refer to a real scene.")
+        allowed_stages = stage_constraints.get(finding.gap_type)
+        if allowed_stages and brief.get("purpose") not in allowed_stages:
+            raise ValueError(
+                f"{finding.gap_type} belongs in {', '.join(sorted(allowed_stages))}; "
+                "target the actual appropriate scene. Do not coach independent evidence."
+            )
+        forbidden = set()
+        if brief.get("type") != "interactive":
+            forbidden.update(("interaction", "simulation", "sorting"))
+        if brief.get("type") != "quiz":
+            forbidden.add("question")
+        if brief.get("type") != "pbl" or brief.get("purpose") != "apply":
+            forbidden.add("portfolio_title")
+        if forbidden.intersection(finding.repair_fields):
+            raise ValueError("Repair fields must be supported by the named scene type and purpose.")
+
+
+def changed_repair_fields(previous: dict, current: dict, fields) -> list[str]:
+    """Ignore whitespace-only rewrites. Do not treat a no-op as a repair."""
+    def normalized(value):
+        if isinstance(value, str):
+            return " ".join(value.split())
+        if isinstance(value, list):
+            return [normalized(item) for item in value]
+        if isinstance(value, dict):
+            return {key: normalized(item) for key, item in value.items()}
+        return value
+
+    return [field for field in fields
+            if normalized(previous.get(field)) != normalized(current.get(field))]
+
+
+def validate_repair_changes(previous: dict, current: dict, fields) -> None:
+    if fields:
+        changed = set(changed_repair_fields(previous, current, fields))
+        missing = sorted(set(fields) - changed)
+        if missing:
+            raise ValueError("Repair did not materially change required field(s): " + ", ".join(missing))
+
+
 def checked_review_ids(
     review: QualityReview, expected: set[str], scene_ids: set[str],
     *, scenes: list[dict] | None = None,
@@ -218,14 +332,14 @@ async def review_and_repair(
 
     if blueprint.class_quality_rubric is None:
         return scenes, None  # Old saved classroom only.
-    previous_review = None
     for attempt in range(max_passes):
         classroom = Classroom(blueprint=blueprint, scenes=scenes)
         review = await generate(
             POLICY, QualityReview,
             {
                 "review_context": review_context or {},
-                "previous_review": previous_review,
+                # No previous verdict or suggested wording to anchor the reviewer.
+                # Each pass independently examines the complete current classroom.
                 "class_quality_rubric": blueprint.class_quality_rubric.model_dump(),
                 "mastery_rubric": blueprint.mastery_rubric.model_dump() if blueprint.mastery_rubric else None,
                 "teaching_design": blueprint.teaching_design.model_dump() if blueprint.teaching_design else None,
@@ -242,7 +356,6 @@ async def review_and_repair(
             raise ValueError("The quality review returned invalid evidence.") from exc
         if not repairs:
             return scenes, review.model_dump()
-        previous_review = review.model_dump()
         if attempt == max_passes - 1:
             raise ValueError("Classroom quality review still found instructional gaps.")
         for i, brief in enumerate(blueprint.scenes):
@@ -254,18 +367,37 @@ async def review_and_repair(
             # Revise the actual rejected scene, not a new scene from only
             # its brief. Preserve working content and avoid introducing fresh gaps.
             context["scene_being_revised"] = scenes[i].model_dump()
+            findings = [finding for finding in review.findings
+                        if finding.verdict == "revise" and finding.scene_id == brief.id]
+            fields = sorted({field for finding in findings for field in finding.repair_fields})
+            context["quality_repair_fields"] = fields
+            context["quality_repair_requirements"] = [
+                {"criterion_id": finding.criterion_id, "gap_type": finding.gap_type,
+                 "required_gap": finding.required_gap, "fields": finding.repair_fields,
+                 "revision": finding.revision}
+                for finding in findings
+            ]
+            # The repair author sees both earlier and later material so that
+            # changes support the existing lesson instead of duplicating it.
+            context["following_scene_briefs"] = [
+                item.model_dump() for item in blueprint.scenes[i + 1:]
+            ]
             replacement = await generate(
                 SCENE_POLICY
                 + "\nREPAIR INSTRUCTIONS: Revise this scene to address the "
                   "specific reviewer observations in quality_review_feedback. "
-                  "Edit scene_being_revised; preserve material that already works, its id, type, "
-                  "planned mechanism, and factual accuracy. Reviewer requests cannot override the "
+                  "Edit scene_being_revised; substantively change EVERY named quality_repair_fields "
+                  "field to address the required gap, not just narration or wording elsewhere. "
+                  "Preserve material that already works, its id, type, planned mechanism, "
+                  "and factual accuracy. Reviewer requests cannot override the "
                   "teaching contract: keep the initial diagnostic uncoached and the final independent "
                   "evidence unassisted. Give concrete deliverables and success criteria without "
                   "supplying solutions. Do not reveal keys.",
                 Scene,
                 context,
             )
+            # Enforce again at orchestration boundary (including custom providers).
+            validate_repair_changes(context["scene_being_revised"], replacement.model_dump(), fields)
             scenes[i] = replacement
             await on_repair(scenes)
     raise ValueError("Classroom review did not complete.")
