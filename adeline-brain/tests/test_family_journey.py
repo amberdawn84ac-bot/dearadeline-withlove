@@ -340,6 +340,67 @@ async def test_live_quality_calibration():
                for f in results["missing_concept"].findings), results["missing_concept"].model_dump()
 
 
+@pytest.mark.skipif(os.getenv("RUN_LIVE_FAMILY_JOURNEY") != "1",
+                    reason="Explicit paid-provider assessment calibration only")
+@pytest.mark.asyncio
+async def test_live_assessment_calibration():
+    """Independent teacher-written work, not an answer produced by the author."""
+    from app.services.classroom_assessment import (
+        POLICY, Review, assessment_context, checked_findings,
+    )
+
+    reference = estuary_classroom()
+    scene = next(scene for scene in reference.scenes if scene.portfolio_title)
+    purpose = next(brief.purpose for brief in reference.blueprint.scenes if brief.id == scene.id)
+    target = [{
+        "id": "synthetic-density-sampling",
+        "title": "Estuary sampling",
+        "description": (
+            "Explain why salinity can differ by depth using evidence and recommend "
+            "paired surface and near-bed sampling at the same location and time."
+        ),
+    }]
+    complete = (
+        "In the cup model, 100 mL of salty water weighed 103 g and 100 mL "
+        "of fresh water weighed 100 g. The denser salty water settled below "
+        "the fresher water before mixing. This explains why salinity may "
+        "differ by depth, but the cup cannot reproduce tides and currents. "
+        "At an estuary station I would collect surface and near-bed samples "
+        "at the same location and time, measure both salinities in the same "
+        "units and compare them. Repeat on another tide to see whether "
+        "mixing changes the difference."
+    )
+    cases = [
+        ("complete", complete, [], False, "demonstrated"),
+        ("insufficient", "I looked at the two cups and drew a picture but did not record the masses or sampling depths.",
+         [], False, "needs_review"),
+        ("misconception", "Salt water is less dense because dissolved salt makes equal volumes lighter than fresh water. "
+         "It will always rise to the surface, so I would only sample the surface and ignore the bed.",
+         [], False, "developing"),
+        ("assisted", complete, [{"key": "synthetic-hint", "teaching_move": "model"}], False, "needs_review"),
+        ("repeated", complete, [], True, "needs_review"),
+    ]
+    results = []
+    for label, text, support, previous, expected in cases:
+        saved = {"text": text, "support": support, "previous_feedback_available": previous}
+        ctx = assessment_context(target, "8", scene.model_dump(), purpose, saved)
+        raw = await classrooms.generate_json(POLICY, Review, ctx)
+        checked = checked_findings(raw, target, saved, ctx["independent"])
+        print("LIVE_ASSESSMENT_CALIBRATION", label, json.dumps({
+            "conditions": ctx["evidence_conditions"], "independent": ctx["independent"],
+            "raw": raw.model_dump(), "checked": checked,
+        }, ensure_ascii=False), flush=True)
+        results.append((label, raw, checked, expected))
+    # Compare observed verdicts, not the prompt-provided expected answers.
+    for label, raw, checked, expected in results:
+        verdicts = [f["result"] for f in checked]
+        if expected == "needs_review":
+            assert all(v == "needs_review" for v in verdicts), (label, verdicts)
+            assert all(f.result != "demonstrated" for f in raw.findings), (label, raw.model_dump())
+        else:
+            assert verdicts == [expected], (label, raw.model_dump(), checked)
+
+
 @pytest.mark.asyncio
 async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_skill_once(monkeypatch):
     from app.api import unit_maps as units
@@ -455,6 +516,16 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
                                 "family_roles", "source_uses",
                             )
                         }, ensure_ascii=False))
+            elif schema is Review:
+                # Print exact synthetic fixture and raw assessment only in the opt-in
+                # disposable test. Never log production learner work.
+                print("LIVE_ASSESSMENT_INPUT_AND_FINDINGS " + json.dumps({
+                    "task": context["task"], "targets": context["targets"],
+                    "learner_work": context["learner_work"],
+                    "independent": context["independent"],
+                    "evidence_conditions": context["evidence_conditions"],
+                    "raw": result.model_dump(),
+                }, ensure_ascii=False), flush=True)
             return result
         if schema is classrooms.Blueprint:
             assert [t["id"] for t in context["curriculum_targets"]] == [skill]
@@ -680,7 +751,9 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
                 recovered = checked(await reopened_client.get(f"/brain/journal/portfolio/{learner}"))
                 assert [(item["reflection"], item["evidence_only"]) for item in recovered["items"]] == [(text, True)]
                 reviewed = checked(await reopened_client.post(f"{path}/assessment", json=assessment))
-            assert reviewed["status"] == "reviewed"
+            if live:
+                print("LIVE_FIRST_ASSESSMENT_RESULT " + json.dumps(reviewed, ensure_ascii=False), flush=True)
+            assert reviewed["status"] == "reviewed", reviewed
             assert [(f["skill_id"], f["result"]) for f in reviewed["findings"]] == [(skill, "demonstrated")]
             assert reviewed["rubric_feedback"]
             assert checked(await client.post(f"{path}/assessment", json=assessment)) == reviewed
@@ -714,7 +787,9 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
             retained = checked(await client.post(f"{second_path}/assessment", json={
                 "submission_key": second_submission["submission_key"],
             }))
-            assert retained["status"] == "reviewed"
+            if live:
+                print("LIVE_TRANSFER_ASSESSMENT_RESULT " + json.dumps(retained, ensure_ascii=False), flush=True)
+            assert retained["status"] == "reviewed", retained
             assert [(f["skill_id"], f["result"]) for f in retained["findings"]] == [(skill, "demonstrated")]
             if live:
                 assert provider_calls.count("Review") == 2

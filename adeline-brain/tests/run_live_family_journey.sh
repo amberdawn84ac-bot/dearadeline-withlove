@@ -54,7 +54,10 @@ bash tests/setup_postgres.sh > /tmp/adeline-journey-schema.log 2>&1 || {
     exit 1
 }
 echo "LIVE_JOURNEY_DISPOSABLE_STORES_READY"
-# Stop before expensive generation if the live reviewer fails the good/bad control.
+# Stop before expensive generation if either live reviewer fails a control.
+timeout --signal=TERM --kill-after=15s 240s /venv/bin/python -m pytest \
+    tests/test_family_journey.py::test_live_assessment_calibration --tb=short -q -s
+echo "LIVE_ASSESSMENT_CALIBRATION_OK"
 timeout --signal=TERM --kill-after=15s 180s /venv/bin/python -m pytest \
     tests/test_family_journey.py::test_live_quality_calibration --tb=short -q -s
 echo "LIVE_QUALITY_CALIBRATION_OK"
