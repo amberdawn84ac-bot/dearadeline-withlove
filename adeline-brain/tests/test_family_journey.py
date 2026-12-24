@@ -598,6 +598,9 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
                 await asyncio.sleep(2 if live else 0.05)
             assert opened["phase"] == "ready", opened.get("error")
             if live:
+                assert any(s.get("portfolio_title") for s in planned["plan"]["scenes"]), (
+                    "Explicit portfolio request must be carried into the approved blueprint"
+                )
                 planned_ids = [s["id"] for s in planned["plan"]["scenes"]]
                 assert opened["built_scenes"] == len(planned_ids)
                 assert authored[0] == "plan" and set(authored[1:]) == set(planned_ids)
