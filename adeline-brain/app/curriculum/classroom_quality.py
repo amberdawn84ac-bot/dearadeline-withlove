@@ -9,7 +9,20 @@ def normalized(text: str) -> str:
     return " ".join(re.findall(r"\w+", text.casefold()))
 
 
-def validate_teaching_plan(blueprint: Blueprint, capabilities: dict, *, require_rubrics=False) -> None:
+def portfolio_requested(context: dict) -> bool:
+    """Recognize explicit artifact requests, not topics mentioning a portfolio."""
+    if context.get("portfolio_required"):
+        return True
+    need = str(context.get("learning_need") or "")
+    if re.search(r"\b(?:no|without|not|don't|do not)\s+(?:a\s+)?(?:save\s+(?:a\s+)?)?portfolio\b", need, re.I):
+        return False
+    return bool(re.search(
+        r"\b(?:save[sd]?|write|submit|create|produce|record)\b[^.!?\n]{0,50}\bportfolio\b", need, re.I,
+    ))
+
+
+def validate_teaching_plan(blueprint: Blueprint, capabilities: dict, *, require_rubrics=False,
+                           require_portfolio=False) -> None:
     if blueprint.teaching_design is None:
         raise ValueError("Give the lesson an explicit teaching design.")
     if require_rubrics and (
@@ -18,6 +31,11 @@ def validate_teaching_plan(blueprint: Blueprint, capabilities: dict, *, require_
         raise ValueError("Generate both class-quality and student-mastery rubrics before scenes.")
     mechanisms = {item["id"] for item in capabilities["mechanisms"]}
     errors = []
+    if require_portfolio and not any(brief.portfolio_title for brief in blueprint.scenes):
+        errors.append(
+            "The request explicitly requires a portfolio artifact: plan a non-null portfolio_title "
+            "on a substantive pbl independent_check or apply scene, and name its deliverable in evidence."
+        )
     for brief in blueprint.scenes:
         if not brief.evidence or not brief.evidence.strip():
             errors.append(
@@ -95,10 +113,12 @@ def validate_teaching_scene(
         raise ValueError(
             "Provide at least two distinct steps for doing and checking the work."
         )
-    if scene.portfolio_title and brief["purpose"] != "apply":
+    if scene.portfolio_title and brief["purpose"] not in {"independent_check", "apply"}:
         raise ValueError(
-            "A portfolio title belongs to an application project with an actual deliverable."
+            "A portfolio title belongs to a substantive independent or application project."
         )
+    if brief.get("portfolio_title") and scene.portfolio_title != brief["portfolio_title"]:
+        raise ValueError("Preserve the planned portfolio_title exactly; it identifies the real learner artifact.")
     if scene.type == "interactive" and brief.get("mechanism"):
         mechanism = (
             scene.interaction.kind
