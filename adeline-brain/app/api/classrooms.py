@@ -772,12 +772,13 @@ async def generate_json(policy, schema, context):
         if key and _provider_retry_at <= time.time():
             providers.append(("gemini", key, GEMINI_BASE_URL, GEMINI_MODEL))
         if OPENAI_API_KEY and _fallback_retry_at <= time.time():
-            # Quality judgment needs a separately calibrated reviewer, not the
-            # low-cost scene author. Keep authoring/learner review routing unchanged.
-            quality_review = schema is QualityReview
-            model = "gpt-5.4-mini" if quality_review else "gpt-4o-mini"
+            # Quality and consequential skill assessment use a calibrated
+            # reasoning reviewer. Ordinary scene authoring and formative rubric
+            # feedback retain the existing low-cost route.
+            reasoning_review = schema in (QualityReview, Review)
+            model = "gpt-5.4-mini" if reasoning_review else "gpt-4o-mini"
             candidate = ("openai", OPENAI_API_KEY, "https://api.openai.com/v1", model)
-            if quality_review:
+            if reasoning_review:
                 providers.insert(0, candidate)
             else:
                 providers.append(candidate)
@@ -805,7 +806,7 @@ async def generate_json(policy, schema, context):
                         # completion budget (includes reasoning tokens).
                         budget = (
                             {"max_completion_tokens": 3000, "reasoning_effort": "low"}
-                            if provider == "openai" and schema is QualityReview
+                            if provider == "openai" and schema in (QualityReview, Review)
                             else {"max_tokens": 10000}
                         )
                         response = await client.chat.completions.create(
