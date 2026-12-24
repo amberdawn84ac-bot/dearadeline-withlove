@@ -38,11 +38,12 @@ from app.curriculum.classroom import (
 )
 from app.curriculum.classroom_quality import (
     validate_teaching_plan,
-    validate_teaching_scene,
+    validate_teaching_scene, portfolio_requested,
 )
 from app.curriculum.classroom_review import (
     QualityReview, checked_review_ids, review_and_repair,
     resolve_quality_review, scene_evidence_catalog,
+    validate_review_decisions, validate_repair_changes,
 )
 from app.curriculum.equine_anatomy import restore_equine_anatomy
 from app.curriculum.estuary_classroom import (
@@ -151,6 +152,11 @@ def validate_draft(schema, content, context):
                 context["previous_scenes"],
                 context["supplied_resources"],
             )
+        if context.get("quality_repair_fields"):
+            validate_repair_changes(
+                context["scene_being_revised"], draft.model_dump(),
+                context["quality_repair_fields"],
+            )
     if schema is Blueprint and "track" in context:
         if draft.teaching_design is None:
             raise ValueError("Include an explicit teaching_design.")
@@ -164,6 +170,7 @@ def validate_draft(schema, content, context):
             validate_teaching_plan(
                 draft, context["runtime_capabilities"],
                 require_rubrics=context.get("rubric_contract") == RUBRIC_CONTRACT_REVISION,
+                require_portfolio=portfolio_requested(context),
             )
     if schema is QualityReview:
         checked_review_ids(
@@ -171,6 +178,7 @@ def validate_draft(schema, content, context):
             {s["id"] for s in context["scene_briefs"]},
             scenes=context["scenes"],
         )
+        validate_review_decisions(draft, context["scene_briefs"])
     elif schema is Review:
         # The evaluator still enforces actual independence before persisting.
         # Repair invented target IDs and nonverbatim quotes instead of losing
@@ -253,6 +261,7 @@ class ClassroomRequest(BaseModel):
     targets: list[str] = Field(default_factory=list, max_length=30)
     materials: str = Field(default="", max_length=2000)
     learning_need: str = Field(default="", max_length=2000)
+    portfolio_required: bool = False
     learner_context: LearnerContext | None = None
     action: Literal["plan", "build"] = "plan"
 
@@ -287,7 +296,7 @@ def classroom_slug(request, learner_id=None):
                     request.level, request.materials, request.learning_need
                 )
                 else None,
-            ],
+            ] + (["portfolio-artifact-v1"] if portfolio_requested({"learning_need": request.learning_need, "portfolio_required": getattr(request, "portfolio_required", False)}) else []),
             ensure_ascii=False,
         ).encode()
     ).hexdigest()[:32]
@@ -422,6 +431,8 @@ def authoring_contract(schema, context):
             variant["properties"]["type"] = {"type": "string", "enum": types}
             variant["properties"]["purpose"] = {"type": "string", "enum": list(purposes)}
             variant["properties"]["mechanism"] = mechanism
+            if "pbl" not in types or not set(purposes).intersection({"independent_check", "apply"}):
+                variant["properties"]["portfolio_title"] = {"type": "null"}
             definitions[name] = variant
             return {"$ref": "#/$defs/" + name}
 
@@ -485,9 +496,11 @@ def authoring_contract(schema, context):
             }
         if brief.get("type") and (
             brief["type"] != "pbl"
-            or brief.get("purpose") and brief["purpose"] != "apply"
+            or brief.get("purpose") and brief["purpose"] not in {"independent_check", "apply"}
         ):
             properties["portfolio_title"] = {"type": "null"}
+        elif brief.get("portfolio_title"):
+            properties["portfolio_title"] = {"type": "string", "enum": [brief["portfolio_title"]]}
         mechanism = brief.get("mechanism")
         if brief.get("type") == "interactive" and mechanism:
             catalog = context["runtime_capabilities"]["mechanisms"]
@@ -688,6 +701,11 @@ async def generate_json(policy, schema, context):
                 "check sequence as a whole; never demand preteaching before the initial diagnostic "
                 "or peer collaboration for an individual independent submission. "
                 "Assess meaningful action and clarity without requiring every scene to be interactive. "
+                "Class quality criteria are class-wide and limited to the precise objective and grade; "
+                "proficient descriptors must describe necessary teaching, usable tasks and independent "
+                "evidence (not optional ecological or historical extensions, peer discussion or "
+                "extra representations). Put enrichment in advanced, not proficient. Formative "
+                "feedback belongs in practice; do not require it during an independent submission. "
                 "\nFor every scene set evidence to the concrete work a learner will produce. "
                 "Set mechanism to an installed activity ID for every interactive scene and null elsewhere. "
                 "Use both one independent_attempt and a later, distinct independent_check, even if "
@@ -710,17 +728,28 @@ async def generate_json(policy, schema, context):
                 "\"independent_check\":{\"type\":\"pbl\",\"purpose\":\"independent_check\",\"mechanism\":null},"
                 "\"follow_up\":[{\"type\":\"pbl\",\"purpose\":\"apply\",\"mechanism\":null}]}. "
                 "The scenes field is an object with all seven named groups, not a list; use empty arrays "
-                "for optional opening, additional_instruction and follow_up. If a portfolio application "
-                "is requested, author it in follow_up without replacing the independent_check. "
+                "for optional opening, additional_instruction and follow_up. "
+                "For a substantive work product planned for the portfolio, set SceneBrief.portfolio_title "
+                "to a specific artifact title on a pbl independent_check or apply scene. An independent "
+                "project may itself be the portfolio artifact; do not duplicate it with busywork. "
+                "Leave portfolio_title null for diagnostic, ordinary practice and quiz scenes. "
                 "Hands-on work can use pbl with mechanism=null; an interactive scene instead "
                 "MUST name a supported mechanism ID. Do not add a trailing summary or reflection slide "
                 "to a workshop: combine reflection with an actual final learner task. The example "
                 "is not a fixed length or topic template."
             )
+            if portfolio_requested(context):
+                messages[0]["content"] += (
+                    "\nThe request explicitly requires a portfolio artifact. "
+                    "At least one pbl independent_check or apply SceneBrief MUST have a non-null "
+                    "portfolio_title and evidence describing the actual independent artifact."
+                )
         elif schema is Scene:
             messages[0]["content"] += (
                 "\nTreat quality_review_feedback as mandatory correction instructions when present. "
                 "Respond to each specific concern without changing id, type, or mechanism. "
+                "When quality_repair_fields is provided, make substantive edits in each named field "
+                "to resolve its required gap. Review quality_repair_requirements before returning. "
                 "\nAlign scene tasks, worked examples, and success criteria with the "
                 "blueprint mastery_rubric. Do not display or promise awarded mastery. "
                 "Keep teacher-facing class_quality_rubric for self-review. "
@@ -733,8 +762,9 @@ async def generate_json(policy, schema, context):
                 "Independent tasks must use a new case. For each source actually used, give its exact "
                 "supplied source_id and specify what it supports. Never turn a search result description "
                 "into a direct quotation or evidence for a claim it does not support. For an application "
-                "project that produces a substantive write-up, give it a descriptive portfolio_title. "
-                "Leave that field null for ordinary practice or reflection."
+                "or independent-check project producing a substantive artifact, use the planned "
+                "portfolio_title exactly; no extra artifact is needed. Leave that field null "
+                "for ordinary practice, diagnostic attempts, quizzes or reflection."
             )
     async with _generation_slots:
         provider_pause()
@@ -742,9 +772,15 @@ async def generate_json(policy, schema, context):
         if key and _provider_retry_at <= time.time():
             providers.append(("gemini", key, GEMINI_BASE_URL, GEMINI_MODEL))
         if OPENAI_API_KEY and _fallback_retry_at <= time.time():
-            providers.append(
-                ("openai", OPENAI_API_KEY, "https://api.openai.com/v1", "gpt-4o-mini")
-            )
+            # Quality judgment needs a separately calibrated reviewer, not the
+            # low-cost scene author. Keep authoring/learner review routing unchanged.
+            quality_review = schema is QualityReview
+            model = "gpt-5.4-mini" if quality_review else "gpt-4o-mini"
+            candidate = ("openai", OPENAI_API_KEY, "https://api.openai.com/v1", model)
+            if quality_review:
+                providers.insert(0, candidate)
+            else:
+                providers.append(candidate)
         if GROQ_API_KEY and _groq_retry_at <= time.time():
             providers.append(("groq", GROQ_API_KEY, GROQ_BASE_URL, GROQ_MODEL))
         for provider, api_key, base_url, model in providers:
@@ -765,13 +801,20 @@ async def generate_json(policy, schema, context):
                         break
                     try:
                         requests += 1
+                        # Reasoning-capable reviewer uses the current
+                        # completion budget (includes reasoning tokens).
+                        budget = (
+                            {"max_completion_tokens": 3000, "reasoning_effort": "low"}
+                            if provider == "openai" and schema is QualityReview
+                            else {"max_tokens": 10000}
+                        )
                         response = await client.chat.completions.create(
                             model=model,
-                            max_tokens=10000,
                             response_format=response_format,
                             messages=provider_messages,
+                            **budget,
                         )
-                    except openai.BadRequestError as exc:
+                    except (openai.BadRequestError, openai.NotFoundError) as exc:
                         issue = str(exc).lower()
                         if (
                             provider == "gemini"

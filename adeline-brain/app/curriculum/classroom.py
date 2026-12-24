@@ -40,6 +40,18 @@ class SceneBrief(BaseModel):
         "apply",
         "reflect",
     ] = "explain"
+    # Planned artifact metadata, not an award or evidence of mastery.
+    portfolio_title: str | None = Field(default=None, min_length=5, max_length=150)
+
+    @model_validator(mode="after")
+    def portfolio_stage(self):
+        if self.portfolio_title and (
+            not self.portfolio_title.strip()
+            or self.type != "pbl"
+            or self.purpose not in {"independent_check", "apply"}
+        ):
+            raise ValueError("Plan portfolio titles only on substantive independent or application projects.")
+        return self
 
 
 class TeachingDesign(BaseModel):
