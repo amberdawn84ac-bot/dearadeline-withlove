@@ -310,6 +310,7 @@ def review_contexts():
         {
             "class_quality_rubric": plan["class_quality_rubric"],
             "scene_briefs": plan["scenes"],
+            "scenes": [s.model_dump() for s in estuary_classroom().scenes],
         },
         {"targets": [{"id": "SCI.8.TEST", "title": "Compare density"}], "learner_work": learner_work},
         {"rubric": plan["mastery_rubric"], "learner_work": learner_work, "independent": True},
@@ -338,6 +339,7 @@ def test_openai_enforces_review_verdicts_and_real_ids_at_generation_time():
         assert api.authoring_response_format("gemini", schema, ctx) == {"type": "json_object"}
     contract = api.authoring_contract(QualityReview, quality)
     assert contract["$defs"]["QualityFinding"]["properties"]["verdict"]["enum"] == ["pass", "revise"]
+    assert contract["$defs"]["QualityFinding"]["properties"]["scene_quote"]["type"] == "string"
     assert contract["$defs"]["QualityFinding"]["properties"]["scene_id"]["enum"] == [
         scene["id"] for scene in quality["scene_briefs"]
     ]
@@ -361,6 +363,10 @@ def test_review_rejects_duplicate_ids_and_invented_quotes_before_persistence():
     with pytest.raises(ValueError, match="real scene"):
         api.validate_draft(QualityReview, json.dumps({"findings": [
             {**finding, "criterion_id": identity, "scene_id": "invented"} for identity in ids
+        ]}), quality)
+    with pytest.raises(ValueError, match="verbatim learner-facing"):
+        api.validate_draft(QualityReview, json.dumps({"findings": [
+            {**finding, "criterion_id": identity, "scene_quote": "Made-up scene quote"} for identity in ids
         ]}), quality)
     answer = {
         "skill_id": "SCI.8.TEST", "result": "demonstrated", "confidence": 0.95,
@@ -391,6 +397,7 @@ async def test_real_provider_review_contract_retries_invalid_verdict_and_duplica
     valid = {"findings": [{
         "criterion_id": c["id"], "scene_id": ctx["scene_briefs"][0]["id"],
         "verdict": "pass", "observation": "The scene provides a specific teaching example.",
+        "scene_quote": ctx["scenes"][0]["content"][:80],
         "revision": None,
     } for c in ctx["class_quality_rubric"]["criteria"]]}
     invalid = deepcopy(valid)
@@ -411,3 +418,4 @@ async def test_real_provider_review_contract_retries_invalid_verdict_and_duplica
     assert len(calls) == 3
     assert all(c.kwargs["response_format"]["json_schema"]["strict"] for c in calls)
     assert "exactly once" in calls[-1].kwargs["messages"][-1]["content"]
+    assert "independent evidence reviewer, not Adeline the author" in calls[0].kwargs["messages"][0]["content"]
