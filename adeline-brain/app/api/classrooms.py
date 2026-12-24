@@ -129,10 +129,15 @@ def normalize_authoring_blueprint(content):
 
 
 def validate_draft(schema, content, context):
-    from app.services.classroom_assessment import Review, RubricReview, checked_findings, checked_rubric_review
+    from app.services.classroom_assessment import (
+        Review, RubricReview, checked_findings, checked_rubric_review,
+        resolve_assessment_review,
+    )
 
     if schema is QualityReview:
         draft = resolve_quality_review(content, context["scenes"])
+    elif schema in (Review, RubricReview):
+        draft = resolve_assessment_review(schema, content, context["learner_work"]["text"])
     elif schema is Blueprint and context.get("authoring_revision") == CLASSROOM_AUTHORING_REVISION:
         draft = schema.model_validate(normalize_authoring_blueprint(content))
     else:
@@ -360,7 +365,7 @@ def authoring_contract(schema, context):
     Saved documents still use the backward-compatible Pydantic models. JSON-mode
     providers need these same stronger instructions, not the permissive read schema.
     """
-    from app.services.classroom_assessment import Review, RubricReview
+    from app.services.classroom_assessment import Review, RubricReview, learner_evidence_catalog
 
     contract = schema.model_json_schema()
     # Structured provider output is especially important for review decisions:
@@ -385,15 +390,30 @@ def authoring_contract(schema, context):
         if len(refs) <= 250:
             props["scene_evidence_ref"]["enum"] = refs
         contract["properties"]["findings"].update(minItems=len(ids), maxItems=len(ids))
-    elif schema is Review:
-        ids = [target["id"] for target in context["targets"]]
-        if ids:
-            contract["$defs"]["Finding"]["properties"]["skill_id"] = {"type": "string", "enum": ids}
-        contract["properties"]["findings"]["maxItems"] = min(4, len(ids))
-    elif schema is RubricReview:
-        ids = [c["id"] for c in context["rubric"]["criteria"]]
-        contract["$defs"]["RubricObservation"]["properties"]["criterion_id"] = {"type": "string", "enum": ids}
-        contract["properties"]["observations"].update(minItems=len(ids), maxItems=len(ids))
+    elif schema in (Review, RubricReview):
+        refs = [p["ref"] for p in learner_evidence_catalog(context["learner_work"]["text"])]
+        reference = {
+            "type": "string",
+            "description": "Select an exact reference from current learner_evidence_catalog.",
+        }
+        if refs and len(refs) <= 250:
+            reference["enum"] = refs
+        name = "Finding" if schema is Review else "RubricObservation"
+        props = contract["$defs"][name]["properties"]
+        props.pop("evidence_quote")
+        if schema is Review:
+            ids = [target["id"] for target in context["targets"]]
+            if ids:
+                props["skill_id"] = {"type": "string", "enum": ids}
+            props["learner_evidence_ref"] = reference
+            contract["properties"]["findings"]["maxItems"] = min(4, len(ids)) if refs else 0
+        else:
+            ids = [c["id"] for c in context["rubric"]["criteria"]]
+            props["criterion_id"] = {"type": "string", "enum": ids}
+            props["learner_evidence_ref"] = (
+                {"anyOf": [reference, {"type": "null"}]} if refs else {"type": "null"}
+            )
+            contract["properties"]["observations"].update(minItems=len(ids), maxItems=len(ids))
     if (
         schema is Blueprint
         and context.get("authoring_revision") == CLASSROOM_AUTHORING_REVISION
@@ -652,7 +672,7 @@ def authoring_response_format(provider, schema, context):
 async def generate_json(policy, schema, context):
     import openai
 
-    from app.services.classroom_assessment import Review, RubricReview
+    from app.services.classroom_assessment import Review, RubricReview, learner_evidence_catalog
 
     global _provider_retry_at, _fallback_retry_at, _groq_retry_at
     key = GEMINI_API_KEY or GOOGLE_API_KEY
@@ -680,6 +700,11 @@ async def generate_json(policy, schema, context):
         context = {
             **context,
             "scene_evidence_catalog": scene_evidence_catalog(context["scenes"]),
+        }
+    elif schema in (Review, RubricReview):
+        context = {
+            **context,
+            "learner_evidence_catalog": learner_evidence_catalog(context["learner_work"]["text"]),
         }
     messages = [
         {
