@@ -16,6 +16,9 @@ class QualityFinding(BaseModel):
     scene_id: str
     verdict: Literal["pass", "revise"]
     observation: str = Field(min_length=15, max_length=650)
+    # Optional only when reading historical reviews; new provider drafts must
+    # cite actual learner-facing scene text (validated before they can publish).
+    scene_quote: str | None = Field(default=None, min_length=5, max_length=600)
     revision: str | None = Field(default=None, max_length=700)
 
     @model_validator(mode="after")
@@ -34,6 +37,11 @@ POLICY = """Critically review this COMPLETE Dear Adeline class against its
 own precommitted class_quality_rubric. You are an independent teaching reviewer,
 not the lesson's author. Assess every criterion once, citing a real scene ID,
 a specific observable strength or defect, and an actionable revision if deficient.
+For each verdict, quote an exact, contiguous learner-facing phrase from the
+named current scene in scene_quote (content, learner_task, worked_example,
+success criteria, steps, narration or visible prompt/visual text). If identifying
+an omission, quote the nearest relevant task or explanation and explain what
+required element is absent. Do not repeat a prior review as scene evidence.
 Flag generic exposition, unsupported scientific or historical claims, missing
 concept explanations, false promises of visual or practical interactions, empty
 activities, inaccessible steps, answer leakage, inadequate age differentiation,
@@ -87,15 +95,55 @@ def checked_review(review: QualityReview, blueprint: Blueprint) -> dict[str, lis
     )
 
 
-def checked_review_ids(review: QualityReview, expected: set[str], scene_ids: set[str]) -> dict[str, list[str]]:
+def scene_evidence_text(scene: dict) -> list[str]:
+    """Only visible teaching/task material, not ids, answer keys, or another review."""
+    result = []
+
+    def collect(value):
+        if isinstance(value, str):
+            result.append(value)
+        elif isinstance(value, list):
+            for item in value:
+                collect(item)
+        elif isinstance(value, dict):
+            for item in value.values():
+                collect(item)
+
+    for name in ("title", "content", "learner_task", "worked_example", "success_criteria",
+                 "steps", "family_roles"):
+        collect(scene.get(name))
+    for action in scene.get("actions") or []:
+        collect(action.get("text"))
+    question = scene.get("question") or {}
+    collect(question.get("prompt"))
+    for choice in question.get("choices", []):
+        collect(choice.get("label"))
+    for element in (scene.get("visual") or {}).get("elements", []):
+        for name in ("text", "alt", "labels", "headers", "rows"):
+            collect(element.get(name))
+    for name in ("prediction_prompt", "observation_prompt"):
+        collect((scene.get("interaction") or {}).get(name))
+    return result
+
+
+def checked_review_ids(
+    review: QualityReview, expected: set[str], scene_ids: set[str],
+    *, scenes: list[dict] | None = None,
+) -> dict[str, list[str]]:
     """Validate against the actual rubric and scenes, including during provider repair."""
     actual = [finding.criterion_id for finding in review.findings]
     if len(actual) != len(expected) or set(actual) != expected:
         raise ValueError("Review must address every class-quality criterion exactly once.")
     repairs = {}
+    visible = {s["id"]: scene_evidence_text(s) for s in scenes} if scenes is not None else None
     for finding in review.findings:
         if finding.scene_id not in scene_ids:
             raise ValueError("Quality review must refer to a real scene.")
+        if visible is not None and (
+            not finding.scene_quote
+            or not any(finding.scene_quote in passage for passage in visible.get(finding.scene_id, []))
+        ):
+            raise ValueError("Quality review must cite verbatim learner-facing text from the named current scene.")
         if finding.verdict == "revise":
             repairs.setdefault(finding.scene_id, []).append(
                 f"{finding.criterion_id}: {finding.observation} "
