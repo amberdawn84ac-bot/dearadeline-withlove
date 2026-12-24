@@ -137,7 +137,8 @@ async def test_revises_a_failed_scene_then_rechecks_before_publication():
     calls = generate.await_args_list
     assert calls[0].args[2]["review_context"]["supplied_resources"][0]["id"] == "test-source"
     assert calls[1].args[2]["scene_being_revised"]["content"] == basic_scene(0)["content"]
-    assert calls[2].args[2]["previous_review"]["findings"][0]["verdict"] == "revise"
+    assert "previous_review" not in calls[2].args[2]
+    assert calls[2].args[2]["scenes"][0]["content"] == improved.content
     assert updated[0].content == improved.content
     assert len(seen_contexts) == 1
     assert "scaling" in seen_contexts[0]
@@ -145,6 +146,7 @@ async def test_revises_a_failed_scene_then_rechecks_before_publication():
     assert "diagnostic BEFORE" in policy
     assert "do not require" in policy and "peer collaboration" in policy
     assert "without concrete evidence" in policy
+    assert "class as a whole" in policy
     assert "mastery_rubric" in calls[0].args[2]
     assert "teaching_design" in calls[0].args[2]
     assert "uncoached" in calls[1].args[0] and "unassisted" in calls[1].args[0]
@@ -171,3 +173,80 @@ async def test_unresolved_quality_gaps_fail_closed():
         )
 
     assert generate.await_count == 5
+
+
+def test_review_routing_rejects_pre_submission_coaching_and_optional_repairs():
+    from app.curriculum.classroom_review import validate_review_decisions
+
+    plan = [
+        {"id": "s0", "purpose": "explain", "type": "slide"},
+        {"id": "s1", "purpose": "practice", "type": "pbl"},
+        {"id": "s2", "purpose": "independent_check", "type": "pbl"},
+    ]
+    data = review("revise").model_dump()
+    data["findings"][0].update(
+        scene_id="s2", gap_type="practice_feedback",
+        required_gap="Practice must support comparison reasoning before independent evidence.",
+        repair_fields=["learner_task"],
+    )
+    with pytest.raises(ValueError, match="belongs in practice"):
+        validate_review_decisions(QualityReview.model_validate(data), plan)
+    data["findings"][0]["scene_id"] = "s1"
+    validate_review_decisions(QualityReview.model_validate(data), plan)
+    data["findings"][0]["repair_fields"] = ["question"]
+    with pytest.raises(ValueError, match="supported by the named scene"):
+        validate_review_decisions(QualityReview.model_validate(data), plan)
+    data["findings"][0]["repair_fields"] = []
+    with pytest.raises(ValueError, match="specific required_gap"):
+        validate_review_decisions(QualityReview.model_validate(data), plan)
+
+
+def test_noop_repairs_cannot_be_counted_as_material_changes():
+    from app.curriculum.classroom_review import validate_repair_changes
+
+    old = {"content": "Compare the samples.", "learner_task": "Write a comparison."}
+    with pytest.raises(ValueError, match="learner_task"):
+        validate_repair_changes(old, {**old, "content": "Compare two equal volumes."}, ["learner_task"])
+    with pytest.raises(ValueError, match="learner_task"):
+        validate_repair_changes(old, {**old, "learner_task": "Write a   comparison."}, ["learner_task"])
+    validate_repair_changes(old, {**old, "learner_task": "Compare masses at the same volume."}, ["learner_task"])
+
+
+@pytest.mark.asyncio
+async def test_repair_loop_rejects_unchanged_target_field_before_saving():
+    bp = reviewed_blueprint()
+    scenes = [Scene.model_validate(basic_scene(i)) for i in range(4)]
+    rejected = review("revise").model_dump()
+    rejected["findings"][0].update(
+        gap_type="concept_explanation", required_gap="Explain why a ratio scales proportionally.",
+        repair_fields=["content"],
+    )
+    wrong_field = scenes[0].model_copy(update={"learner_task": "Write a more detailed comparison."})
+    generate = AsyncMock(side_effect=[QualityReview.model_validate(rejected), wrong_field])
+    persist = AsyncMock()
+    with pytest.raises(ValueError, match="materially change required field"):
+        await review_and_repair(
+            bp, scenes, generate=generate,
+            make_scene_context=lambda brief, previous, text: {
+                "requested_scene": brief.model_dump(), "blueprint": bp.model_dump(),
+            },
+            on_repair=persist,
+        )
+    persist.assert_not_awaited()
+    assert generate.await_args_list[1].args[2]["quality_repair_fields"] == ["content"]
+
+
+def test_review_can_cite_actual_interaction_without_revealing_solver_keys():
+    from app.curriculum.classroom_review import scene_evidence_text
+
+    graph = {"interaction": {"kind": "graph_compare", "series_a_label": "Surface sample",
+                             "series_b_label": "Near-bed sample", "series_a": [2, 4], "series_b": [20, 30],
+                             "prediction_prompt": "Predict the larger salinity.",
+                             "observation_prompt": "Compare a paired sample."}}
+    assert "Near-bed sample" in scene_evidence_text(graph)
+    matching = {"interaction": {"kind": "matching", "pairs": [
+        {"prompt": "Name this observation.", "match_id": "hidden-solution", "reason": "hidden explanation"}],
+        "choices": [{"label": "Evidence from equal volumes"}]}}
+    visible = scene_evidence_text(matching)
+    assert "Name this observation." in visible and "Evidence from equal volumes" in visible
+    assert not any("hidden" in passage for passage in visible)
