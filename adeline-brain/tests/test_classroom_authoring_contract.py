@@ -58,26 +58,56 @@ def test_new_authoring_requires_evidence_and_rubrics_without_breaking_saved_read
 
 def test_blueprint_schema_encodes_scene_type_purpose_and_mechanism_compatibility():
     contract = api.authoring_contract(Blueprint, context())
-    options = contract["properties"]["scenes"]["items"]["anyOf"]
-    variants = {
-        option["$ref"].split("/")[-1]:
-            contract["$defs"][option["$ref"].split("/")[-1]]["properties"]
-        for option in options
+    groups = contract["properties"]["scenes"]
+    assert groups["type"] == "object"
+    assert set(groups["required"]) == set(groups["properties"]) == {
+        "opening", "initial_attempt", "explanation", "practice",
+        "additional_instruction", "independent_check", "follow_up",
     }
-    independent = variants["IndependentSceneBrief"]
-    assert set(independent["type"]["enum"]) == {"quiz", "pbl"}
-    assert set(independent["purpose"]["enum"]) == {"independent_attempt", "independent_check"}
-    assert independent["mechanism"] == {"type": "null"}
-    interactive = variants["InteractiveSceneBrief"]
-    assert interactive["type"]["enum"] == ["interactive"]
-    assert set(interactive["mechanism"]["enum"]) == {
-        item["id"] for item in authoring_capabilities()["mechanisms"]
-    }
-    assert "independent_check" not in interactive["purpose"]["enum"]
-    other = variants["OtherSceneBrief"]
-    assert other["mechanism"] == {"type": "null"}
-    assert "interactive" not in other["type"]["enum"]
-    assert "never slide" in contract["properties"]["scenes"]["description"]
+    definitions = contract["$defs"]
+    for name, purpose in [
+        ("initial_attempt", "independent_attempt"), ("independent_check", "independent_check"),
+    ]:
+        ref = groups["properties"][name]["$ref"].split("/")[-1]
+        independent = definitions[ref]["properties"]
+        assert set(independent["type"]["enum"]) == {"quiz", "pbl"}
+        assert independent["purpose"]["enum"] == [purpose]
+        assert independent["mechanism"] == {"type": "null"}
+    for name, purpose in [("explanation", "explain"), ("practice", "practice")]:
+        variants = [definitions[option["$ref"].split("/")[-1]]["properties"]
+                    for option in groups["properties"][name]["anyOf"]]
+        regular, interactive = variants
+        assert regular["mechanism"] == {"type": "null"} and "interactive" not in regular["type"]["enum"]
+        assert interactive["type"]["enum"] == ["interactive"]
+        assert interactive["purpose"]["enum"] == regular["purpose"]["enum"] == [purpose]
+        assert set(interactive["mechanism"]["enum"]) == {
+            item["id"] for item in authoring_capabilities()["mechanisms"]
+        }
+    assert "never slide" in groups["description"]
+
+
+def test_grouped_blueprint_authoring_preserves_existing_saved_format_and_order():
+    flat = valid_plan()
+    first, explain, practice, check, follow = flat["scenes"]
+    grouped = {**flat, "scenes": {
+        "opening": [], "initial_attempt": first, "explanation": explain, "practice": practice,
+        "additional_instruction": [], "independent_check": check, "follow_up": [follow],
+    }}
+    saved = api.validate_draft(Blueprint, json.dumps(grouped), context())
+    assert [s.id for s in saved.scenes] == [s["id"] for s in flat["scenes"]]
+    assert saved.model_dump() == api.validate_draft(Blueprint, json.dumps(flat), context()).model_dump()
+    wrong = deepcopy(grouped)
+    wrong["scenes"]["independent_check"]["purpose"] = "apply"
+    with pytest.raises(ValueError, match="independent_check needs purpose"):
+        api.validate_draft(Blueprint, json.dumps(wrong), context())
+    missing = deepcopy(grouped)
+    del missing["scenes"]["explanation"]
+    with pytest.raises(ValueError, match="all seven named scene groups"):
+        api.validate_draft(Blueprint, json.dumps(missing), context())
+    misplaced = deepcopy(grouped)
+    misplaced["scenes"]["opening"] = [practice]
+    with pytest.raises(ValueError, match="opening needs purpose"):
+        api.validate_draft(Blueprint, json.dumps(misplaced), context())
 
 
 def test_all_missing_scene_evidence_is_reported_in_one_repair():
@@ -271,3 +301,121 @@ def test_only_application_projects_can_offer_portfolio_and_practice_needs_steps(
     assert contract["properties"]["source_uses"]["maxItems"] == 0
     ctx["requested_scene"]["purpose"] = "apply"
     assert api.authoring_contract(api.Scene, ctx)["properties"]["portfolio_title"] != {"type": "null"}
+
+
+def review_contexts():
+    plan = valid_plan()
+    learner_work = {"text": "Salt water settles below fresh water because it is denser."}
+    return (
+        {
+            "class_quality_rubric": plan["class_quality_rubric"],
+            "scene_briefs": plan["scenes"],
+            "scenes": [s.model_dump() for s in estuary_classroom().scenes],
+        },
+        {"targets": [{"id": "SCI.8.TEST", "title": "Compare density"}], "learner_work": learner_work},
+        {"rubric": plan["mastery_rubric"], "learner_work": learner_work, "independent": True},
+    )
+
+
+def test_openai_enforces_review_verdicts_and_real_ids_at_generation_time():
+    from app.curriculum.classroom_review import QualityReview
+    from app.services.classroom_assessment import Review, RubricReview
+
+    quality, skill, formative = review_contexts()
+    for schema, ctx, name, field, ids in [
+        (QualityReview, quality, "QualityFinding", "criterion_id",
+         [c["id"] for c in quality["class_quality_rubric"]["criteria"]]),
+        (Review, skill, "Finding", "skill_id", ["SCI.8.TEST"]),
+        (RubricReview, formative, "RubricObservation", "criterion_id",
+         [c["id"] for c in formative["rubric"]["criteria"]]),
+    ]:
+        fmt = api.authoring_response_format("openai", schema, ctx)
+        assert fmt["type"] == "json_schema" and fmt["json_schema"]["strict"] is True
+        contract = fmt["json_schema"]["schema"]
+        properties = contract["$defs"][name]["properties"]
+        assert properties[field]["enum"] == ids
+        assert set(contract["$defs"][name]["required"]) == set(properties)
+        assert contract["$defs"][name]["additionalProperties"] is False
+        assert api.authoring_response_format("gemini", schema, ctx) == {"type": "json_object"}
+    contract = api.authoring_contract(QualityReview, quality)
+    assert contract["$defs"]["QualityFinding"]["properties"]["verdict"]["enum"] == ["pass", "revise"]
+    assert contract["$defs"]["QualityFinding"]["properties"]["scene_quote"]["type"] == "string"
+    assert contract["$defs"]["QualityFinding"]["properties"]["scene_id"]["enum"] == [
+        scene["id"] for scene in quality["scene_briefs"]
+    ]
+    findings = contract["properties"]["findings"]
+    assert findings["minItems"] == findings["maxItems"] == len(quality["class_quality_rubric"]["criteria"])
+    assert api.authoring_contract(Review, skill)["properties"]["findings"]["maxItems"] == 1
+
+
+def test_review_rejects_duplicate_ids_and_invented_quotes_before_persistence():
+    from app.curriculum.classroom_review import QualityReview
+    from app.services.classroom_assessment import Review, RubricReview
+
+    quality, skill, formative = review_contexts()
+    ids = [c["id"] for c in quality["class_quality_rubric"]["criteria"]]
+    finding = {
+        "criterion_id": ids[0], "scene_id": quality["scene_briefs"][0]["id"],
+        "verdict": "pass", "observation": "This is a specific teaching observation.",
+    }
+    with pytest.raises(ValueError, match="exactly once"):
+        api.validate_draft(QualityReview, json.dumps({"findings": [finding] * len(ids)}), quality)
+    with pytest.raises(ValueError, match="real scene"):
+        api.validate_draft(QualityReview, json.dumps({"findings": [
+            {**finding, "criterion_id": identity, "scene_id": "invented"} for identity in ids
+        ]}), quality)
+    with pytest.raises(ValueError, match="verbatim learner-facing"):
+        api.validate_draft(QualityReview, json.dumps({"findings": [
+            {**finding, "criterion_id": identity, "scene_quote": "Made-up scene quote"} for identity in ids
+        ]}), quality)
+    answer = {
+        "skill_id": "SCI.8.TEST", "result": "demonstrated", "confidence": 0.95,
+        "evidence_quote": "Invented learner quote", "reasoning": "A specific justification.",
+        "next_step": "Explain a different example.",
+    }
+    with pytest.raises(ValueError, match="quote actual learner work"):
+        api.validate_draft(Review, json.dumps({"findings": [answer]}), skill)
+    observations = [{
+        "criterion_id": c["id"], "level": "proficient", "evidence_quote": "Invented quote",
+        "explanation": "A specific explanation.", "next_step": "Try a different example.",
+    } for c in formative["rubric"]["criteria"]]
+    with pytest.raises(ValueError, match="quote the actual learner"):
+        api.validate_draft(RubricReview, json.dumps({"observations": observations}), formative)
+
+
+@pytest.mark.asyncio
+async def test_real_provider_review_contract_retries_invalid_verdict_and_duplicate_id(monkeypatch):
+    from app.curriculum.classroom_review import QualityReview
+
+    for key, value in {
+        "GEMINI_API_KEY": "", "GOOGLE_API_KEY": "", "OPENAI_API_KEY": "test",
+        "GROQ_API_KEY": "", "_provider_retry_at": 0, "_fallback_retry_at": 0,
+        "_groq_retry_at": 0,
+    }.items():
+        monkeypatch.setattr(api, key, value)
+    ctx, _, _ = review_contexts()
+    valid = {"findings": [{
+        "criterion_id": c["id"], "scene_id": ctx["scene_briefs"][0]["id"],
+        "verdict": "pass", "observation": "The scene provides a specific teaching example.",
+        "scene_quote": ctx["scenes"][0]["content"][:80],
+        "revision": None,
+    } for c in ctx["class_quality_rubric"]["criteria"]]}
+    invalid = deepcopy(valid)
+    invalid["findings"][0]["verdict"] = "partial"
+    duplicate = deepcopy(valid)
+    duplicate["findings"][1]["criterion_id"] = duplicate["findings"][0]["criterion_id"]
+    client = MagicMock()
+    client.chat.completions.create = AsyncMock(side_effect=[
+        response(invalid), response(duplicate), response(valid),
+    ])
+    manager = MagicMock()
+    manager.__aenter__ = AsyncMock(return_value=client)
+    manager.__aexit__ = AsyncMock(return_value=False)
+    with patch("openai.AsyncOpenAI", return_value=manager):
+        result = await api.generate_json("Review the classroom.", QualityReview, ctx)
+    assert result.model_dump() == valid
+    calls = client.chat.completions.create.await_args_list
+    assert len(calls) == 3
+    assert all(c.kwargs["response_format"]["json_schema"]["strict"] for c in calls)
+    assert "exactly once" in calls[-1].kwargs["messages"][-1]["content"]
+    assert "independent evidence reviewer, not Adeline the author" in calls[0].kwargs["messages"][0]["content"]

@@ -16,6 +16,9 @@ class QualityFinding(BaseModel):
     scene_id: str
     verdict: Literal["pass", "revise"]
     observation: str = Field(min_length=15, max_length=650)
+    # Optional only when reading historical reviews; new provider drafts must
+    # cite actual learner-facing scene text (validated before they can publish).
+    scene_quote: str | None = Field(default=None, min_length=5, max_length=600)
     revision: str | None = Field(default=None, max_length=700)
 
     @model_validator(mode="after")
@@ -34,13 +37,50 @@ POLICY = """Critically review this COMPLETE Dear Adeline class against its
 own precommitted class_quality_rubric. You are an independent teaching reviewer,
 not the lesson's author. Assess every criterion once, citing a real scene ID,
 a specific observable strength or defect, and an actionable revision if deficient.
+For each verdict, quote an exact, contiguous learner-facing phrase from the
+named current scene in scene_quote (content, learner_task, worked_example,
+success criteria, steps, narration or visible prompt/visual text). If identifying
+an omission, quote the nearest relevant task or explanation and explain what
+required element is absent. Do not repeat a prior review as scene evidence.
 Flag generic exposition, unsupported scientific or historical claims, missing
 concept explanations, false promises of visual or practical interactions, empty
 activities, inaccessible steps, answer leakage, inadequate age differentiation,
 and failures to teach before asking for an independent final check.
-If a source is not supplied, do NOT pretend it verifies the fact; flag unsupported
-assertions that need verification. Never invent source access or student work.
+Use the provided request, learner context, exact curriculum targets and supplied
+source metadata to evaluate task fit. Source metadata establishes only what it
+actually says, not proof that a linked page was read. Never invent source access
+or student work. Flag unsupported specific claims that need verification; basic
+established subject explanations do not require invented citations.
+On subsequent passes, independently recheck every criterion against the complete
+revised class. Consider the preceding review, verify whether the named defects
+were actually repaired, and report concrete remaining/new defects, not merely a
+preference for alternative wording. Never pass a criterion with a substantive gap.
 Rubric descriptions are fixed: never revise them to pass the class.
+NONNEGOTIABLE PEDAGOGICAL BOUNDARIES (the rubric cannot override these):
+- An independent_attempt is intentionally a low-stakes diagnostic BEFORE
+  instruction. It may expose missing knowledge. Judge its clarity, accessibility
+  and diagnostic usefulness, not whether a learner already knows the answer.
+  Require the explanation and practice BETWEEN initial attempt and independent
+  check. If instruction is deficient, identify the actual explain/practice scene,
+  not the diagnostic; never request preteaching or answer leakage in the diagnostic.
+- Judge the whole class's use of meaningful learning actions, not whether every
+  scene is interactive. Individual work can be highly engaging; do not require
+  peer collaboration or roleplay for an individual learner.
+- Independent checks and evidence-producing applications must be independently
+  answerable. Require clear deliverables and success criteria (not solutions).
+  Do not request worked answers, peer correction, or step-by-step solution hints
+  immediately before the learner's independently submitted evidence. Practice
+  and family collaboration can occur earlier, or feedback after submission.
+- A criterion passes when the applicable substantive teaching requirements are
+  met, not only at the rubric's advanced/exemplary level. Do not demand optional
+  enhancements as prerequisites for publishing. Do flag actual scientific errors,
+  missing required explanations, answer leakage, inaccessible activities and
+  inadequate task instructions. Ground each observation in actual scene details.
+The previous review is a set of hypotheses, not authoritative findings: inspect
+the current scenes before choosing a new verdict. Do not repeat an already
+addressed concern without concrete evidence that it remains.
+Use only verdict "pass" or "revise" for each finding; for "revise" give a
+nonempty concrete revision instruction, otherwise use null. No other verdicts.
 Output only JSON. This judgment is a draft quality review, not scientific
 verification or evidence of actual student learning."""
 
@@ -49,15 +89,61 @@ def checked_review(review: QualityReview, blueprint: Blueprint) -> dict[str, lis
     rubric = blueprint.class_quality_rubric
     if rubric is None:
         raise ValueError("A new classroom needs its precommitted quality rubric.")
-    expected = {criterion.id for criterion in rubric.criteria}
+    return checked_review_ids(
+        review, {criterion.id for criterion in rubric.criteria},
+        {scene.id for scene in blueprint.scenes},
+    )
+
+
+def scene_evidence_text(scene: dict) -> list[str]:
+    """Only visible teaching/task material, not ids, answer keys, or another review."""
+    result = []
+
+    def collect(value):
+        if isinstance(value, str):
+            result.append(value)
+        elif isinstance(value, list):
+            for item in value:
+                collect(item)
+        elif isinstance(value, dict):
+            for item in value.values():
+                collect(item)
+
+    for name in ("title", "content", "learner_task", "worked_example", "success_criteria",
+                 "steps", "family_roles"):
+        collect(scene.get(name))
+    for action in scene.get("actions") or []:
+        collect(action.get("text"))
+    question = scene.get("question") or {}
+    collect(question.get("prompt"))
+    for choice in question.get("choices", []):
+        collect(choice.get("label"))
+    for element in (scene.get("visual") or {}).get("elements", []):
+        for name in ("text", "alt", "labels", "headers", "rows"):
+            collect(element.get(name))
+    for name in ("prediction_prompt", "observation_prompt"):
+        collect((scene.get("interaction") or {}).get(name))
+    return result
+
+
+def checked_review_ids(
+    review: QualityReview, expected: set[str], scene_ids: set[str],
+    *, scenes: list[dict] | None = None,
+) -> dict[str, list[str]]:
+    """Validate against the actual rubric and scenes, including during provider repair."""
     actual = [finding.criterion_id for finding in review.findings]
     if len(actual) != len(expected) or set(actual) != expected:
         raise ValueError("Review must address every class-quality criterion exactly once.")
-    scene_ids = {scene.id for scene in blueprint.scenes}
     repairs = {}
+    visible = {s["id"]: scene_evidence_text(s) for s in scenes} if scenes is not None else None
     for finding in review.findings:
         if finding.scene_id not in scene_ids:
             raise ValueError("Quality review must refer to a real scene.")
+        if visible is not None and (
+            not finding.scene_quote
+            or not any(finding.scene_quote in passage for passage in visible.get(finding.scene_id, []))
+        ):
+            raise ValueError("Quality review must cite verbatim learner-facing text from the named current scene.")
         if finding.verdict == "revise":
             repairs.setdefault(finding.scene_id, []).append(
                 f"{finding.criterion_id}: {finding.observation} "
@@ -73,7 +159,8 @@ async def review_and_repair(
     generate,
     make_scene_context,
     on_repair,
-    max_passes: int = 2,
+    review_context: dict | None = None,
+    max_passes: int = 3,
 ):
     """Review, revise named scenes, then re-review; fail closed on remaining gaps.
 
@@ -84,12 +171,17 @@ async def review_and_repair(
 
     if blueprint.class_quality_rubric is None:
         return scenes, None  # Old saved classroom only.
+    previous_review = None
     for attempt in range(max_passes):
         classroom = Classroom(blueprint=blueprint, scenes=scenes)
         review = await generate(
             POLICY, QualityReview,
             {
+                "review_context": review_context or {},
+                "previous_review": previous_review,
                 "class_quality_rubric": blueprint.class_quality_rubric.model_dump(),
+                "mastery_rubric": blueprint.mastery_rubric.model_dump() if blueprint.mastery_rubric else None,
+                "teaching_design": blueprint.teaching_design.model_dump() if blueprint.teaching_design else None,
                 "understanding": blueprint.understanding,
                 "essential_question": blueprint.essential_question,
                 "scene_briefs": [brief.model_dump() for brief in blueprint.scenes],
@@ -103,6 +195,7 @@ async def review_and_repair(
             raise ValueError("The quality review returned invalid evidence.") from exc
         if not repairs:
             return scenes, review.model_dump()
+        previous_review = review.model_dump()
         if attempt == max_passes - 1:
             raise ValueError("Classroom quality review still found instructional gaps.")
         for i, brief in enumerate(blueprint.scenes):
@@ -111,11 +204,18 @@ async def review_and_repair(
             context = make_scene_context(
                 brief, scenes[:i], "\n".join(repairs[brief.id])
             )
+            # Revise the actual rejected scene, not a new scene from only
+            # its brief. Preserve working content and avoid introducing fresh gaps.
+            context["scene_being_revised"] = scenes[i].model_dump()
             replacement = await generate(
                 SCENE_POLICY
                 + "\nREPAIR INSTRUCTIONS: Revise this scene to address the "
-                  "specific reviewer observations. Preserve its id, type, "
-                  "planned mechanism, and factual accuracy. Do not reveal keys.",
+                  "specific reviewer observations in quality_review_feedback. "
+                  "Edit scene_being_revised; preserve material that already works, its id, type, "
+                  "planned mechanism, and factual accuracy. Reviewer requests cannot override the "
+                  "teaching contract: keep the initial diagnostic uncoached and the final independent "
+                  "evidence unassisted. Give concrete deliverables and success criteria without "
+                  "supplying solutions. Do not reveal keys.",
                 Scene,
                 context,
             )
