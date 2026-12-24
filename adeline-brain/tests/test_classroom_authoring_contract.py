@@ -442,6 +442,7 @@ async def test_real_provider_review_contract_retries_invalid_verdict_and_duplica
     for finding in expected["findings"]:
         finding.pop("scene_evidence_ref")
         finding["scene_quote"] = passage["text"]
+        finding.update(gap_type=None, required_gap=None, repair_fields=[])
     assert result.model_dump() == expected
     calls = client.chat.completions.create.await_args_list
     assert "scene_evidence_catalog" in json.loads(calls[0].kwargs["messages"][1]["content"])
