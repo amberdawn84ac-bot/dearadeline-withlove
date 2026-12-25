@@ -15,6 +15,17 @@ describe('Brain proxy request body', () => {
     vi.restoreAllMocks();
   });
 
+  it('rejects a family unit request with a different browser identity', async () => {
+    const upstream = vi.fn();
+    vi.stubGlobal('fetch', upstream);
+    const request = new NextRequest('http://localhost/brain/unit-maps/outline', {
+      method: 'POST', headers: { authorization: 'Bearer another-session' }, body: '{}',
+    });
+    const response = await POST(request, { params: Promise.resolve({ path: ['unit-maps', 'outline'] }) });
+    expect(response.status).toBe(403);
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
   it('forwards a buffered JSON body instead of an empty stream', async () => {
     const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(async () =>
       new Response(JSON.stringify({ ok: true }), {
