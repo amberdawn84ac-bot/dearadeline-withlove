@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { supabase } from '@/lib/supabase';
+import { importLegacyOpportunities, type ImportIssue } from '@/lib/opportunity-import';
 
 
 
@@ -22,10 +23,10 @@ type Plan = {
   rules?: string; decision?: string; reviewed?: string; venue?: string;
   requirements?: string[]; done?: string[]; project?: boolean; evidence?: string;
   assessment?: {sealed:boolean; credit_hours:number; course_title:string; standards_mastered:string[]; adeline_note:string; mastery_question?:string};
-  pending?: number; started?: string;
+  pending?: number; started?: string; removedOnServer?: boolean;
 };
 type Profile = {owner:string; name:string; grade:number; managed:boolean; leads:Opportunity[]; plans:Plan[]};
-type Change = (plan:Plan, action?:string) => Promise<void>;
+type Change = (plan:Plan, action?:string) => Promise<Plan | undefined>;
 const api = '/brain/api/opportunities';
 const button = 'rounded-xl border border-[#aabdaa] bg-white px-3 py-2 text-sm font-bold text-[#294c35] disabled:opacity-50';
 const input = 'mt-1 block w-full rounded-lg border border-[#bfcbbe] bg-white px-3 py-2 text-sm font-normal';
@@ -38,14 +39,13 @@ function countdown(plan:Plan) {
   return plan.due + ' · ' + (n < 0 ? 'Past deadline' : n === 0 ? 'Due today' : n === 1 ? 'Due tomorrow' : n + ' days left');
 }
 
-async function request(family:boolean, body?:object) {
+async function request(family:boolean, accountId:string, body?:object) {
   const headers = new Headers({'Content-Type':'application/json'});
   if (family) {
     const token = (await supabase.auth.getSession()).data.session?.access_token;
-    if (!token) throw Error('Sign in as a parent to see family applications.');
-    headers.set('Authorization', 'Bearer ' + token);
+    if (token) headers.set('Authorization', 'Bearer ' + token);
   }
-  const res = await fetch(api + '/board', {headers, method:body ? 'POST' : 'GET', cache:'no-store', body:body ? JSON.stringify(body) : undefined});
+  const res = await fetch(api + '/board?expected_account=' + encodeURIComponent(accountId), {headers, method:body ? 'POST' : 'GET', cache:'no-store', body:body ? JSON.stringify(body) : undefined});
   if (!res.ok) {
     const info = await res.json().catch(() => ({}));
     throw Error(typeof info.detail === 'string' ? info.detail : 'Could not sync. Check your entries, then refresh.');
@@ -69,72 +69,110 @@ function calendar(p:Plan) {
   setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 }
 
-export default function OpportunityBoard({ family=false, storageKey='', children }: {
-  family?:boolean; storageKey?:string; children?:(save:(item:Opportunity)=>ReactNode)=>ReactNode;
+export default function OpportunityBoard(props: {
+  accountId:string; family?:boolean; storageKey?:string; children?:(save:(item:Opportunity)=>ReactNode)=>ReactNode;
 }) {
+  return <AccountBoard key={props.accountId + ':' + !!props.family} {...props} />;
+}
+
+function AccountBoard({ accountId, family=false, storageKey='', children }: Parameters<typeof OpportunityBoard>[0]) {
   const latest = useRef(0);
   const [profiles,setProfiles] = useState<Profile[]>([]);
   const [message,setMessage] = useState('');
+  const [issues,setIssues] = useState<ImportIssue[]>([]);
+  const [syncing,setSyncing] = useState(true);
+  const [loaded,setLoaded] = useState(false);
+  const [loadError,setLoadError] = useState(false);
+  const alive = useRef(false);
   const [busy,setBusy] = useState(false);
   const [tab,setTab] = useState(family ? 'Applications' : 'Discover');
   const lock = useRef(false);
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (allowImport=true) => {
     const version = ++latest.current;
-    let data:Profile[] = await request(family);
-    if (version !== latest.current) return;
-    if (!family && storageKey && data[0] && 'scout:v1:'+data[0].owner === storageKey) {
-      let raw:string|null = null;
-      try { raw = localStorage.getItem(storageKey); } catch { /* Account sync works without local storage. */ }
-      if (raw) {
-        setProfiles(data);
-        try {
-          const legacy:Record<string,{item:Opportunity;stage:string}> = JSON.parse(raw);
-          for (const [url,value] of Object.entries(legacy)) {
-            if (!data[0].plans.some(p=>p.item.url===url)) {
-              await request(false,{owner:data[0].owner,item:value.item,stage:value.stage});
-            }
-            delete legacy[url];
-            localStorage.setItem(storageKey,JSON.stringify(legacy));
-          }
-          localStorage.removeItem(storageKey);
-          data = await request(false);
-        } catch { setMessage('Some browser saves could not be imported. They remain on this device.'); }
-      }
+    const active = () => alive.current && version === latest.current;
+    let data:Profile[] = await request(family,accountId);
+    if (!active()) return;
+    if (allowImport && !family && storageKey === 'scout:v1:' + accountId
+        && data.length === 1 && data[0].owner === accountId && !data[0].managed) {
+      let storage: Storage | undefined;
+      try { storage = window.localStorage; } catch { /* Browser may disable local storage. */ }
+      const problems = storage ? await importLegacyOpportunities(storage,storageKey,accountId,
+        body => request(false,accountId,body),active) : [];
+      if (!active()) return;
+      setIssues(problems);
+      data = await request(false,accountId);
     }
-    if (version === latest.current) setProfiles(data);
-  },[family,storageKey]);
-  useEffect(()=>{
-    const run = () => { if (!lock.current) void refresh().catch(e=>setMessage(e.message)); };
-    run();
-    window.addEventListener('focus',run);
-    return ()=>window.removeEventListener('focus',run);
+    if (active()) {
+      setProfiles(previous=>data.map(person=>{
+        const missing=previous.find(old=>old.owner===person.owner)?.plans.filter(
+          plan=>!person.plans.some(saved=>saved.item.url===plan.item.url))||[];
+        // Preserve an open editor when a second device removes its card.
+        // Only retain drafts for learners still authorized in this response.
+        return {...person,plans:[...person.plans,...missing.map(plan=>({...plan,removedOnServer:true}))]};
+      }));
+      setLoaded(true);
+      setLoadError(false);
+    }
+  },[family,storageKey,accountId]);
+  const reload = useCallback(async () => {
+    if (lock.current || !alive.current) return;
+    lock.current=true;
+    setSyncing(true);
+    try { await refresh(); }
+    catch (e) { if (alive.current) { setLoadError(true); setMessage(e instanceof Error ? e.message : 'Could not load your saved applications.'); } }
+    finally { lock.current=false; if (alive.current) setSyncing(false); }
   },[refresh]);
+  useEffect(()=>{
+    alive.current=true;
+    void reload();
+    const run=()=>void reload();
+    window.addEventListener('focus',run);
+    return ()=>{ alive.current=false; ++latest.current; lock.current=false; window.removeEventListener('focus',run); };
+  },[reload]);
   const change:Change = async (p,action='save') => {
-    if (lock.current) return;
+    if (lock.current || !alive.current) return;
+    if(action==='dismiss'){
+      setProfiles(current=>current.map(person=>person.owner!==p.owner?person:{
+        ...person,plans:person.plans.filter(old=>old.item.url!==p.item.url)
+      }));
+      return;
+    }
     lock.current=true;
     setBusy(true);
     setMessage('');
     try {
-      await request(family,{...p, action});
-      await refresh();
+      const result = await request(family,accountId,{...p, action});
+      if (!alive.current) return;
+      const saved:Plan|undefined = result.plan;
+      // A committed save remains confirmed even if the next list fetch fails.
+      setProfiles(current=>current.map(person=>person.owner!==p.owner ? person : {
+        ...person, plans: [...person.plans.filter(old=>old.item.url!==p.item.url), ...(saved?[saved]:[])]
+      }));
       setMessage(action==='remove' ? 'Removed from applications.' : 'Saved to your account.');
-    } catch (err) { setMessage(err instanceof Error ? err.message : 'Refresh to check the latest changes.'); }
-    finally { lock.current=false; setBusy(false); }
+      return saved;
+    } catch (err) {
+      if (alive.current) {
+        setMessage(err instanceof Error ? err.message : 'Refresh to check the latest changes.');
+        // Reveal the latest server revision without replacing unsaved editor notes.
+        try { await refresh(false); } catch { /* Keep local form and original error. */ }
+      }
+      return undefined;
+    } finally { lock.current=false; if (alive.current) setBusy(false); }
   };
   const entries = profiles.flatMap(person=>person.plans.map(p=>({person,p})))
     .sort((a,b)=>(a.p.due||'9999').localeCompare(b.p.due||'9999'));
   const soon = entries.filter(({p})=>p.due && days(p.due)<=14 && days(p.due)>=0 && stages.indexOf(p.stage)<3);
   function save(item:Opportunity,person=profiles[0]) {
     if (!person) return null;
-    const saved = person.plans.find(p=>p.item.url===item.url);
-    return <button type="button" disabled={busy} className={button+' my-2 block'} onClick={()=>saved ? setTab('Applications') :
+    const saved = person.plans.find(p=>p.item.url===item.url&&!p.removedOnServer);
+    return <button type="button" disabled={busy||syncing||!loaded} className={button+' my-2 block'} onClick={()=>saved ? setTab('Applications') :
       void change({owner:person.owner,item,revision:0,stage:'Saved'})}>{saved ? saved.stage+' · View applications' : 'Save for '+person.name}</button>;
   }
   return <>
     <section className="my-5 rounded-3xl border border-[#d8ccb8] bg-[#f6f5ea] p-4 text-[#294c35] sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-serif text-2xl">{family?'Family opportunities':'Opportunity Scout'}</h2>
-        <button className={button} type="button" disabled={busy} onClick={()=>{setMessage('');void refresh().catch(e=>setMessage(e.message));}}>Refresh</button>
+        <button className={button} type="button" disabled={busy||syncing} onClick={()=>{setMessage('');void reload();}}>Refresh</button>
       </div>
       {!!soon.length && <div className="my-3 rounded-xl bg-[#fff0cf] p-3">
         <strong>Due in the next two weeks</strong>
@@ -142,10 +180,16 @@ export default function OpportunityBoard({ family=false, storageKey='', children
       </div>}
       <div className="my-3 flex flex-wrap gap-2">{(family?['Applications','Daily picks']:['Discover','Daily picks','Applications']).map(t=>
         <button type="button" key={t} className={tab===t?primary:button} aria-pressed={tab===t} onClick={()=>setTab(t)}>{t}{t==='Applications'?' ('+entries.length+')':''}</button>)}</div>
-      <p role="status" className="sticky top-2 z-10 rounded-lg bg-[#fff4df] text-sm">{busy?'Saving…':message}</p>
+      <p role="status" className="sticky top-2 z-10 rounded-lg bg-[#fff4df] text-sm">{busy?'Saving…':syncing?'Opening saved applications…':message}</p>
+      {loadError && <p role="alert">The account could not be synchronized. Use Refresh to retry.</p>}
+      {issues.length>0 && <details className="my-3 rounded-xl border bg-white p-3">
+        <summary className="cursor-pointer font-semibold">{issues.length} old browser save(s) still on this device</summary>
+        <p className="my-2 text-sm">No newer account plan was overwritten. Compare the saved versions before changing them.</p>
+        <ul className="list-disc pl-5">{issues.map((issue,i)=><li key={i}>{issue.title}{issue.stage?' · '+issue.stage:''} — {issue.reason}</li>)}</ul>
+      </details>}
       {tab==='Applications' && <>
-        {!entries.length && <p>Save a listing to plan deadlines, prerequisites and coursework.</p>}
-        {entries.map(({person,p})=><Editor key={p.owner+p.item.url} initial={p} person={person} busy={busy} change={change}/>)}
+        {loaded&&!entries.length && <p>Save a listing to plan deadlines, prerequisites and coursework.</p>}
+        {entries.map(({person,p})=><Editor key={p.owner+p.item.url} initial={p} person={person} busy={busy||syncing} change={change}/>)}
       </>}
       {tab==='Daily picks' && <>
         <p className="text-sm">Daily searches use state, grade and topics drawn from interests. Check rules and dates at the source.</p>
@@ -212,21 +256,48 @@ function Editor({initial,person,busy,change}:{initial:Plan;person:Profile;busy:b
   const wait=Math.max(0,(p.min_grade??0)-person.grade,p.age==null?0:(p.min_age??0)-p.age);
   const past=p.max_grade!=null && person.grade>p.max_grade;
   const future=p.max_grade!=null && person.grade+wait>p.max_grade;
-  const conflict = p.revision !== initial.revision;
+  const baseline=useRef(initial);
+  const draft={...p,requirements,done};
+  const dirty=JSON.stringify(draft)!==JSON.stringify({...baseline.current,requirements:baseline.current.requirements||[],done:baseline.current.done||[]});
+  const conflict = p.revision !== initial.revision || !!initial.removedOnServer;
   useEffect(()=>{
-    if (!conflict) return;
-    const fields = ['stage','rules','due','venue','age','min_age','min_grade','max_grade','decision','project','evidence'] as const;
-    if (fields.every(k=>initial[k]===p[k]) && initial.requirements?.join('\n')===skills && JSON.stringify(initial.done)===JSON.stringify(p.done)) set(initial);
-  },[conflict,initial,p,skills]);
-  const save=(action='save')=>void change({...p,requirements,done},action);
+    if (conflict && !dirty && !initial.removedOnServer) {
+      baseline.current=initial;
+      set(initial);
+      setSkills((initial.requirements||[]).join('\n'));
+    }
+  },[conflict,initial,dirty]);
+  useEffect(()=>{
+    if(!dirty)return;
+    const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue='';};
+    window.addEventListener('beforeunload',warn);
+    return ()=>window.removeEventListener('beforeunload',warn);
+  },[dirty]);
+  const save=async(action='save')=>{
+    const recorded=await change({...p,requirements,done},action);
+    if (recorded) {
+      baseline.current=recorded;
+      set(recorded);
+      setSkills((recorded.requirements||[]).join('\n'));
+    }
+  };
   const assessment=p.assessment;
   const cutoff=p.due?days(p.due):null;
   return <details className="my-3 min-w-0 [overflow-wrap:anywhere] rounded-2xl border border-[#e2dccb] bg-white p-4 text-sm">
     <summary className="cursor-pointer"><strong>{person.name} · {initial.item.title}</strong>
       <span className="mt-1 block">{initial.stage} · {countdown(initial)} · {initial.decision==='Unchecked'?'Needs review':'Parent review · '+initial.decision+' '+initial.reviewed}</span>
     </summary>
-    <div className="mt-3 space-y-3">
-      {conflict && <p role="alert">A newer version is available. Copy any unsaved notes before reloading. <button className={button} onClick={()=>{set(initial);setSkills((initial.requirements||[]).join('\n'));}}>Load saved version</button></p>}
+    <fieldset disabled={busy} className="mt-3 min-w-0 space-y-3">
+      {dirty && !conflict && <p role="status">Unsaved changes. Save before leaving this page.</p>}
+      {initial.removedOnServer ? <div role="alert">This application was removed on another device. Your current notes are still here.
+        <div className="mt-2 flex flex-wrap gap-2">
+          <button type="button" className={button} onClick={async()=>{
+            const saved=await change({...p,revision:0,requirements,done},'save');
+            if(saved){baseline.current=saved;set(saved);setSkills((saved.requirements||[]).join('\n'));}
+          }}>Save as a new application</button>
+          <button type="button" className={button} onClick={()=>{if(!dirty||window.confirm('Discard your unsaved notes?'))void change(p,'dismiss');}}>Dismiss removed application</button>
+        </div>
+      </div> : conflict && <p role="alert">A newer version is available. Copy any unsaved notes before reloading. <button type="button" className={button} onClick={()=>{baseline.current=initial;set(initial);setSkills((initial.requirements||[]).join('\n'));}}>Load saved version</button></p>}
       <a className="font-bold underline" href={initial.item.url} target="_blank" rel="noreferrer">Check organizer rules at {new URL(initial.item.url).hostname} ↗</a>
       <p>Confirm homeschool eligibility, dates, fees, residency and age cutoffs. {p.item.deadline && 'Search snippet suggests '+p.item.deadline+'.'}</p>
       <div className="grid gap-3 sm:grid-cols-2">
@@ -262,11 +333,11 @@ function Editor({initial,person,busy,change}:{initial:Plan;person:Profile;busy:b
         <label className="block">Student work and reflection<textarea className={input} rows={5} readOnly={person.managed||assessment?.sealed} value={p.evidence||''} maxLength={1700} onChange={e=>set({...p,evidence:e.target.value})}/></label>
         {assessment && <div><strong>{assessment.course_title} · {assessment.sealed?assessment.credit_hours+' credits recorded':'Credit not recorded'}</strong>
           <p>{assessment.standards_mastered.join(', ')}</p><p>{assessment.adeline_note}</p><p>{assessment.mastery_question}</p></div>}
-        {!person.managed && !assessment?.sealed && <button type="button" className={button} disabled={busy||(p.evidence||'').trim().length<40} onClick={()=>save('assess')}>Submit work for academic assessment</button>}
+        {!person.managed && !assessment?.sealed && <button type="button" className={button} disabled={busy||conflict||(p.evidence||'').trim().length<40} onClick={()=>save('assess')}>Submit work for academic assessment</button>}
         <p>Only demonstrated learning can earn credit. Submission can update the transcript.</p>
       </div>}
-      <div className="flex flex-wrap gap-3"><button type="button" className={primary} disabled={busy} onClick={()=>save()}>Save changes</button>
-        <button type="button" className={button} disabled={busy} onClick={()=>{if(window.confirm('Remove this plan and notes? Existing transcript records are unchanged.')) save('remove');}}>Remove</button></div>
-    </div>
+      <div className="flex flex-wrap gap-3"><button type="button" className={primary} disabled={busy||conflict} onClick={()=>void save()}>Save changes</button>
+        <button type="button" className={button} disabled={busy||conflict} onClick={()=>{if(window.confirm('Remove this plan and notes? Existing transcript records are unchanged.')) save('remove');}}>Remove</button></div>
+    </fieldset>
   </details>;
 }
