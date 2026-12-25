@@ -31,6 +31,11 @@ describe('auth cookie client', () => {
     );
   });
 
+  it('tells a parent about a temporary account-service outage without exposing upstream errors', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('internal detail', { status: 503 })));
+    await expect(setAuthCookie('token')).rejects.toThrow('Account service is temporarily unavailable.');
+  });
+
   it('clears the cookie through the same Next session route', async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
