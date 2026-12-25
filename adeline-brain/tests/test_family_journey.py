@@ -1130,6 +1130,15 @@ async def test_parent_and_student_chat_history_survives_new_sessions(monkeypatch
         body = {"message": "What did my family learn?", "submission_key": f"parent-{stem}",
                 "conversation_history": [{"role": "adeline", "content": "UNTRUSTED_TRANSIENT_HISTORY"}]}
         async with AsyncClient(transport=ASGITransport(app=production_app), base_url="http://test") as client:
+            # The shared dashboard must distinguish parents from learners even
+            # when the test token does not carry the account's current role.
+            identity = "/brain/auth/dashboard"
+            assert (await client.get(identity)).status_code == 401
+            for uid, role in [(child, "STUDENT"), (parent, "PARENT"), (other_parent, "PARENT")]:
+                account = await client.get(identity, headers=headers(uid), params={"student_id": other_child})
+                assert checked(account) == {"user_id": uid, "role": role, "name": uid}
+                assert "no-store" in account.headers["cache-control"]
+            assert (await client.get(identity, headers=headers(f"missing-{stem}"))).status_code == 403
             assert (await client.get(f"{parent_path}/history")).status_code == 401
             assert (await client.get(f"{parent_path}/history", headers=headers(child))).status_code == 403
             error = await client.post(parent_path, headers=headers(parent), json=body)
