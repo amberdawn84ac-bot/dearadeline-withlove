@@ -616,8 +616,10 @@ async def _get_draft(conn, actor, owner, link):
 
 async def _clear_draft(conn, actor, owner, link, row):
     if row and row["data"] is not None:
-        await conn.execute("""UPDATE opportunity_plan_drafts SET data=NULL,revision=revision+1
-            WHERE actor_id=$1 AND owner_id=$2 AND link=$3""", actor, owner, link)
+        row = await conn.fetchrow("""UPDATE opportunity_plan_drafts SET data=NULL,revision=revision+1
+            WHERE actor_id=$1 AND owner_id=$2 AND link=$3
+            RETURNING link,revision,base_revision,data""", actor, owner, link)
+    return _draft_record(row) if row else None
 
 
 @router.post("/board/draft")
@@ -744,8 +746,8 @@ async def save_plan(plan: Plan, user_id: str = Depends(get_current_user_id), exp
                     await conn.execute("""UPDATE opportunity_plans SET data=$3::jsonb,revision=revision+1
                         WHERE owner_id=$1 AND link=$2""", plan.owner, url,
                         json.dumps({"removed": True, "item": old.get("item")}))
-                await _clear_draft(conn, user_id, plan.owner, url, own_draft)
-                return {"removed": True}
+                cleared = await _clear_draft(conn, user_id, plan.owner, url, own_draft)
+                return {"removed": True, "draft": cleared}
             if plan.item.category == "PAID_WORK" and _grade_number(profile["gradeLevel"]) < 9:
                 raise HTTPException(422, "Paid work is available from grade 9.")
             data = _review(plan, old, profile["managed"])
@@ -771,7 +773,7 @@ async def save_plan(plan: Plan, user_id: str = Depends(get_current_user_id), exp
             rev = await conn.fetchval("""INSERT INTO opportunity_plans(owner_id,link,data) VALUES($1,$2,$3::jsonb)
                 ON CONFLICT(owner_id,link) DO UPDATE SET data=excluded.data,revision=opportunity_plans.revision+1
                 RETURNING revision""", plan.owner, url, json.dumps(data))
-            await _clear_draft(conn, user_id, plan.owner, url, own_draft)
+            cleared = await _clear_draft(conn, user_id, plan.owner, url, own_draft)
     if plan.action == "assess":
         from app.api.activities import ActivityReportRequest, report_activity
         try:
@@ -786,7 +788,7 @@ async def save_plan(plan: Plan, user_id: str = Depends(get_current_user_id), exp
                 await conn.execute("""UPDATE opportunity_plans SET data=$3::jsonb,revision=revision+1
                     WHERE owner_id=$1 AND link=$2 AND revision=$4""", plan.owner, url, json.dumps(data), rev)
         rev += 1
-    return {"saved": True, "plan": dict(data, revision=rev)}
+    return {"saved": True, "plan": dict(data, revision=rev), "draft": cleared}
 
 
 @router.get("/route")
