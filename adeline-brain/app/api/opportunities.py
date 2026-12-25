@@ -664,8 +664,6 @@ async def save_draft(draft: DraftWrite, response: Response, user_id: str = Depen
                         and (json.loads(old["data"]) if old["data"] is not None else None) == payload):
                     return _draft_record(old)
                 raise HTTPException(409, "A newer draft exists on another device. Refresh and review both versions.")
-            if old and old["base_revision"] != draft.base_revision and draft.base_revision != plan["revision"]:
-                raise HTTPException(409, "Reload the current application before changing the draft base.")
             row = await conn.fetchrow("""INSERT INTO opportunity_plan_drafts(actor_id,owner_id,link,base_revision,data)
                 VALUES($1,$2,$3,$4,$5::jsonb) ON CONFLICT(actor_id,owner_id,link) DO UPDATE
                 SET data=excluded.data,base_revision=excluded.base_revision,revision=opportunity_plan_drafts.revision+1
