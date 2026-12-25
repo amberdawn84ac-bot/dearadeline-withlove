@@ -32,9 +32,10 @@ export async function setAuthCookie(token: string): Promise<void> {
   })
 
   if (!response.ok) {
-    const error = await response.text()
-    console.error('[Auth] Failed to set auth cookie', response.status, error)
-    throw new Error('Could not start your family session. Please try signing in again.')
+    console.error('[Auth] Failed to set auth cookie', response.status)
+    throw new Error(response.status === 503
+      ? 'Account service is temporarily unavailable. Please try again in a moment.'
+      : 'Could not start your family session. Please try signing in again.')
   }
 }
 
