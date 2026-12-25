@@ -124,4 +124,58 @@ describe('AdelineChatPanel teaching intent', () => {
     expect(screen.getByText(/What would test the garden claim/)).toBeInTheDocument();
     expect(screen.getByText(/Let’s separate facts/)).toBeInTheDocument();
   });
+  it('retries a saved question on a new device without adding a duplicate learner bubble', async () => {
+    const key = 'saved-question-123';
+    mocks.getConversationHistory.mockResolvedValue({
+      messages: [{ id: '12', role: 'user', content: 'Why does water evaporate?', created_at: null,
+        submission_key: key, pending: true }], has_more: false,
+    });
+    mocks.streamConversation.mockImplementation(async function* () {
+      yield { type: 'accepted', submissionKey: key, questionId: '12' };
+      yield { type: 'text', delta: 'Water molecules move.' };
+      yield { type: 'done', saved: true, answerId: '13' };
+    });
+    render(<AdelineChatPanel studentId="student-1" gradeLevel="6" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry unanswered question' }));
+    expect(await screen.findByText('Water molecules move.')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry unanswered question' })).toBeNull());
+    expect(screen.getAllByText('Why does water evaporate?')).toHaveLength(1);
+    expect(mocks.streamConversation).toHaveBeenCalledWith(expect.objectContaining({
+      studentId: 'student-1', message: 'Why does water evaporate?', submissionKey: key,
+    }));
+  });
+
+  it('keeps an unconfirmed request and retries the identical submission key', async () => {
+    mocks.streamConversation.mockImplementationOnce(async function* () {
+      yield { type: 'error', message: 'The connection failed.' };
+    }).mockImplementationOnce(async function* (params: { submissionKey: string }) {
+      yield { type: 'accepted', submissionKey: params.submissionKey, questionId: '24' };
+      yield { type: 'text', delta: 'The recovered answer.' };
+      yield { type: 'done', saved: true, answerId: '25' };
+    });
+    render(<AdelineChatPanel studentId="student-1" gradeLevel="6" />);
+    const input = screen.getByPlaceholderText('Ask Adeline or enter a topic…');
+    await waitFor(() => expect(input).not.toBeDisabled());
+    fireEvent.change(input, { target: { value: 'What is friction?' } });
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry saving this question' }));
+    expect(await screen.findByText('The recovered answer.')).toBeInTheDocument();
+    expect(mocks.streamConversation.mock.calls[0][0].submissionKey).toBe(mocks.streamConversation.mock.calls[1][0].submissionKey);
+    expect(screen.getAllByText('What is friction?')).toHaveLength(1);
+    expect(screen.queryByText('The connection failed.')).toBeNull();
+  });
+
+  it('restores interactive display segments without reconstructing them from text', async () => {
+    mocks.getConversationHistory.mockResolvedValue({
+      messages: [{ id: '7', role: 'adeline', content: 'Internal context, not display text', created_at: null,
+        segments: [{ type: 'text', content: 'Visible saved lesson' },
+          { type: 'block', data: { block_type: 'NARRATIVE', title: 'Saved teaching card', content: 'Water flows downhill.' } }] }],
+      has_more: false,
+    });
+    render(<AdelineChatPanel studentId="student-1" gradeLevel="6" />);
+    expect(await screen.findByText('Visible saved lesson')).toBeInTheDocument();
+    expect(await screen.findByText('Water flows downhill.')).toBeInTheDocument();
+    expect(screen.queryByText('Internal context, not display text')).toBeNull();
+  });
+
 });
