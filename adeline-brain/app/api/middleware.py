@@ -109,28 +109,8 @@ def _extract_user_id(payload: dict) -> str:
 
 
 def require_role(*allowed_roles: UserRole):
-    """FastAPI dependency factory enforcing one of the supplied roles."""
-    def _check(
-        authorization: Optional[str] = Header(default=None),
-        auth_token: Optional[str] = Cookie(default=None),
-    ) -> str:
-        token = _token_from_sources(authorization, auth_token)
-        payload = _decode_jwt(token)
-        role_str = _extract_role(payload)
-        try:
-            role = UserRole(role_str)
-        except ValueError:
-            raise HTTPException(status_code=401, detail=f"Unknown role: {role_str}")
-        if role not in allowed_roles:
-            raise HTTPException(
-                status_code=403,
-                detail=(
-                    f"Access denied. Required: {[r.value for r in allowed_roles]}. "
-                    f"Your role: {role.value}"
-                ),
-            )
-        return role.value
-    return _check
+    """Compatibility name for the durable account role authorization dependency."""
+    return require_account_role(*allowed_roles)
 
 
 def get_current_user_id(

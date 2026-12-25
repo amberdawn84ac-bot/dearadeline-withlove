@@ -28,9 +28,9 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   const cookieStore = await cookies();
   const studentToken = cookieStore.get('auth_token')?.value;
   const familyBoard = (path[0]==='unit-maps'||['api/opportunities/board','study'].includes(path.join('/'))) && request.headers.has('authorization');
-  if (familyBoard && path[0] === 'unit-maps' && studentToken) {
+  if (familyBoard && studentToken) {
     const supplied = request.headers.get('authorization')?.match(/^Bearer (\S+)$/i)?.[1];
-    // A background Supabase session must never open another account's shelf.
+    // A background Supabase session must never open another account's data.
     // Identity comparison only rejects a mismatch. Brain verifies every token.
     if (!supplied || (supplied !== studentToken && (!jwtSubject(studentToken) || jwtSubject(supplied) !== jwtSubject(studentToken)))) {
       return Response.json({ detail: 'Your active account changed. Reopen the dashboard.' }, { status: 403 });

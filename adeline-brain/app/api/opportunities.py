@@ -511,7 +511,7 @@ class Plan(BaseModel):
     project: bool = False
     evidence: str = Field(default="", max_length=1700)
     venue: str = Field(default="", max_length=200)
-    action: Literal["save", "remove", "assess"] = "save"
+    action: Literal["save", "remove", "assess", "import"] = "save"
 
 
 def _validate_plan(plan):
@@ -532,12 +532,15 @@ async def _profiles(conn, uid):
 
 
 @router.get("/board")
-async def board(response: Response, user_id: str = Depends(get_current_user_id)):
+async def board(response: Response, user_id: str = Depends(get_current_user_id), expected_account: str | None = None):
+    if expected_account is not None and expected_account != user_id:
+        raise HTTPException(403, "Your active account changed. Reopen the dashboard.")
     response.headers["Cache-Control"] = "private, no-store"
     async with _connection() as conn:
         profiles = await _profiles(conn, user_id)
         cards = await conn.fetch("""SELECT owner_id, data, revision FROM opportunity_plans
-            WHERE owner_id=ANY($1::text[])""", [p["id"] for p in profiles])
+            WHERE owner_id=ANY($1::text[]) AND COALESCE(data->>'removed','false') <> 'true'""",
+                                 [p["id"] for p in profiles])
         digests = await conn.fetch("""SELECT bucket, checked, hits FROM opportunity_digest
             WHERE bucket=ANY($1::text[]) AND checked > now() - interval '48 hours' ORDER BY checked DESC""",
                                    list({k for p in profiles for k in _buckets(p)}))
@@ -582,7 +585,9 @@ def _review(plan, old, managed):
 
 
 @router.post("/board")
-async def save_plan(plan: Plan, user_id: str = Depends(get_current_user_id)):
+async def save_plan(plan: Plan, user_id: str = Depends(get_current_user_id), expected_account: str | None = None):
+    if expected_account is not None and expected_account != user_id:
+        raise HTTPException(403, "Your active account changed. Reopen the dashboard.")
     _validate_plan(plan)
     url = plan.item.url
     async with _connection() as conn:
@@ -593,24 +598,48 @@ async def save_plan(plan: Plan, user_id: str = Depends(get_current_user_id)):
             await conn.execute("SELECT pg_advisory_xact_lock(hashtext($1))", plan.owner)
             row = await conn.fetchrow("""SELECT revision,data FROM opportunity_plans
                 WHERE owner_id=$1 AND link=$2 FOR UPDATE""", plan.owner, url)
-            if (row["revision"] if row else 0) != plan.revision:
-                raise HTTPException(409, "This application changed on another device. Refresh and try again.")
             old = json.loads(row["data"]) if row else {}
+            removed = bool(old.get("removed"))
+            if plan.action == "import":
+                # A legacy browser save is a learner-owned listing and stage,
+                # not a replacement for newer account data or parent approval.
+                if profile["managed"] or plan.revision != 0:
+                    raise HTTPException(403, "Only the learner can import their old browser saves.")
+                if row:
+                    existing = json.loads(row["data"])
+                    if existing.get("stage") == plan.stage and existing.get("item") == plan.item.model_dump(mode="json"):
+                        return {"saved": True, "imported": False, "plan": dict(existing, revision=row["revision"])}
+                    raise HTTPException(409, "The account already has a different version of this listing. Keep both until you review them.")
+                plan = Plan(owner=plan.owner, item=plan.item, stage=plan.stage)
+            # Keep a minimal tombstone and monotonic revisions across
+            # deletion/recreation so a stale device cannot overwrite a new card.
+            expected = 0 if removed and plan.action == "save" else (row["revision"] if row else 0)
+            if expected != plan.revision or (removed and plan.action != "save"):
+                raise HTTPException(409, "This application changed on another device. Refresh and try again.")
+            if removed:
+                old = {}
             if old.get("pending") and time.time() - float(old["pending"]) < 600:
                 raise HTTPException(409, "Assessment in progress. Refresh before editing.")
             if plan.action == "remove":
-                await conn.execute("DELETE FROM opportunity_plans WHERE owner_id=$1 AND link=$2", plan.owner, url)
+                if row:
+                    await conn.execute("""UPDATE opportunity_plans SET data='{"removed":true}'::jsonb,revision=revision+1
+                        WHERE owner_id=$1 AND link=$2""", plan.owner, url)
                 return {"removed": True}
             if plan.item.category == "PAID_WORK" and _grade_number(profile["gradeLevel"]) < 9:
                 raise HTTPException(422, "Paid work is available from grade 9.")
             data = _review(plan, old, profile["managed"])
+            if profile["managed"]:
+                # Parents may plan and review but cannot author learner evidence.
+                data["evidence"] = old.get("evidence", "")
+                if data["evidence"] or old.get("assessment"):
+                    data["project"] = True
             if data["decision"] == "Eligible":
                 grade = _grade_number(profile["gradeLevel"])
                 if ((plan.min_grade is not None and grade < plan.min_grade)
                         or (plan.max_grade is not None and grade > plan.max_grade)
                         or (plan.min_age is not None and (plan.age is None or plan.age < plan.min_age))):
                     raise HTTPException(422, "The entered age or grade does not meet the recorded rules.")
-            if row:
+            if row and not removed:
                 data["item"] = old["item"]
             if plan.action == "assess":
                 if profile["managed"] or not plan.project or len(plan.evidence.strip()) < 40:
@@ -634,7 +663,8 @@ async def save_plan(plan: Plan, user_id: str = Depends(get_current_user_id)):
             async with _connection() as conn:
                 await conn.execute("""UPDATE opportunity_plans SET data=$3::jsonb,revision=revision+1
                     WHERE owner_id=$1 AND link=$2 AND revision=$4""", plan.owner, url, json.dumps(data), rev)
-    return {"saved": True}
+        rev += 1
+    return {"saved": True, "plan": dict(data, revision=rev)}
 
 
 @router.get("/route")

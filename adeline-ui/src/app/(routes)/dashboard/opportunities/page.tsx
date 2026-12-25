@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import OpportunityBoard from '@/components/OpportunityBoard';
 import { useStudent } from '@/lib/useStudent';
+import { DashboardAccess } from '@/components/nav/DashboardAccess';
 import styles from '@/components/nav/sites-dashboard.module.css';
 
 type Scope = 'LOCAL' | 'STATE' | 'NATIONAL';
@@ -33,12 +34,14 @@ const CATEGORIES = [
 ] as const;
 
 export default function OpportunitiesPage() {
-  const { student, loading } = useStudent();
-  if (loading) return <p>Loading profile…</p>;
-  return <Scout key={student?.id} storageKey={student?.id ? 'scout:v1:' + student.id : ''} interests={Array.isArray(student?.interests) ? student.interests.filter(i => typeof i === 'string') : []} />;
+  const { student, parent, loading } = useStudent();
+  if (loading) return <p role="status">Loading profile…</p>;
+  if (parent) return <OpportunityBoard family accountId={parent.id} />;
+  if (!student) return <DashboardAccess />;
+  return <Scout key={student.id} accountId={student.id} storageKey={'scout:v1:' + student.id} interests={Array.isArray(student.interests) ? student.interests.filter(i => typeof i === 'string') : []} />;
 }
 
-function Scout({ storageKey, interests }: { storageKey: string; interests: string[] }) {
+function Scout({ accountId, storageKey, interests }: { accountId: string; storageKey: string; interests: string[] }) {
   const active = useRef<AbortController | null>(null);
   const [grade, setGrade] = useState<number>();
   function matches(item: Opportunity) {
@@ -97,7 +100,7 @@ function Scout({ storageKey, interests }: { storageKey: string; interests: strin
         <span>Contests, scholarships, challenges, and real-world openings that homeschool families may not otherwise hear about.</span>
       </header>
 
-      <OpportunityBoard storageKey={storageKey}>{save => <>
+      <OpportunityBoard accountId={accountId} storageKey={storageKey}>{save => <>
       <form onSubmit={submit} className="mb-5 flex flex-wrap gap-2 rounded-2xl border border-[#d8ccb8] bg-white p-4">
         <label className="min-w-[220px] flex-1 text-sm font-bold text-[#294c35]">City, county, or ZIP
           <input value={location} onChange={(event) => setLocation(event.target.value)} placeholder="Nowata County, Oklahoma" className="mt-1 w-full rounded-xl border border-[#d8ccb8] px-3 py-2 font-normal" />

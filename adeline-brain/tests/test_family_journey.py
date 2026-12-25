@@ -1198,3 +1198,94 @@ async def test_parent_and_student_chat_history_survives_new_sessions(monkeypatch
             await store._engine.dispose()
         await config.close_db_pool()
         await redis.aclose()
+
+
+@pytest.mark.asyncio
+async def test_mounted_account_roles_and_opportunity_board_device_sync(monkeypatch):
+    """Use independent signed sessions on the mounted API and migrated test DB."""
+    from app.api import opportunities as scout
+
+    redis = disposable_redis()
+    stem = uuid4().hex
+    parent, learner, other, outsider, admin = (f"board-{role}-{stem}" for role in ("parent", "learner", "other", "outsider", "admin"))
+    monkeypatch.setattr(scout, "_ready", False)
+    monkeypatch.setattr(rate_limit, "redis_client", redis)
+    monkeypatch.setattr(redis_client, "redis_client", redis)
+    try:
+        conn = await config.get_db_conn()
+        try:
+            for uid, role, owner in [(parent, "PARENT", None), (learner, "STUDENT", parent),
+                                     (other, "PARENT", None), (outsider, "STUDENT", other),
+                                     (admin, "ADMIN", None)]:
+                await conn.execute(
+                    'INSERT INTO "User"(id,name,email,role,"parentId","gradeLevel") VALUES ($1,$1,$2,$3,$4,$5)',
+                    uid, f"{uid}@example.test", role, owner, "8",
+                )
+        finally:
+            await conn.close()
+
+        def bearer(uid, claim="STUDENT"):
+            signed = jwt.encode({"sub": uid, "aud": "authenticated", "exp": time.time() + 300,
+                                 "app_metadata": {"role": claim}}, config.STUDENT_JWT_SECRET, algorithm="HS256")
+            return {"Authorization": f"Bearer {signed}"}
+
+        base = "/brain/api/opportunities/board"
+        item = scout._fallbacks("Oklahoma", 8)[0]
+        import_body = {"owner": learner, "item": item, "stage": "Preparing", "action": "import"}
+        async with AsyncClient(transport=ASGITransport(app=production_app), base_url="http://test") as client:
+            assert (await client.get("/brain/admin/env-check")).status_code == 401
+            assert checked(await client.get("/brain/admin/env-check", headers=bearer(admin)))["users_total"] >= 5
+            assert (await client.get("/brain/admin/env-check", headers=bearer(learner, "ADMIN"))).status_code == 403
+            assert (await client.get("/brain/admin/env-check", headers=bearer(other, "ADMIN"))).status_code == 403
+            conn = await config.get_db_conn()
+            try:
+                await conn.execute('UPDATE "User" SET role=\'PARENT\' WHERE id=$1', admin)
+            finally:
+                await conn.close()
+            assert (await client.get("/brain/admin/env-check", headers=bearer(admin, "ADMIN"))).status_code == 403
+
+            assert (await client.get(base)).status_code == 401
+            assert (await client.post(base, headers=bearer(other), json=import_body)).status_code == 403
+            assert (await client.post(base, headers=bearer(parent), json=import_body)).status_code == 403
+            assert (await client.get(base, headers=bearer(learner), params={"expected_account": outsider})).status_code == 403
+            assert (await client.post(base, headers=bearer(learner), params={"expected_account": outsider}, json=import_body)).status_code == 403
+            record = checked(await client.post(base, headers=bearer(learner), json=import_body))["plan"]
+            assert record["revision"] == 1 and record["stage"] == "Preparing"
+            # Lost response and repeated import do not increment the revision.
+            assert checked(await client.post(base, headers=bearer(learner), json=import_body))["plan"] == record
+            for uid in (other, outsider):
+                assert all(p["owner"] != learner for p in checked(await client.get(base, headers=bearer(uid))))
+                assert (await client.post(base, headers=bearer(uid), json={**record, "stage": "Completed"})).status_code == 403
+
+        async with AsyncClient(transport=ASGITransport(app=production_app), base_url="http://test",
+                               cookies={"auth_token": token(parent)}) as family:
+            result = await family.get(base)
+            assert "no-store" in result.headers["cache-control"]
+            profile = checked(result)[0]
+            assert profile["managed"] and profile["plans"] == [record]
+            approved = checked(await family.post(base, json={**record, "stage": "Parent review",
+                "rules": "Grade 8 is allowed in the organizer rules.", "decision": "Eligible",
+                "min_grade": 8, "evidence": "Parent cannot author evidence."}))["plan"]
+            assert approved["revision"] == 2 and approved["decision"] == "Eligible"
+            assert approved["evidence"] == ""
+
+        async with AsyncClient(transport=ASGITransport(app=production_app), base_url="http://test",
+                               cookies={"auth_token": token(learner)}) as reopened:
+            assert checked(await reopened.get(base))[0]["plans"] == [approved]
+            assert (await reopened.post(base, json=import_body)).status_code == 409
+            assert (await reopened.post(base, json={**record, "stage": "Completed"})).status_code == 409
+            draft = checked(await reopened.post(base, json={**approved, "rules": "Check new age and grade rules.",
+                "requirements": ["Prepare a portfolio"], "project": True,
+                "evidence": "An independently saved student draft of the work."}))["plan"]
+            assert draft["decision"] == "Unchecked" and draft["revision"] == 3
+            assert checked(await reopened.get(base))[0]["plans"] == [draft]
+            assert checked(await reopened.post(base, json={**draft, "action": "remove"}))["removed"]
+            assert checked(await reopened.get(base))[0]["plans"] == []
+            assert (await reopened.post(base, json=import_body)).status_code == 409
+            recreated = checked(await reopened.post(base, json={**import_body, "action": "save", "stage": "Saved"}))["plan"]
+            assert recreated["revision"] == 5
+            assert (await reopened.post(base, json={**draft, "stage": "Completed"})).status_code == 409
+            assert checked(await reopened.get(base))[0]["plans"] == [recreated]
+    finally:
+        await config.close_db_pool()
+        await redis.aclose()
