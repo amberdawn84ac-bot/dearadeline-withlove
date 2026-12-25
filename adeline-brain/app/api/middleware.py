@@ -10,6 +10,7 @@ from typing import Optional
 
 import jwt
 from jwt import PyJWKClient
+from jwt.exceptions import PyJWKClientConnectionError, PyJWKClientError
 from fastapi import Header, HTTPException, Cookie
 from app.schemas.api_models import UserRole
 from app.config import STUDENT_JWT_SECRET, SUPABASE_JWKS_URL
@@ -58,6 +59,11 @@ def _decode_jwt(token: str) -> dict:
             status_code=500,
             detail="Server misconfiguration: no student JWT secret.",
         )
+    except PyJWKClientConnectionError:
+        logger.warning("[Auth] Signing-key service unavailable")
+        raise HTTPException(status_code=503, detail="Signing-key service temporarily unavailable.")
+    except PyJWKClientError:
+        raise HTTPException(status_code=401, detail="Token signing key not recognized.")
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Token expired.")
     except jwt.InvalidTokenError as e:
