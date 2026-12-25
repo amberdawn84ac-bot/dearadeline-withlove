@@ -1,8 +1,8 @@
 'use client';
 
-import { FormEvent, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, MessageCircle, Send, Sparkles } from 'lucide-react';
-import { askParentAdeline, type ParentAdelineTurn } from '@/lib/parent-client';
+import { askParentAdeline, getParentAdelineHistory, type ParentChatRecord } from '@/lib/parent-client';
 
 const STARTERS = [
   'What has everyone been learning lately?',
@@ -12,25 +12,72 @@ const STARTERS = [
 ];
 
 export function ParentAdelinePanel() {
-  const [messages, setMessages] = useState<ParentAdelineTurn[]>([]);
+  const [turns, setTurns] = useState<ParentChatRecord[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [historyReady, setHistoryReady] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [hasMore, setHasMore] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const busy = useRef(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const skipAutoScroll = useRef(false);
 
-  async function ask(message: string) {
+  const loadHistory = useCallback(async (before?: string) => {
+    setHistoryLoading(true);
+    setHistoryError(null);
+    try {
+      const page = await getParentAdelineHistory(before);
+      if (before) skipAutoScroll.current = true;
+      setTurns(current => {
+        if (!before) return page.turns;
+        const existing = new Set(current.map(turn => turn.submission_key));
+        return [...page.turns.filter(turn => !existing.has(turn.submission_key)), ...current];
+      });
+      setHasMore(page.has_more);
+      setHistoryReady(true);
+    } catch (caught) {
+      setHistoryError(caught instanceof Error ? caught.message : 'Could not load saved messages.');
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { void loadHistory(); }, [loadHistory]);
+
+  useEffect(() => {
+    if (skipAutoScroll.current) {
+      skipAutoScroll.current = false;
+      return;
+    }
+    const viewport = scrollRef.current;
+    if (viewport) viewport.scrollTop = viewport.scrollHeight;
+  }, [turns]);
+
+  async function ask(message: string, retryKey?: string) {
     const clean = message.trim();
-    if (!clean || loading) return;
-    const history = messages;
-    setMessages([...history, { role: 'parent', content: clean }]);
-    setInput('');
+    if (!clean || busy.current || !historyReady || historyLoading) return;
+    busy.current = true;
+    const submissionKey = retryKey ?? crypto.randomUUID();
+    if (!retryKey) {
+      setTurns(current => [...current, {
+        id: '', submission_key: submissionKey, question: clean,
+        answer: null, created_at: new Date().toISOString(),
+      }]);
+      setInput('');
+    }
     setLoading(true);
     setError(null);
     try {
-      const response = await askParentAdeline(clean, history);
-      setMessages((current) => [...current, { role: 'adeline', content: response }]);
+      const saved = await askParentAdeline(clean, submissionKey);
+      setTurns(current => current.map(turn => turn.submission_key === submissionKey ? saved : turn));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Adeline could not answer just now.');
+      // Keep the question and the same idempotency key. A reload restores
+      // every question the server accepted, including unanswered ones.
+      setError(caught instanceof Error ? caught.message : 'Adeline could not answer just now. Retry your question.');
     } finally {
+      busy.current = false;
       setLoading(false);
     }
   }
@@ -59,7 +106,7 @@ export function ParentAdelinePanel() {
                 key={starter}
                 type="button"
                 onClick={() => void ask(starter)}
-                disabled={loading}
+                disabled={loading || !historyReady || historyLoading}
                 className="rounded-full border border-white/20 bg-white/8 px-3 py-2 text-left text-xs font-semibold text-white/90 transition hover:border-[#E8B65A] hover:bg-white/12 disabled:opacity-50"
               >
                 {starter}
@@ -69,22 +116,40 @@ export function ParentAdelinePanel() {
         </div>
 
         <div className="rounded-2xl bg-[#FFFDF6] p-4 text-[#2F4731] sm:p-5">
-          <div className="max-h-72 space-y-3 overflow-y-auto pr-1" aria-live="polite">
-            {messages.length === 0 && (
+          <div className="max-h-72 space-y-3 overflow-y-auto pr-1" aria-live="polite" ref={scrollRef}>
+            {historyLoading && !historyReady && (
+              <p className="text-sm text-[#2F4731]/60">Loading your saved conversation…</p>
+            )}
+            {hasMore && (
+              <button type="button" disabled={historyLoading || loading} className="text-xs font-bold text-[#BD6809] underline"
+                onClick={() => void loadHistory(turns.find(turn => turn.id)?.id)}>
+                {historyLoading ? 'Loading…' : 'Load earlier messages'}
+              </button>
+            )}
+            {historyReady && turns.length === 0 && (
               <div className="flex min-h-32 items-center justify-center gap-3 text-center text-sm text-[#2F4731]/55">
                 <MessageCircle className="h-6 w-6 text-[#BD6809]" />
                 Ask what the family has discovered, what is emerging, or what to try next.
               </div>
             )}
-            {messages.map((message, index) => (
-              <div
-                key={`${message.role}-${index}`}
-                className={`rounded-2xl px-4 py-3 text-sm leading-6 ${message.role === 'parent' ? 'ml-8 bg-[#EAD9BB]' : 'mr-8 border border-[#E7DAC3] bg-white'}`}
-              >
-                <p className="mb-1 text-[10px] font-black uppercase tracking-[.14em] text-[#2F4731]/45">
-                  {message.role === 'parent' ? 'You' : 'Adeline'}
-                </p>
-                <p className="whitespace-pre-wrap">{message.content}</p>
+            {turns.map(turn => (
+              <div className="space-y-3" key={turn.submission_key}>
+                <div className="ml-8 rounded-2xl bg-[#EAD9BB] px-4 py-3 text-sm leading-6">
+                  <p className="mb-1 text-[10px] font-black uppercase tracking-[.14em] text-[#2F4731]/45">You</p>
+                  <p className="whitespace-pre-wrap">{turn.question}</p>
+                </div>
+                {turn.answer !== null ? (
+                  <div className="mr-8 rounded-2xl border border-[#E7DAC3] bg-white px-4 py-3 text-sm leading-6">
+                    <p className="mb-1 text-[10px] font-black uppercase tracking-[.14em] text-[#2F4731]/45">Adeline</p>
+                    <p className="whitespace-pre-wrap">{turn.answer}</p>
+                  </div>
+                ) : !loading && (
+                  <button type="button" className="ml-8 text-xs font-bold text-[#BD6809] underline"
+                    disabled={!historyReady || historyLoading}
+                    onClick={() => void ask(turn.question, turn.submission_key)}>
+                    Retry unanswered question
+                  </button>
+                )}
               </div>
             ))}
             {loading && (
@@ -93,6 +158,13 @@ export function ParentAdelinePanel() {
               </div>
             )}
           </div>
+          {historyError && (
+            <div className="mt-3 text-xs font-semibold text-[#9A3F4A]" role="alert">
+              {historyError}{' '}
+              <button type="button" className="underline" disabled={historyLoading || loading}
+                onClick={() => void loadHistory(historyReady ? turns.find(turn => turn.id)?.id : undefined)}>Retry</button>
+            </div>
+          )}
           {error && <p className="mt-3 text-xs font-semibold text-[#9A3F4A]" role="alert">{error}</p>}
           <form onSubmit={submit} className="mt-4 flex gap-2">
             <label htmlFor="parent-adeline-question" className="sr-only">Ask parent-facing Adeline</label>
@@ -106,7 +178,7 @@ export function ParentAdelinePanel() {
             />
             <button
               type="submit"
-              disabled={loading || !input.trim()}
+              disabled={loading || !historyReady || historyLoading || !input.trim()}
               aria-label="Send question"
               className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-[#BD6809] text-white transition hover:bg-[#9A3F4A] disabled:opacity-40"
             >
