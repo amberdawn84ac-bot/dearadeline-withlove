@@ -1779,9 +1779,16 @@ export interface ConversationMessage {
   content: string;
 }
 
+export type SavedConversationSegment =
+  | { type: 'text'; content: string }
+  | { type: 'block'; data: Record<string, unknown> };
+
 export interface SavedConversationMessage extends ConversationMessage {
   id: string;
   created_at: string | null;
+  submission_key?: string | null;
+  pending?: boolean;
+  segments?: SavedConversationSegment[] | null;
 }
 
 export async function getConversationHistory(studentId: string, before?: string): Promise<{
@@ -1799,10 +1806,11 @@ export async function getConversationHistory(studentId: string, before?: string)
 }
 
 export type ConversationEvent =
+  | { type: "accepted"; submissionKey: string; questionId: string }
   | { type: "text";  delta: string }
   | { type: "block"; block_type: string; content: string; title?: string; source_url?: string; [key: string]: unknown }
   | { type: "zpd";   zone: "FRUSTRATED" | "IN_ZPD" | "BORED"; mastery_score: number; mastery_band: string }
-  | { type: "done"; saved?: boolean }
+  | { type: "done"; saved?: boolean; answerId?: string }
   | { type: "error"; message: string }
 
 /**
@@ -1816,13 +1824,19 @@ export async function* streamConversation(params: {
   track?: Track;
   gradeLevel: string;
   history: ConversationMessage[];
+  submissionKey?: string;
+  signal?: AbortSignal;
 }): AsyncGenerator<ConversationEvent> {
   const resp = await fetch(`${BRAIN_URL}/conversation/stream`, {
     method: "POST",
+    signal: params.signal,
+    credentials: "include",
+    cache: "no-store",
     headers: { "Content-Type": "application/json", ...(await getBrainHeaders()) },
     body: JSON.stringify({
       student_id: params.studentId,
       message: params.message,
+      submission_key: params.submissionKey,
       track: params.track ?? null,
       grade_level: params.gradeLevel,
       conversation_history: params.history.slice(-20).map((m) => ({
@@ -1835,11 +1849,17 @@ export async function* streamConversation(params: {
   if (!resp.ok) {
     yield { type: "error", message: resp.status === 401 || resp.status === 403
       ? "Your learner session could not be authorized. Please sign out and sign back in to this learner account."
-      : "Adeline could not connect just now. Please try again." };
+      : resp.status === 409
+        ? "This question may already be receiving an answer on another device. Retry shortly."
+        : "Adeline could not confirm this question was saved. Retry the same question." };
     return;
   }
 
-  const reader = resp.body!.getReader();
+  if (!resp.body) {
+    yield { type: 'error', message: 'The conversation connection ended. Retry the same question.' };
+    return;
+  }
+  const reader = resp.body.getReader();
   const decoder = new TextDecoder();
   let buf = "";
 
@@ -1860,10 +1880,12 @@ export async function* streamConversation(params: {
         if (!raw) continue;
         try {
           const payload = JSON.parse(raw);
-          if (eventName === "text")  yield { type: "text",  delta: payload.delta };
+          if (eventName === "accepted" && typeof payload.submission_key === "string" && typeof payload.question_id === "string") {
+            yield { type: "accepted", submissionKey: payload.submission_key, questionId: payload.question_id };
+          } else if (eventName === "text")  yield { type: "text",  delta: payload.delta };
           else if (eventName === "block") yield { type: "block", ...payload };
           else if (eventName === "zpd")   yield { type: "zpd",   ...payload };
-          else if (eventName === "done")  yield { type: "done", saved: payload.saved };
+          else if (eventName === "done")  yield { type: "done", saved: payload.saved, ...(typeof payload.answer_id === "string" ? { answerId: payload.answer_id } : {}) };
           else if (eventName === "error") yield { type: "error", message: payload.message };
         } catch {
           // malformed SSE data — skip
