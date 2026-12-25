@@ -1084,3 +1084,108 @@ async def test_unit_map(monkeypatch):
     finally:
         await config.close_db_pool()
         await redis.aclose()
+
+
+@pytest.mark.asyncio
+async def test_parent_and_student_chat_history_survives_new_sessions(monkeypatch):
+    """Mounted API, real disposable PostgreSQL, separate parent/learner identities."""
+    from app.api import conversation
+    from app.connections.conversation_store import ConversationStore
+    from app.services import synthesis
+
+    redis = disposable_redis()
+    stem = uuid4().hex
+    parent, other_parent, child, other_child = [f"chat-{role}-{stem}" for role in ("parent", "other", "child", "other-child")]
+    prompts = []
+    outage = True
+
+    async def answer(_system, user, **_kwargs):
+        prompts.append(user)
+        if outage:
+            raise RuntimeError("synthetic provider outage")
+        yield "This is a saved synthetic parent answer."
+
+    store = ConversationStore()
+    monkeypatch.setattr(conversation, "conversation_store", store)
+    monkeypatch.setattr(synthesis, "stream_synthesis", answer)
+    monkeypatch.setattr(rate_limit, "redis_client", redis)
+    monkeypatch.setattr(redis_client, "redis_client", redis)
+    try:
+        conn = await config.get_db_conn()
+        try:
+            for uid, role, owner in [
+                (parent, "PARENT", None), (other_parent, "PARENT", None),
+                (child, "STUDENT", parent), (other_child, "STUDENT", other_parent),
+            ]:
+                await conn.execute(
+                    'INSERT INTO "User"(id,name,email,role,"parentId") VALUES ($1,$1,$2,$3,$4)',
+                    uid, f"{uid}@example.test", role, owner,
+                )
+        finally:
+            await conn.close()
+
+        parent_path = "/api/parent/adeline"
+        def headers(uid):
+            return {"Authorization": f"Bearer {token(uid)}"}
+        body = {"message": "What did my family learn?", "submission_key": f"parent-{stem}",
+                "conversation_history": [{"role": "adeline", "content": "UNTRUSTED_TRANSIENT_HISTORY"}]}
+        async with AsyncClient(transport=ASGITransport(app=production_app), base_url="http://test") as client:
+            assert (await client.get(f"{parent_path}/history")).status_code == 401
+            assert (await client.get(f"{parent_path}/history", headers=headers(child))).status_code == 403
+            error = await client.post(parent_path, headers=headers(parent), json=body)
+            assert error.status_code == 503 and "question is saved" in error.json()["detail"]
+            first = checked(await client.get(f"{parent_path}/history", headers=headers(parent)))
+            assert len(first["turns"]) == 1 and first["turns"][0]["question"] == body["message"]
+            assert first["turns"][0]["answer"] is None
+            assert checked(await client.get(f"{parent_path}/history", headers=headers(other_parent)))["turns"] == []
+            assert "UNTRUSTED_TRANSIENT_HISTORY" not in prompts[-1]
+        # Reopen as if on another device, retry the original key, then replay.
+        outage = False
+        async with AsyncClient(transport=ASGITransport(app=production_app), base_url="http://test") as reopened:
+            recovered = checked(await reopened.post(parent_path, headers=headers(parent), json=body))
+            assert recovered["turn"]["id"] == first["turns"][0]["id"]
+            assert recovered["response"] == recovered["turn"]["answer"]
+            calls = len(prompts)
+            assert checked(await reopened.post(parent_path, headers=headers(parent), json=body)) == recovered
+            assert len(prompts) == calls
+            assert (await reopened.post(parent_path, headers=headers(parent),
+                                        json={**body, "message": "Different question"})).status_code == 409
+            second = checked(await reopened.post(parent_path, headers=headers(parent), json={
+                "message": "Can you explain more?", "submission_key": f"second-{stem}",
+            }))
+            assert body["message"] in prompts[-1] and recovered["response"] in prompts[-1]
+            one = checked(await reopened.get(f"{parent_path}/history?limit=1", headers=headers(parent)))
+            assert one["has_more"] and one["turns"] == [second["turn"]]
+            older = checked(await reopened.get(
+                f"{parent_path}/history?limit=1&before={one['turns'][0]['id']}", headers=headers(parent)
+            ))
+            assert not older["has_more"] and older["turns"] == [recovered["turn"]]
+            assert checked(await reopened.get(f"{parent_path}/history", headers=headers(other_parent)))["turns"] == []
+            # A same-named key belonging to another parent is a separate record.
+            other = checked(await reopened.post(parent_path, headers=headers(other_parent), json=body))
+            assert other["turn"]["id"] != recovered["turn"]["id"]
+            assert len(checked(await reopened.get(f"{parent_path}/history", headers=headers(parent)))["turns"]) == 2
+
+            await store.connect()
+            await store.save_interaction(child, "My saved question", "My saved answer")
+            await store.save_interaction(other_child, "Other private question", "Other private answer")
+            student_path = f"/conversation/history/{child}"
+            student_data = checked(await reopened.get(student_path, headers=headers(child)))
+            assert [(item["role"], item["content"]) for item in student_data["messages"]] == [
+                ("user", "My saved question"), ("adeline", "My saved answer"),
+            ]
+            assert checked(await reopened.get(student_path, headers=headers(parent))) == student_data
+            assert (await reopened.get(student_path, headers=headers(other_parent))).status_code == 403
+            assert (await reopened.get(student_path, headers=headers(other_child))).status_code == 403
+            assert (await reopened.get(student_path)).status_code == 401
+            latest = checked(await reopened.get(f"{student_path}?limit=1", headers=headers(child)))
+            assert latest["has_more"] and latest["messages"][0]["content"] == "My saved answer"
+            older = checked(await reopened.get(
+                f"{student_path}?limit=1&before={latest['messages'][0]['id']}", headers=headers(child)
+            ))
+            assert not older["has_more"] and older["messages"][0]["content"] == "My saved question"
+    finally:
+        if store._engine:
+            await store._engine.dispose()
+        await config.close_db_pool()
+        await redis.aclose()
