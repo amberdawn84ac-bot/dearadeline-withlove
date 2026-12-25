@@ -1,4 +1,6 @@
 'use client';
+import { useStudent } from '@/lib/useStudent';
+import { DashboardAccess } from '@/components/nav/DashboardAccess';
 import { ParentUnits } from '@/components/classroom/UnitBuilder';
 import StudyGroup from '@/components/classroom/StudyGroup';
 
@@ -265,6 +267,17 @@ function SpacesInsightsFeed({ students }: { students: Array<{ id: string; name: 
 }
 
 export default function ParentDashboardPage() {
+  const { loading, parent, student } = useStudent();
+  if (loading) return <p role="status" className="p-6">Opening your family dashboard…</p>;
+  if (student) return <div className="space-y-4 p-6">
+    <p>This is the parent dashboard. You’re signed in as a learner.</p>
+    <Link className="inline-flex min-h-11 items-center font-semibold underline" href="/dashboard">Back to Today</Link>
+  </div>;
+  if (!parent) return <DashboardAccess />;
+  return <FamilyHome key={parent.id} parentId={parent.id} />;
+}
+
+function FamilyHome({ parentId }: { parentId: string }) {
   const [dashboard, setDashboard] = useState<FamilyDashboard | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -276,10 +289,14 @@ export default function ParentDashboardPage() {
 
   const fetchData = useCallback(async () => {
     setLoading(true); setError(null);
-    try { setDashboard(await getFamilyDashboard()); }
+    try {
+      const family = await getFamilyDashboard();
+      if (family.parent_id !== parentId) throw new Error('Your account changed. Reload to open the current family.');
+      setDashboard(family);
+    }
     catch (caught) { setError(caught instanceof Error ? caught.message : 'The family dashboard could not be loaded.'); }
     finally { setLoading(false); }
-  }, []);
+  }, [parentId]);
 
   useEffect(() => { void fetchData(); }, [fetchData]);
 

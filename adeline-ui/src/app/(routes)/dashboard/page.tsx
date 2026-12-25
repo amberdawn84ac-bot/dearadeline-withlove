@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
+import { DashboardAccess } from '@/components/nav/DashboardAccess';
 import { useStudent } from '@/lib/useStudent';
 import { ESTUARY_ITEM, listClassrooms, listUnitMaps, type SavedUnitSummary } from '@/lib/classroom-client';
 import { AdelineConversationCard } from '@/components/AdelineConversationCard';
@@ -37,7 +39,7 @@ function SavedUnits() {
 }
 
 export default function TodayPage() {
-  const { student, loading } = useStudent();
+  const { student, parent, loading } = useStudent();
   const [items, setItems] = useState<Array<{ item_id: string; title: string; phase: string }>>([]);
   const [error, setError] = useState('');
   const [loadedFor, setLoadedFor] = useState('');
@@ -54,7 +56,8 @@ export default function TodayPage() {
   }, [student?.id]);
 
   if (loading) return <div className={styles.loading}>Opening your learning day…</div>;
-  if (!student) return <div className={styles.loading}>Your session has ended. Please sign in again.</div>;
+  if (parent) return redirect('/dashboard/parent');
+  if (!student) return <DashboardAccess />;
 
   const recordsLoaded = loadedFor === student.id;
   const currentItems = recordsLoaded ? items : [];

@@ -8,7 +8,7 @@ which is vulnerable to XSS attacks.
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Header, Response, Request
+from fastapi import APIRouter, Depends, HTTPException, Header, Response, Request
 from pydantic import BaseModel, Field
 
 from app.api.middleware import get_current_user_id
@@ -159,3 +159,22 @@ async def get_session_status(
     except Exception as e:
         logger.error(f"[Auth] Session check failed: {e}")
         raise HTTPException(status_code=401, detail="Invalid session")
+
+
+@router.get("/dashboard")
+async def dashboard_identity(
+    response: Response,
+    user_id: str = Depends(get_current_user_id),
+):
+    """Resolve the signed-in account itself, including parents with no learners."""
+    from app.config import get_db_conn
+
+    response.headers["Cache-Control"] = "private, no-store, max-age=0"
+    conn = await get_db_conn()
+    try:
+        account = await conn.fetchrow('SELECT name, role FROM "User" WHERE id = $1', user_id)
+    finally:
+        await conn.close()
+    if not account or account["role"] not in {"PARENT", "STUDENT"}:
+        raise HTTPException(status_code=403, detail="A parent or learner account is required.")
+    return {"user_id": user_id, "role": account["role"], "name": account["name"]}

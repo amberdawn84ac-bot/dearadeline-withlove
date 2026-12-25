@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'node:crypto';
 import { coppaVerificationUrl, sendCoppaVerificationEmail } from '@/lib/server/coppa-email';
 import { resolveBrainBaseUrl } from '@/lib/server/brain-url';
-import { AUTH_COOKIE_NAME, sessionCookieOptions } from '@/lib/server/session-cookie';
+import { AUTH_COOKIE_NAME, jwtSubject, sessionCookieOptions } from '@/lib/server/session-cookie';
 
 const BRAIN_URL = resolveBrainBaseUrl();
 const COOKIE_MAX_AGE = 30 * 24 * 60 * 60;
@@ -93,17 +93,27 @@ export async function POST(request: NextRequest) {
 }
 
 export async function GET(request: NextRequest) {
-  const token = request.cookies.get(AUTH_COOKIE_NAME)?.value;
+  const cookie = request.cookies.get(AUTH_COOKIE_NAME)?.value;
+  const dashboard = request.nextUrl.searchParams.get('dashboard') === '1';
+  // A refreshed Supabase session may replace its own stale cookie, never a
+  // different active account on a shared device. Brain still validates it.
+  const bearer = dashboard ? request.headers.get('authorization')?.match(/^Bearer (\S+)$/i)?.[1] : undefined;
+  const sameAccount = bearer && cookie && jwtSubject(cookie) && jwtSubject(cookie) === jwtSubject(bearer);
+  const token = (sameAccount || !cookie) && bearer ? bearer : cookie;
   if (!token) {
     return NextResponse.json({ ok: false }, { status: 401 });
   }
 
   const authHeaders = { Authorization: `Bearer ${token}` };
-  const session = await fetch(`${BRAIN_URL}/brain/auth/session`, {
+  const endpoint = dashboard ? 'dashboard' : 'session';
+  const session = await fetch(`${BRAIN_URL}/brain/auth/${endpoint}`, {
     headers: authHeaders,
     cache: 'no-store',
   });
   if (!session.ok) {
+    if (session.status !== 401) {
+      return NextResponse.json({ ok: false }, { status: session.status === 403 ? 403 : 503 });
+    }
     const response = NextResponse.json({ ok: false }, { status: 401 });
     response.cookies.set({
       ...sessionCookieOptions(request, 0),
@@ -118,11 +128,26 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ ok: false }, { status: 401 });
   }
 
+  if (dashboard && sessionData.role === 'PARENT') {
+    const response = NextResponse.json(
+      { ok: true, parent: { id: studentId, name: sessionData.name || 'Parent' } },
+      { headers: { 'Cache-Control': 'private, no-store' } },
+    );
+    if (token !== cookie) {
+      response.cookies.set({ ...sessionCookieOptions(request, 7 * 24 * 60 * 60), value: token });
+    }
+    return response;
+  }
+  if (dashboard && (sessionData.role !== 'STUDENT' || token !== cookie)) {
+    return NextResponse.json({ ok: false }, { status: 403 });
+  }
+
   const profileResponse = await fetch(`${BRAIN_URL}/students/${studentId}/profile`, {
     headers: authHeaders,
     cache: 'no-store',
   });
   if (!profileResponse.ok) {
+    if (profileResponse.status >= 500) return NextResponse.json({ ok: false }, { status: 503 });
     // A valid parent session is not a student session. Do not clear the shared
     // auth cookie; simply tell student-only consumers that no learner is active.
     return NextResponse.json({ ok: false }, { status: 403 });
@@ -134,8 +159,8 @@ export async function GET(request: NextRequest) {
     student_id: studentId,
     user: {
       id: studentId,
-      name: profile?.name ?? 'Student',
-      display_name: profile?.name ?? 'Student',
+      name: profile?.name ?? profile?.display_name ?? 'Student',
+      display_name: profile?.name ?? profile?.display_name ?? 'Student',
       gradeLevel: profile?.grade_level ?? '8',
       grade_level: profile?.grade_level ?? '8',
       interests: [],

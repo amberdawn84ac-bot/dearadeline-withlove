@@ -23,7 +23,8 @@ const NAV_ITEMS = [
 export function AppSidebar({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { student } = useStudent();
+  const { student, parent } = useStudent();
+  const today = parent ? '/dashboard/parent' : '/dashboard';
   const [profileOpen, setProfileOpen] = useState(false);
   const [dailyBread, setDailyBread] = useState<{ verse: string; reference: string; bigIdea: string; practice: string } | null>(null);
 
@@ -36,11 +37,12 @@ export function AppSidebar({ children }: { children: React.ReactNode }) {
     return () => { cancelled = true; };
   }, []);
 
-  const initial = (student?.name?.trim()?.[0] || 'A').toUpperCase();
+  const initial = ((parent?.name || student?.name)?.trim()?.[0] || 'A').toUpperCase();
 
   const isActive = (href: string) => {
     const clean = href.split('#')[0];
-    if (clean === '/dashboard') return pathname === '/dashboard';
+    if (clean === today) return pathname === '/dashboard' || pathname === today;
+    if (clean === '/dashboard/explore' && pathname === '/dashboard/spaces') return true;
     return pathname === clean || pathname.startsWith(`${clean}/`);
   };
 
@@ -58,20 +60,20 @@ export function AppSidebar({ children }: { children: React.ReactNode }) {
   return (
     <div className={styles.shell}>
       <header className={styles.header}>
-        <Link href="/dashboard" className={styles.brand}>Dear Adeline</Link>
+        <Link href={today} className={styles.brand}>Dear Adeline</Link>
         <div className={styles.profileWrap}>
           <button
             type="button"
             className={styles.profileButton}
             onClick={() => setProfileOpen((open) => !open)}
-            aria-label="Student profile"
+            aria-label={parent ? 'Parent profile' : student ? 'Student profile' : 'Account'}
             aria-expanded={profileOpen}
           >
             {initial}
           </button>
           {profileOpen && (
             <div className={styles.profileMenu}>
-              <p>{student?.name || 'Dear Adeline student'}</p>
+              <p>{parent ? parent.name + ' · Parent' : student?.name || 'Dear Adeline'}</p>
               <button type="button" onClick={signOut}>Sign out</button>
             </div>
           )}
@@ -81,11 +83,12 @@ export function AppSidebar({ children }: { children: React.ReactNode }) {
       <div className={styles.body}>
         <aside className={styles.sidebar} aria-label="Dashboard menu">
           <nav className={styles.menu}>
-            {NAV_ITEMS.map(([icon, label, href]) => (
-              <Link key={`${label}-${href}`} href={href} data-active={isActive(href)}>
-                <b>{icon}</b><span>{label}</span>
-              </Link>
-            ))}
+            {NAV_ITEMS.map(([icon, label, path]) => {
+              const href = path === '/dashboard' ? today : path;
+              return <Link key={path} href={href} data-active={isActive(href)} aria-current={isActive(href) ? 'page' : undefined}>
+                <b aria-hidden="true">{icon}</b><span>{label}</span>
+              </Link>;
+            })}
           </nav>
 
           <article className={styles.dailyBread}>

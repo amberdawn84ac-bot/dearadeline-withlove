@@ -1,5 +1,6 @@
 'use client';
-import { UnitShelf } from '@/components/classroom/UnitBuilder';
+import { DashboardAccess } from '@/components/nav/DashboardAccess';
+import { ParentUnits, UnitShelf } from '@/components/classroom/UnitBuilder';
 import StudyGroup from '@/components/classroom/StudyGroup';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
@@ -7,7 +8,7 @@ import { useStudent } from '@/lib/useStudent';
 import { ESTUARY_ITEM, listClassrooms } from '@/lib/classroom-client';
 
 export default function ClassroomsPage() {
-  const { student, loading } = useStudent();
+  const { student, parent, loading } = useStudent();
   const [items, setItems] = useState<Array<{item_id:string;title:string;phase:string}>>([]);
   const [error, setError] = useState('');
   const [newId, setNewId] = useState('');
@@ -19,7 +20,15 @@ export default function ClassroomsPage() {
     return () => { active = false; };
   }, [student]);
   if (loading) return <p>Opening your explorations…</p>;
-  if (!student) return <p>Please sign in to open your explorations.</p>;
+  if (parent) return <div className="mx-auto max-w-5xl space-y-6 text-[#183d32]">
+    <header className="flex flex-wrap items-center justify-between gap-4">
+      <h1 className="text-4xl font-bold">Explore as a family</h1>
+      <Link href="/dashboard/parent/resources" className="inline-flex min-h-11 items-center rounded-xl border border-[#b8c9b9] bg-[#fffdf7] px-4 text-sm font-semibold">Browse the Resource Vault</Link>
+    </header>
+    <ParentUnits key={parent.id} expanded />
+    <Link href="/dashboard/parent" className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">Back to your family dashboard</Link>
+  </div>;
+  if (!student) return <DashboardAccess />;
   return <main className="mx-auto max-w-5xl space-y-7 text-[#183d32]">
     <header className="rounded-3xl bg-[#183d32] p-8 text-[#fff9ec]">
       <h1 className="text-4xl">Your explorations</h1>
