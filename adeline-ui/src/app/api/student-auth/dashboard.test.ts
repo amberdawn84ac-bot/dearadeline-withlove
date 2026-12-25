@@ -4,11 +4,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GET } from './route';
 
 const token = (sub: string, version = 'sig') => 'header.' + Buffer.from(JSON.stringify({ sub })).toString('base64url') + '.' + version;
-function request(cookie?: string, bearer?: string, dashboard = true) {
+function request(cookie?: string, bearer?: string, dashboard = true, refresh = false) {
   const headers = new Headers();
   if (cookie) headers.set('cookie', 'auth_token=' + cookie);
   if (bearer) headers.set('authorization', 'Bearer ' + bearer);
-  return new NextRequest('https://dearadeline.co/api/student-auth' + (dashboard ? '?dashboard=1' : ''), { headers });
+  return new NextRequest('https://dearadeline.co/api/student-auth' + (dashboard ? '?dashboard=1' + (refresh ? '&refresh=1' : '') : ''), { headers });
 }
 
 describe('shared dashboard account resolution', () => {
@@ -62,5 +62,38 @@ describe('shared dashboard account resolution', () => {
     expect(response.status).toBe(503);
     expect(response.headers.get('set-cookie')).toBeNull();
     expect((await GET(request())).status).toBe(401);
+  });
+  it.each([undefined, token('child'), token('other')])('background refresh cannot create or switch accounts (%s)', async cookie => {
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+    const response = await GET(request(cookie, token('p'), true, true));
+    expect(response.status).toBe(409);
+    expect(response.headers.get('set-cookie')).toBeNull();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('refreshes an existing parent only after verifying the new token', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ user_id: 'p', role: 'PARENT' })));
+    const response = await GET(request(token('p', 'old'), token('p'), true, true));
+    expect(response.status).toBe(200);
+    expect(response.headers.get('set-cookie')).toContain('auth_token=' + token('p'));
+  });
+
+  it('never invalidates a valid existing cookie on a failed refresh', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({}, { status: 401 })));
+    for (const refresh of [false, true]) {
+      const response = await GET(request(token('p', 'old'), token('p'), true, refresh));
+      expect(response.status).toBe(401);
+      expect(response.headers.get('set-cookie')).toBeNull();
+    }
+  });
+
+  it('does not treat a network or malformed upstream response as sign-out', async () => {
+    for (const fetcher of [vi.fn().mockRejectedValue(new Error('offline')), vi.fn().mockResolvedValue(Response.json({ role: 'PARENT' }))]) {
+      vi.stubGlobal('fetch', fetcher);
+      const response = await GET(request(token('p')));
+      expect(response.status).toBe(503);
+      expect(response.headers.get('set-cookie')).toBeNull();
+    }
   });
 });
