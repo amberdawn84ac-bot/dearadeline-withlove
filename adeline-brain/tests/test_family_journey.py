@@ -1289,3 +1289,135 @@ async def test_mounted_account_roles_and_opportunity_board_device_sync(monkeypat
     finally:
         await config.close_db_pool()
         await redis.aclose()
+
+
+@pytest.mark.asyncio
+async def test_learner_chat_question_reservation_retry_and_exact_display(monkeypatch):
+    """Mounted signed sessions, disposable Postgres, provider outage and retry."""
+    from app.api import conversation
+    from app.connections.conversation_store import ConversationStore
+
+    redis = disposable_redis()
+    stem = uuid4().hex
+    learner, parent, stranger = (f"chat-recovery-{role}-{stem}" for role in ("learner", "parent", "stranger"))
+    store = ConversationStore()
+    monkeypatch.setattr(conversation, "conversation_store", store)
+    monkeypatch.setattr(rate_limit, "redis_client", redis)
+    monkeypatch.setattr(redis_client, "redis_client", redis)
+    monkeypatch.setattr(cognitive_twin, "update_from_response", AsyncMock())
+    monkeypatch.setattr(conversation, "load_student_state", AsyncMock(side_effect=RuntimeError("synthetic profile unavailable")))
+    prompts = []
+    interrupted = True
+    fixture_block = {"block_type": "NARRATIVE", "title": "A saved diagram explanation", "content": "Water can change state."}
+    async def model(_system, messages):
+        prompts.append(messages)
+        yield "Water has several physical states. "
+        if interrupted:
+            raise RuntimeError("synthetic interrupted stream")
+        yield "<BLOCK>" + json.dumps(fixture_block) + "</BLOCK>"
+        yield "Notice what changes when you heat it."
+
+    monkeypatch.setattr(conversation, "_stream_llm", model)
+
+    def headers(uid):
+        return {"Authorization": f"Bearer {token(uid)}"}
+
+    def events(response):
+        assert response.status_code == 200, response.text
+        return [(lines[0][7:], json.loads(lines[1][6:]))
+                for frame in response.text.split("\n\n") if frame.strip()
+                for lines in [frame.splitlines()]]
+
+    try:
+        conn = await config.get_db_conn()
+        try:
+            for uid, role, owner in [(parent, "PARENT", None), (learner, "STUDENT", parent), (stranger, "STUDENT", None)]:
+                await conn.execute(
+                    'INSERT INTO "User"(id,name,email,role,"parentId") VALUES ($1,$1,$2,$3,$4)',
+                    uid, f"{uid}@example.test", role, owner,
+                )
+        finally:
+            await conn.close()
+        await store.connect()
+        old_ids = await store.save_interaction(learner, "Old question", "Old answer")
+        key = "question-" + stem
+        body = {"student_id": learner, "message": "How does water change?", "submission_key": key,
+                "grade_level": "6", "conversation_history": [{"role": "adeline", "content": "UNTRUSTED_BROWSER_HISTORY"}]}
+        endpoint = "/brain/conversation/stream"
+        history = f"/brain/conversation/history/{learner}"
+        async with AsyncClient(transport=ASGITransport(app=production_app), base_url="http://test") as device:
+            assert (await device.post(endpoint, json=body)).status_code == 401
+            assert (await device.post(endpoint, headers=headers(parent), json=body)).status_code == 403
+            assert (await device.post(endpoint, headers=headers(stranger), json=body)).status_code == 403
+            failed = events(await device.post(endpoint, headers=headers(learner), json=body))
+            assert failed[0][0] == "accepted" and failed[-1][0] == "error"
+            assert not any(name == "done" for name, _ in failed)
+            pending = checked(await device.get(history, headers=headers(learner)))["messages"]
+            assert [m["id"] for m in pending[:2]] == list(map(str, old_ids))
+            assert pending[-1]["content"] == body["message"] and pending[-1]["pending"] is True
+            assert pending[-1]["submission_key"] == key
+            assert pending[-1]["id"] == failed[0][1]["question_id"]
+            assert prompts[-1] == [{"role": "user", "content": "Old question"},
+                                   {"role": "assistant", "content": "Old answer"},
+                                   {"role": "user", "content": body["message"]}]
+            assert (await device.get(history, headers=headers(stranger))).status_code == 403
+
+        interrupted = False
+        async with AsyncClient(transport=ASGITransport(app=production_app), base_url="http://test") as reopened:
+            recovered = events(await reopened.post(endpoint, headers=headers(learner), json=body))
+            assert recovered[0][1] == failed[0][1]
+            assert recovered[-1][0] == "done" and recovered[-1][1]["saved"] is True
+            assert any(name == "block" and data == fixture_block for name, data in recovered)
+            completed = checked(await reopened.get(history, headers=headers(learner)))["messages"]
+            assert len(completed) == 4 and completed[-2]["pending"] is False
+            assert completed[-2]["id"] == pending[-1]["id"]
+            assert completed[-1]["id"] == recovered[-1][1]["answer_id"]
+            assert completed[-1]["segments"] == [
+                {"type": "text", "content": "Water has several physical states. "},
+                {"type": "block", "data": fixture_block},
+                {"type": "text", "content": "Notice what changes when you heat it."},
+            ]
+            calls = len(prompts)
+            replay = events(await reopened.post(endpoint, headers=headers(learner), json=body))
+            assert replay[0][1] == recovered[0][1] and replay[-1] == recovered[-1]
+            assert len(prompts) == calls
+            assert checked(await reopened.get(history, headers=headers(parent)))["messages"] == completed
+            assert (await reopened.post(endpoint, headers=headers(learner),
+                                        json={**body, "message": "Different question"})).status_code == 409
+            one = checked(await reopened.get(history, headers=headers(learner), params={"limit": 1}))
+            older = checked(await reopened.get(history, headers=headers(learner),
+                                               params={"limit": 1, "before": one["messages"][0]["id"]}))
+            assert older["messages"][0]["pending"] is False
+
+            # One attempt owns the same key even under simultaneous requests.
+            other_key = "concurrent-" + stem
+            reservations = await asyncio.gather(*[
+                store.reserve_turn(learner, other_key, "Concurrent question", {"grade_level": "6"}) for _ in range(2)
+            ])
+            assert sorted(r["status"] for r in reservations) == ["busy", "reserved"]
+            first = next(r for r in reservations if r["status"] == "reserved")
+            assert (await reopened.post(endpoint, headers=headers(learner),
+                                        json={**body, "submission_key": other_key, "message": "Concurrent question"})).status_code == 409
+            # Simulate a terminated worker and prove a stale lease cannot seal.
+            conn = await config.get_db_conn()
+            try:
+                await conn.execute("UPDATE conversation_messages SET turn_lease_until=NOW()-INTERVAL '1 second' "
+                                   "WHERE student_id=$1 AND submission_key=$2 AND role='USER'", learner, other_key)
+            finally:
+                await conn.close()
+            second = await store.reserve_turn(learner, other_key, "Concurrent question", {"grade_level": "9"})
+            assert second["status"] == "reserved" and second["request"] == {"grade_level": "6"}
+            assert second["question_id"] == first["question_id"]
+            assert await store.finish_turn(learner, other_key, first["lease"], "Stale", [],
+                                           zpd_zone="IN_ZPD", mastery_band="DEVELOPING", track="CREATION_SCIENCE") is None
+            assert await store.finish_turn(learner, other_key, second["lease"], "Canonical",
+                                           [{"type": "text", "content": "Canonical"}],
+                                           zpd_zone="IN_ZPD", mastery_band="DEVELOPING", track="CREATION_SCIENCE")
+            assert (await store.reserve_turn(learner, other_key, "Concurrent question", {}))["status"] == "complete"
+            isolated = await store.reserve_turn(stranger, other_key, "Another student's question", {})
+            assert isolated["status"] == "reserved" and isolated["question_id"] != second["question_id"]
+    finally:
+        if store._engine:
+            await store._engine.dispose()
+        await config.close_db_pool()
+        await redis.aclose()

@@ -13,4 +13,21 @@ describe('conversation transport', () => {
     for await (const event of streamConversation({ studentId: 's', message: 'What is matter?', gradeLevel: '8', history: [] })) events.push(event);
     expect(events).toEqual([{ type: 'text', delta: 'Matter has mass.' }, { type: 'done' }]);
   });
+  it('sends the stable key and delivers durable acceptance and answer ids', async () => {
+    const key = 'question-key-123';
+    const fetcher = vi.fn().mockResolvedValue(new Response(
+      'event: accepted\ndata: {"submission_key":"question-key-123","question_id":"41"}\n\n' +
+      'event: done\ndata: {"saved":true,"answer_id":"42"}\n\n',
+    ));
+    vi.stubGlobal('fetch', fetcher);
+    const result = [];
+    for await (const event of streamConversation({ studentId: 's', message: 'What is matter?', gradeLevel: '8',
+      history: [], submissionKey: key })) result.push(event);
+    expect(JSON.parse(fetcher.mock.calls[0][1].body).submission_key).toBe(key);
+    expect(result).toEqual([
+      { type: 'accepted', submissionKey: key, questionId: '41' },
+      { type: 'done', saved: true, answerId: '42' },
+    ]);
+  });
+
 });

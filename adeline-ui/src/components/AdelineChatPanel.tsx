@@ -46,6 +46,9 @@ interface Message {
   rich?: RichContent;
   segments?: MessageSegment[];
   streaming?: boolean;
+  submissionKey?: string;
+  pending?: boolean;
+  confirmed?: boolean;
 }
 interface LessonContext {
   topic: string;
@@ -380,6 +383,9 @@ function AdelineChatPanelInner({
   const [messages, setMessages] = useState<Message[]>([WELCOME_MSG]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const sendGuard = useRef(false);
+  const streamController = useRef<AbortController | null>(null);
+  useEffect(() => () => streamController.current?.abort(), []);
   const [conversationHistory, setConversationHistory] = useState<ConversationMessage[]>([]);
   const [historyReady, setHistoryReady] = useState(Boolean(spacePlanItemId));
   const [historyLoading, setHistoryLoading] = useState(!spacePlanItemId);
@@ -484,6 +490,9 @@ function AdelineChatPanelInner({
       const page = await getConversationHistory(studentId, before);
       const restored: Message[] = page.messages.map(message => ({
         id: `saved-${message.id}`, role: message.role, content: message.content,
+        submissionKey: message.submission_key ?? undefined,
+        pending: message.pending === true, confirmed: true,
+        segments: message.segments ?? undefined,
       }));
       const context = page.messages.map(({ role, content }) => ({ role, content }));
       if (before) {
@@ -587,15 +596,25 @@ function AdelineChatPanelInner({
     ]);
   }, []);
 
-  const handleSend = useCallback(async (suggestedText?: string) => {
+  const handleSend = useCallback(async (suggestedText?: string, retryKey?: string) => {
     const text = (suggestedText ?? input).trim();
-    if (!text || isLoading || (!spacePlanItemId && (!historyReady || historyLoading))) return;
-    setHistoryWarning("");
-    setInput("");
-    setSuggestedReplies([]);
-    addMessage({ role: "user", content: text.startsWith('Lab notebook submission:\n') ? 'I’m submitting my lab notebook for review.' : text });
-    setIsLoading(true);
+    if (!text || sendGuard.current || isLoading || (!spacePlanItemId && (!historyReady || historyLoading))) return;
     const startsTeachingRequest = isExplicitLearningRequest(text);
+    const isGeneralChat = !spacePlanItemId && (!!retryKey || (!activeLessonContext && !PROJECT_LIST_RE.test(text)
+      && (startsTeachingRequest || !(pendingActivity || isCompletedActivityReport(text)))));
+    const submissionKey = isGeneralChat ? retryKey ?? crypto.randomUUID() : undefined;
+    sendGuard.current = true;
+    setHistoryWarning("");
+    if (!retryKey) setInput("");
+    setSuggestedReplies([]);
+    if (retryKey) {
+      // Keep the original learner bubble and replace only its transient failed answer.
+      setMessages(prev => prev.filter(m => !(m.role === "adeline" && m.submissionKey === retryKey)));
+    } else {
+      addMessage({ role: "user", content: text.startsWith('Lab notebook submission:\n') ? 'I’m submitting my lab notebook for review.' : text,
+        submissionKey, pending: !!submissionKey, confirmed: false });
+    }
+    setIsLoading(true);
 
     try {
       if (spacePlanItemId) {
@@ -658,7 +677,7 @@ function AdelineChatPanelInner({
             detail: { planItemId: spacePlanItemId, state: nextState },
           }));
         }
-      } else if (activeLessonContext) {
+      } else if (!retryKey && activeLessonContext) {
         // Scaffold: student is responding to an active lesson
         const result: ScaffoldResponse = await scaffold({
           student_id: studentId,
@@ -673,7 +692,7 @@ function AdelineChatPanelInner({
           zpd_zone: result.zpd_zone,
         });
         setSuggestedReplies(result.suggested_replies?.length ? result.suggested_replies : heuristicSuggestedReplies(result.adeline_response));
-      } else if (PROJECT_LIST_RE.test(text)) {
+      } else if (!retryKey && PROJECT_LIST_RE.test(text)) {
         // Project catalog intent
         addMessage({ role: "adeline", content: "Let me pull up the project catalog for you…" });
         const { projects } = await listProjects({}, "STUDENT");
@@ -682,7 +701,7 @@ function AdelineChatPanelInner({
           content: "",
           rich: { type: "projectList", projects },
         });
-      } else if (!startsTeachingRequest && (pendingActivity || isCompletedActivityReport(text))) {
+      } else if (!retryKey && !startsTeachingRequest && (pendingActivity || isCompletedActivityReport(text))) {
         // Life-to-learning: recognize educational value immediately. Duration is
         // irrelevant to credit; follow-up answers can demonstrate the concepts.
         try {
@@ -710,12 +729,17 @@ function AdelineChatPanelInner({
         // Context such as "I read that ..." belongs to the teaching conversation.
         if (startsTeachingRequest) setPendingActivity(null);
         const streamingId = `${Date.now()}-${Math.random()}`;
+        const controller = new AbortController();
+        streamController.current = controller;
         setMessages((prev) => [
           ...prev,
-          { id: streamingId, role: "adeline", content: "", segments: [], streaming: true },
+          { id: streamingId, role: "adeline", content: "", segments: [], streaming: true, submissionKey },
         ]);
 
         let textBuffer = "";
+        let completed = false;
+        let accepted = !!retryKey && messages.some(m => m.submissionKey === retryKey && m.confirmed);
+        let answerId: string | undefined;
 
         try {
           for await (const event of streamConversation({
@@ -723,8 +747,15 @@ function AdelineChatPanelInner({
             message: text,
             gradeLevel,
             history: conversationHistory,
+            submissionKey,
+            signal: controller.signal,
           })) {
-            if (event.type === "text") {
+            if (event.type === "accepted") {
+              if (event.submissionKey !== submissionKey) throw new Error("Mismatched conversation key");
+              accepted = true;
+              setMessages(prev => prev.map(m => m.role === "user" && m.submissionKey === submissionKey
+                ? { ...m, id: `saved-${event.questionId}`, confirmed: true } : m));
+            } else if (event.type === "text") {
               textBuffer += event.delta;
               setMessages((prev) =>
                 prev.map((m) => {
@@ -756,6 +787,8 @@ function AdelineChatPanelInner({
                 prev.map((m) => m.id === streamingId ? { ...m, zpd_zone: event.zone } : m)
               );
             } else if (event.type === "done") {
+              completed = event.saved === true;
+              answerId = event.answerId;
               if (event.saved === false) {
                 setHistoryWarning("Adeline answered, but the conversation could not be saved. Keep this page open if you need the answer.");
               }
@@ -783,13 +816,20 @@ function AdelineChatPanelInner({
           );
         }
 
+        if (streamController.current === controller) streamController.current = null;
+        if (!completed) {
+          setHistoryWarning(previous => previous || (accepted
+            ? "Your question is saved. You can retry it here or on another device."
+            : "Could not confirm your question was saved. Retry before leaving this page."));
+        }
         setMessages((prev) => prev.map((m) => m.id === streamingId ? {
-          ...m, streaming: false,
+          ...m, id: completed && answerId ? `saved-${answerId}` : m.id, streaming: false,
           ...(m.streaming && !m.content && !m.segments?.length ? {
             content: "Adeline’s connection ended before an answer arrived. Please try again.", segments: undefined,
           } : {}),
-        } : m));
-        setConversationHistory((prev) => [
+        } : m.role === "user" && m.submissionKey === submissionKey
+          ? { ...m, pending: !completed, confirmed: accepted || completed } : m));
+        if (completed) setConversationHistory((prev) => [
           ...prev,
           { role: "user", content: text },
           { role: "adeline", content: textBuffer },
@@ -801,9 +841,18 @@ function AdelineChatPanelInner({
         content: "I could not reach the service just now. Your message is still here—please try once more.",
       });
     } finally {
+      sendGuard.current = false;
       setIsLoading(false);
     }
-  }, [input, isLoading, activeLessonContext, studentId, gradeLevel, addMessage, conversationHistory, pendingActivity, spacePlanItemId, spaceState, historyReady, historyLoading]);
+  }, [input, isLoading, activeLessonContext, studentId, gradeLevel, addMessage, conversationHistory, pendingActivity, spacePlanItemId, spaceState, historyReady, historyLoading, messages]);
+
+  // A question not yet acknowledged by the server cannot be recovered on a second device.
+  useEffect(() => {
+    if (!messages.some(m => m.role === "user" && m.pending && !m.confirmed)) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [messages]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -937,6 +986,12 @@ function AdelineChatPanelInner({
                     </p>
                   )}
 
+                  {msg.role === "user" && msg.pending && msg.submissionKey && !isLoading && (
+                    <button type="button" disabled={historyLoading} className="block text-xs font-bold underline underline-offset-4"
+                      onClick={() => void handleSend(msg.content, msg.submissionKey)}>
+                      {msg.confirmed ? "Retry unanswered question" : "Retry saving this question"}
+                    </button>
+                  )}
                   {/* Rich content */}
                   {msg.rich?.type === "projectList" && (
                     <ProjectCatalog
