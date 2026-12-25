@@ -1421,3 +1421,107 @@ async def test_learner_chat_question_reservation_retry_and_exact_display(monkeyp
             await store._engine.dispose()
         await config.close_db_pool()
         await redis.aclose()
+
+
+@pytest.mark.asyncio
+async def test_opportunity_private_drafts_recover_without_submitting_or_overwriting(monkeypatch):
+    """Two independently authenticated devices and two roles on disposable Postgres."""
+    from app.api import opportunities as scout
+
+    redis = disposable_redis()
+    stem = uuid4().hex
+    parent, learner, other = (f"draft-{role}-{stem}" for role in ("parent", "learner", "other"))
+    monkeypatch.setattr(scout, "_ready", False)
+    monkeypatch.setattr(rate_limit, "redis_client", redis)
+    monkeypatch.setattr(redis_client, "redis_client", redis)
+    base = "/brain/api/opportunities/board"
+    item = scout._fallbacks("Oklahoma", 8)[0]
+    try:
+        conn = await config.get_db_conn()
+        try:
+            for uid, role, owner in [(parent, "PARENT", None), (learner, "STUDENT", parent),
+                                     (other, "PARENT", None)]:
+                await conn.execute(
+                    'INSERT INTO "User"(id,name,email,role,"parentId","gradeLevel") VALUES ($1,$1,$2,$3,$4,$5)',
+                    uid, f"{uid}@example.test", role, owner, "8",
+                )
+        finally:
+            await conn.close()
+        def device(uid):
+            return AsyncClient(transport=ASGITransport(app=production_app), base_url="http://test",
+                               cookies={"auth_token": token(uid)})
+
+        async with device(learner) as first, device(learner) as second, device(parent) as family, device(other) as stranger:
+            original = checked(await first.post(base, json={"owner": learner, "item": item}))["plan"]
+            # Temporarily incomplete eligibility and exact raw line breaks are
+            # valid for a private draft but not for an official application.
+            fields = {"stage": "Preparing", "min_grade": 10, "max_grade": 8, "decision": "Eligible",
+                      "skills": "  Prepare portfolio\n\n  Ask for a reference\n",
+                      "project": True, "evidence": "Unsubmitted independent student notes."}
+            body = {"owner": learner, "link": item["url"], "revision": 0, "base_revision": 1, "fields": fields}
+            assert (await stranger.post(base + "/draft", json=body)).status_code == 403
+            assert (await first.post(base + "/draft", json=body, params={"expected_account": other})).status_code == 403
+            response = await first.post(base + "/draft", json=body)
+            assert "no-store" in response.headers["cache-control"]
+            saved = checked(response)
+            assert saved["revision"] == 1 and saved["fields"]["skills"] == fields["skills"]
+            assert saved["fields"]["decision"] == "Unchecked" and saved["fields"]["evidence"] == fields["evidence"]
+            assert checked(await second.post(base + "/draft", json=body)) == saved
+            profile = checked(await second.get(base))[0]
+            assert profile["drafts"] == [saved] and profile["plans"] == [original]
+            assert checked(await family.get(base))[0]["drafts"] == []
+            assert checked(await stranger.get(base)) == []
+
+            # Simultaneous revisions: the first writer wins, not last arrival.
+            edits = [{**body, "revision": 1, "fields": {**fields, "skills": f"Version {i}"}} for i in range(2)]
+            outcomes = await asyncio.gather(first.post(base + "/draft", json=edits[0]),
+                                            second.post(base + "/draft", json=edits[1]))
+            assert sorted(r.status_code for r in outcomes) == [200, 409]
+            winner = checked(next(r for r in outcomes if r.is_success))
+            assert winner["revision"] == 2
+            assert checked(await second.get(base))[0]["drafts"] == [winner]
+            assert (await first.post(base, json={**original, "draft_revision": 1})).status_code == 409
+
+            parent_draft = checked(await family.post(base + "/draft", json={**body, "fields": {
+                **fields, "rules": "Still checking requirements", "evidence": "Cannot author learner evidence."}}))
+            assert parent_draft["fields"]["evidence"] == "" and parent_draft["fields"]["decision"] == "Eligible"
+            official = checked(await family.get(base))[0]["plans"][0]
+            assert official == original and official["decision"] == "Unchecked" and not official["project"]
+            committed = checked(await family.post(base, json={**original, "rules": "Official rules allow grade 8.",
+                "decision": "Eligible", "min_grade": 8, "draft_revision": parent_draft["revision"]}))
+            approved = committed["plan"]
+            assert approved["revision"] == 2 and approved["decision"] == "Eligible"
+            assert committed["draft"]["fields"] is None and committed["draft"]["revision"] == 2
+            assert checked(await second.get(base))[0]["drafts"] == [winner]
+            # A stale official base cannot be overwritten even with the current draft revision.
+            assert (await second.post(base, json={**approved, "draft_revision": 2})).status_code == 409
+
+            # Explicitly reviewing against base 2 allows a new draft version, not a submission.
+            rebased = checked(await second.post(base + "/draft", json={**body, "revision": 2, "base_revision": 2,
+                "fields": {**fields, "min_grade": 7, "max_grade": 9}}))
+            assert rebased["revision"] == 3
+            assert checked(await family.get(base))[0]["plans"] == [approved]
+            deleted = checked(await family.post(base, json={**approved, "action":"remove", "draft_revision": 2}))
+            assert deleted["removed"] and checked(await family.get(base))[0]["plans"] == []
+            reopened = checked(await first.get(base))[0]
+            assert reopened["plans"] == [] and reopened["drafts"] == [rebased]
+            assert reopened["drafts"][0]["item"] == original["item"]
+
+            # Recreate with explicit acknowledgement; stale draft replay cannot revive cleared notes.
+            restored = checked(await first.post(base, json={**original, "revision": 0, "draft_revision": 3,
+                "requirements": ["Prepare portfolio"], "project": True, "evidence": fields["evidence"]}))
+            assert restored["plan"]["revision"] == 4 and restored["draft"]["revision"] == 4
+            assert restored["draft"]["fields"] is None and "assessment" not in restored["plan"]
+            assert (await second.post(base + "/draft", json={**body, "revision": 2, "base_revision": 2})).status_code == 409
+            assert checked(await second.get(base))[0]["plans"] == [restored["plan"]]
+            # Parent link revocation blocks any later board/draft access.
+            conn = await config.get_db_conn()
+            try:
+                await conn.execute('UPDATE "User" SET "parentId"=$2 WHERE id=$1', learner, other)
+            finally:
+                await conn.close()
+            assert checked(await family.get(base)) == []
+            assert (await family.post(base + "/draft", json={**body, "revision": 2})).status_code == 403
+    finally:
+        await config.close_db_pool()
+        await redis.aclose()
