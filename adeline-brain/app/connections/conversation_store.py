@@ -10,11 +10,14 @@ Tables:
   conversation_messages — one row per message (student or assistant)
   conversation_sessions — groups messages into sessions (optional)
 """
+import json
 import logging
+from uuid import uuid4
 from datetime import datetime, timezone
 from typing import Optional, Literal
 
-from sqlalchemy import text, Column, String, Integer, Text, DateTime
+from sqlalchemy import text, Column, String, Integer, Text, DateTime, Index
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.pool import NullPool
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase
@@ -43,12 +46,23 @@ class ConversationMessage(ConversationBase):
     # Metadata
     lesson_id     = Column(String, nullable=True)   # Context: which lesson was active
     track         = Column(String, nullable=True)   # Context: which track
+    # Nullable for legacy messages. New turns share an account-scoped key.
+    submission_key = Column(Text, nullable=True)
+    turn_request = Column(JSONB, nullable=True)
+    turn_lease = Column(Text, nullable=True)
+    turn_lease_until = Column(DateTime(timezone=True), nullable=True)
+    display_segments = Column(JSONB, nullable=True)
     created_at    = Column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
         nullable=False,
         index=True,
     )
+
+
+Index('conversation_messages_submission_role_idx', ConversationMessage.student_id,
+      ConversationMessage.submission_key, ConversationMessage.role, unique=True,
+      postgresql_where=ConversationMessage.submission_key.is_not(None))
 
 
 class ConversationStore:
@@ -85,6 +99,9 @@ class ConversationStore:
                 )
                 async with self._engine.begin() as conn:
                     await conn.run_sync(ConversationBase.metadata.create_all)
+                    # Verify that an existing database has the additive migration.
+                    await conn.execute(text('SELECT submission_key, turn_request, turn_lease, '
+                                            'turn_lease_until, display_segments FROM conversation_messages LIMIT 0'))
                     await conn.execute(text(
                         "CREATE INDEX IF NOT EXISTS conversation_messages_student_created_idx "
                         "ON conversation_messages(student_id, created_at DESC)"
@@ -180,6 +197,93 @@ class ConversationStore:
         logger.info(f"[ConversationStore] Saved interaction for {student_id}: user#{user_id}, assistant#{assistant_id}")
         return (user_id, assistant_id)
 
+
+    async def reserve_turn(self, student_id: str, key: str, question: str, request: dict) -> dict:
+        """Commit a question before generation; issue one expiring attempt lease."""
+        lease = str(uuid4())
+        async with self._session_factory() as session, session.begin():
+            values = {"student": student_id, "key": key, "question": question,
+                      "request": json.dumps(request), "lease": lease}
+            inserted = await session.execute(text("""
+                INSERT INTO conversation_messages
+                    (student_id, role, content, submission_key, turn_request, created_at)
+                VALUES (:student, 'USER', :question, :key, CAST(:request AS JSONB), NOW())
+                ON CONFLICT (student_id, submission_key, role) WHERE submission_key IS NOT NULL DO NOTHING
+                RETURNING id
+            """), values)
+            created = inserted.scalar_one_or_none() is not None
+            result = await session.execute(text("""
+                SELECT id, content, turn_request,
+                       COALESCE(turn_lease_until > NOW(), FALSE) AS busy
+                FROM conversation_messages
+                WHERE student_id = :student AND submission_key = :key AND role = 'USER'
+                FOR UPDATE
+            """), values)
+            user = result.mappings().one()
+            if user["content"] != question:
+                return {"status": "conflict"}
+            result = await session.execute(text("""
+                SELECT id, content, display_segments FROM conversation_messages
+                WHERE student_id = :student AND submission_key = :key AND role = 'ASSISTANT'
+            """), values)
+            answer = result.mappings().one_or_none()
+            common = {"question_id": user["id"], "request": user["turn_request"], "created": created}
+            if answer:
+                return {**common, "status": "complete", "answer_id": answer["id"],
+                        "content": answer["content"], "segments": answer["display_segments"]}
+            if user["busy"]:
+                return {**common, "status": "busy"}
+            await session.execute(text("""
+                UPDATE conversation_messages
+                SET turn_lease = :lease, turn_lease_until = NOW() + INTERVAL '5 minutes'
+                WHERE id = :id AND student_id = :student AND role = 'USER'
+            """), {**values, "id": user["id"]})
+            return {**common, "status": "reserved", "lease": lease}
+
+    async def finish_turn(self, student_id: str, key: str, lease: str, content: str, segments: list[dict],
+                          *, zpd_zone: str, mastery_band: str, track: str) -> int | None:
+        """Persist exactly one answer; expired/replaced leases cannot write."""
+        encoded = json.dumps(segments, ensure_ascii=False)
+        if len(encoded.encode("utf-8")) > 512_000:
+            raise ValueError("Conversation display exceeds persistence limit")
+        values = {"student": student_id, "key": key, "lease": lease,
+                  "content": content, "segments": encoded, "zone": zpd_zone,
+                  "band": mastery_band, "track": track}
+        async with self._session_factory() as session, session.begin():
+            result = await session.execute(text("""
+                SELECT id FROM conversation_messages
+                WHERE student_id = :student AND submission_key = :key AND role = 'USER'
+                  AND turn_lease = :lease AND turn_lease_until > NOW()
+                FOR UPDATE
+            """), values)
+            user_id = result.scalar_one_or_none()
+            if user_id is None:
+                return None
+            result = await session.execute(text("""
+                INSERT INTO conversation_messages
+                    (student_id, role, content, submission_key, display_segments,
+                     zpd_zone, mastery_band, track, created_at)
+                VALUES (:student, 'ASSISTANT', :content, :key, CAST(:segments AS JSONB),
+                        :zone, :band, :track, NOW())
+                RETURNING id
+            """), values)
+            answer_id = result.scalar_one()
+            await session.execute(text("""
+                UPDATE conversation_messages SET turn_lease = NULL, turn_lease_until = NULL,
+                    zpd_zone = :zone, mastery_band = :band, track = :track
+                WHERE id = :id AND student_id = :student
+            """), {**values, "id": user_id})
+            return answer_id
+
+    async def release_turn(self, student_id: str, key: str, lease: str) -> None:
+        """Release only this attempt's lease, leaving the accepted question intact."""
+        async with self._session_factory() as session, session.begin():
+            await session.execute(text("""
+                UPDATE conversation_messages SET turn_lease = NULL, turn_lease_until = NULL
+                WHERE student_id = :student AND submission_key = :key
+                  AND role = 'USER' AND turn_lease = :lease
+            """), {"student": student_id, "key": key, "lease": lease})
+
     async def get_recent_history(
         self,
         student_id: str,
@@ -195,11 +299,16 @@ class ConversationStore:
             if session_id:
                 result = await session.execute(
                     text("""
-                        SELECT id, role, content, zpd_zone, mastery_band, lesson_id, track, created_at
-                        FROM conversation_messages
-                        WHERE student_id = :student_id AND session_id = :session_id
-                          AND (CAST(:before_id AS INTEGER) IS NULL OR id < :before_id)
-                        ORDER BY id DESC
+                        SELECT m.id, m.role, m.content, m.zpd_zone, m.mastery_band, m.lesson_id, m.track, m.created_at,
+                               m.submission_key, m.display_segments,
+                               (m.role = 'USER' AND m.submission_key IS NOT NULL AND NOT EXISTS (
+                                   SELECT 1 FROM conversation_messages a WHERE a.student_id = m.student_id
+                                   AND a.submission_key = m.submission_key AND a.role = 'ASSISTANT'
+                               )) AS pending
+                        FROM conversation_messages m
+                        WHERE m.student_id = :student_id AND m.session_id = :session_id
+                          AND (CAST(:before_id AS INTEGER) IS NULL OR m.id < :before_id)
+                        ORDER BY m.id DESC
                         LIMIT :limit
                     """),
                     {"student_id": student_id, "session_id": session_id, "limit": limit, "before_id": before_id},
@@ -207,11 +316,16 @@ class ConversationStore:
             else:
                 result = await session.execute(
                     text("""
-                        SELECT id, role, content, zpd_zone, mastery_band, lesson_id, track, created_at
-                        FROM conversation_messages
-                        WHERE student_id = :student_id
-                          AND (CAST(:before_id AS INTEGER) IS NULL OR id < :before_id)
-                        ORDER BY id DESC
+                        SELECT m.id, m.role, m.content, m.zpd_zone, m.mastery_band, m.lesson_id, m.track, m.created_at,
+                               m.submission_key, m.display_segments,
+                               (m.role = 'USER' AND m.submission_key IS NOT NULL AND NOT EXISTS (
+                                   SELECT 1 FROM conversation_messages a WHERE a.student_id = m.student_id
+                                   AND a.submission_key = m.submission_key AND a.role = 'ASSISTANT'
+                               )) AS pending
+                        FROM conversation_messages m
+                        WHERE m.student_id = :student_id
+                          AND (CAST(:before_id AS INTEGER) IS NULL OR m.id < :before_id)
+                        ORDER BY m.id DESC
                         LIMIT :limit
                     """),
                     {"student_id": student_id, "limit": limit, "before_id": before_id},
@@ -229,6 +343,9 @@ class ConversationStore:
                 "lesson_id": row["lesson_id"],
                 "track": row["track"],
                 "created_at": row["created_at"].isoformat() if row["created_at"] else None,
+                "submission_key": row["submission_key"],
+                "segments": row["display_segments"],
+                "pending": row["pending"],
             }
             for row in reversed(rows)
         ]
