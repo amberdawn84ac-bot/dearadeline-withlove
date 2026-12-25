@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect, useCallback } from "react";
 import { Sparkles, Send, Loader2 } from "lucide-react";
-import { scaffold, listProjects, getProject, reportActivity, streamConversation, uploadActivityEvidence, uploadSpaceProjectPhoto } from "@/lib/brain-client";
+import { scaffold, listProjects, getProject, reportActivity, streamConversation, getConversationHistory, uploadActivityEvidence, uploadSpaceProjectPhoto } from "@/lib/brain-client";
 import type {
   Track, ScaffoldResponse,
   ProjectSummary, ProjectDetail, ActivityReportResponse,
@@ -363,7 +363,12 @@ function ConversationBlockCard({ block, onReflect, onLogSubmit, logFields }: {
 
 // ── AdelineChatPanel ───────────────────────────────────────────────────────────
 
-export function AdelineChatPanel({
+export function AdelineChatPanel(props: AdelineChatPanelProps) {
+  // Never reuse state or late async responses across learner identities/spaces.
+  return <AdelineChatPanelInner key={`${props.studentId}:${props.spacePlanItemId ?? ''}`} {...props} />;
+}
+
+function AdelineChatPanelInner({
   studentId,
   gradeLevel,
   hideHeader = false,
@@ -376,6 +381,13 @@ export function AdelineChatPanel({
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [conversationHistory, setConversationHistory] = useState<ConversationMessage[]>([]);
+  const [historyReady, setHistoryReady] = useState(Boolean(spacePlanItemId));
+  const [historyLoading, setHistoryLoading] = useState(!spacePlanItemId);
+  const [historyError, setHistoryError] = useState("");
+  const [historyWarning, setHistoryWarning] = useState("");
+  const [historyHasMore, setHistoryHasMore] = useState(false);
+  const [oldestMessageId, setOldestMessageId] = useState<string>();
+  const skipAutoScroll = useRef(false);
   const [pendingActivity, setPendingActivity] = useState<string | null>(null);
   const [pendingHighlight, setPendingHighlight] = useState<string | null>(null);
   const [activeLessonId, setActiveLessonId] = useState<string | null>(null);
@@ -457,8 +469,47 @@ export function AdelineChatPanel({
   );
 
   useEffect(() => {
+    if (skipAutoScroll.current) {
+      skipAutoScroll.current = false;
+      return;
+    }
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
+
+  const restoreHistory = useCallback(async (before?: string) => {
+    if (spacePlanItemId) return;
+    setHistoryLoading(true);
+    setHistoryError("");
+    try {
+      const page = await getConversationHistory(studentId, before);
+      const restored: Message[] = page.messages.map(message => ({
+        id: `saved-${message.id}`, role: message.role, content: message.content,
+      }));
+      const context = page.messages.map(({ role, content }) => ({ role, content }));
+      if (before) {
+        skipAutoScroll.current = true;
+        setMessages(current => {
+          const existing = new Set(current.map(message => message.id));
+          return [...restored.filter(message => !existing.has(message.id)), ...current];
+        });
+        setConversationHistory(current => [...context, ...current]);
+      } else {
+        setMessages(restored.length ? restored : [WELCOME_MSG]);
+        setConversationHistory(context);
+      }
+      setHistoryHasMore(page.has_more);
+      setOldestMessageId(page.messages[0]?.id ?? before);
+      setHistoryReady(true);
+    } catch (error) {
+      setHistoryError(error instanceof Error ? error.message : "Could not load your saved conversation.");
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, [studentId, spacePlanItemId]);
+
+  useEffect(() => {
+    if (!spacePlanItemId) void restoreHistory();
+  }, [restoreHistory, spacePlanItemId]);
 
   useEffect(() => {
     if (!spacePlanItemId) {
@@ -538,7 +589,8 @@ export function AdelineChatPanel({
 
   const handleSend = useCallback(async (suggestedText?: string) => {
     const text = (suggestedText ?? input).trim();
-    if (!text || isLoading) return;
+    if (!text || isLoading || (!spacePlanItemId && (!historyReady || historyLoading))) return;
+    setHistoryWarning("");
     setInput("");
     setSuggestedReplies([]);
     addMessage({ role: "user", content: text.startsWith('Lab notebook submission:\n') ? 'I’m submitting my lab notebook for review.' : text });
@@ -704,6 +756,9 @@ export function AdelineChatPanel({
                 prev.map((m) => m.id === streamingId ? { ...m, zpd_zone: event.zone } : m)
               );
             } else if (event.type === "done") {
+              if (event.saved === false) {
+                setHistoryWarning("Adeline answered, but the conversation could not be saved. Keep this page open if you need the answer.");
+              }
               setMessages((prev) =>
                 prev.map((m) => m.id === streamingId ? { ...m, streaming: false } : m)
               );
@@ -748,7 +803,7 @@ export function AdelineChatPanel({
     } finally {
       setIsLoading(false);
     }
-  }, [input, isLoading, activeLessonContext, studentId, gradeLevel, addMessage, conversationHistory, pendingActivity, spacePlanItemId, spaceState]);
+  }, [input, isLoading, activeLessonContext, studentId, gradeLevel, addMessage, conversationHistory, pendingActivity, spacePlanItemId, spaceState, historyReady, historyLoading]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -800,6 +855,27 @@ export function AdelineChatPanel({
 
       {/* Messages */}
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
+        {!spacePlanItemId && (
+          <>
+            {historyLoading && !historyReady && (
+              <p className="text-xs text-[#2F4731]/60">Loading your saved conversation…</p>
+            )}
+            {historyError && (
+              <div className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
+                {historyError}{' '}
+                <button type="button" className="font-bold underline"
+                  disabled={historyLoading || isLoading}
+                  onClick={() => void restoreHistory(historyReady ? oldestMessageId : undefined)}>Retry</button>
+              </div>
+            )}
+            {historyHasMore && (
+              <button type="button" className="text-xs font-bold text-[#BD6809] underline"
+                disabled={historyLoading || isLoading}
+                onClick={() => void restoreHistory(oldestMessageId)}>Load earlier messages</button>
+            )}
+            {historyWarning && <p role="alert" className="text-xs font-semibold text-red-700">{historyWarning}</p>}
+          </>
+        )}
         {spaceOpenError && (
           <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">{spaceOpenError}</p>
         )}
@@ -983,12 +1059,13 @@ export function AdelineChatPanel({
                   : "Ask Adeline or enter a topic…"
             }
             rows={2}
+            disabled={!spacePlanItemId && (!historyReady || historyLoading)}
             className="flex-1 resize-none rounded-xl px-3 py-2 text-sm text-[#2F4731] border border-[#E7DAC3] bg-white focus:outline-none focus:border-[#2F4731] transition-colors"
             style={{ lineHeight: "1.4" }}
           />
           <button
             onClick={() => void handleSend()}
-            disabled={!input.trim() || isLoading}
+            disabled={!input.trim() || isLoading || (!spacePlanItemId && (!historyReady || historyLoading))}
             className="w-9 h-9 rounded-full flex items-center justify-center transition-all disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
             style={{ background: "#BD6809", color: "#FFF" }}
           >

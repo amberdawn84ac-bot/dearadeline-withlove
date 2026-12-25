@@ -34,6 +34,7 @@ for migration in \
     20260905_add_experience_failure_count \
     20260905_replace_family_investigation_override_with_queue \
     20261003_unified_curriculum \
-    20261019_learning_loop; do
+    20261019_learning_loop \
+    20261224_parent_adeline_chat_history; do
     psql -v ON_ERROR_STOP=1 -f "prisma/migrations/$migration/migration.sql"
 done

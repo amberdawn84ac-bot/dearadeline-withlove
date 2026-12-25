@@ -1779,11 +1779,30 @@ export interface ConversationMessage {
   content: string;
 }
 
+export interface SavedConversationMessage extends ConversationMessage {
+  id: string;
+  created_at: string | null;
+}
+
+export async function getConversationHistory(studentId: string, before?: string): Promise<{
+  messages: SavedConversationMessage[];
+  has_more: boolean;
+}> {
+  const query = before ? `?before=${encodeURIComponent(before)}` : "";
+  const res = await fetch(`${BRAIN_URL}/conversation/history/${encodeURIComponent(studentId)}${query}`, {
+    headers: await getBrainHeaders(),
+    credentials: "include",
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error("Could not load your saved conversation. Please retry.");
+  return res.json();
+}
+
 export type ConversationEvent =
   | { type: "text";  delta: string }
   | { type: "block"; block_type: string; content: string; title?: string; source_url?: string; [key: string]: unknown }
   | { type: "zpd";   zone: "FRUSTRATED" | "IN_ZPD" | "BORED"; mastery_score: number; mastery_band: string }
-  | { type: "done" }
+  | { type: "done"; saved?: boolean }
   | { type: "error"; message: string }
 
 /**
@@ -1808,7 +1827,7 @@ export async function* streamConversation(params: {
       grade_level: params.gradeLevel,
       conversation_history: params.history.slice(-20).map((m) => ({
         role: m.role === "adeline" ? "assistant" : "user",
-        content: m.content,
+        content: m.content.slice(0, 4000),
       })),
     }),
   });
@@ -1844,7 +1863,7 @@ export async function* streamConversation(params: {
           if (eventName === "text")  yield { type: "text",  delta: payload.delta };
           else if (eventName === "block") yield { type: "block", ...payload };
           else if (eventName === "zpd")   yield { type: "zpd",   ...payload };
-          else if (eventName === "done")  yield { type: "done" };
+          else if (eventName === "done")  yield { type: "done", saved: payload.saved };
           else if (eventName === "error") yield { type: "error", message: payload.message };
         } catch {
           // malformed SSE data — skip

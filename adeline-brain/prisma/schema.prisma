@@ -43,6 +43,7 @@ model User {
   createdAt            DateTime          @default(now())
   updatedAt            DateTime          @updatedAt
   standardMastery      StandardMastery[]
+  parentAdelineTurns   ParentAdelineChatTurn[]
 
   @@index([townId])
   @@index([parentId])
@@ -928,4 +929,18 @@ model ClassroomAssessment {
   status String
   review Json
   createdAt DateTime @default(now())
+}
+
+model ParentAdelineChatTurn {
+  id            BigInt   @id @default(autoincrement())
+  parentId      String   @map("parent_id")
+  submissionKey String   @map("submission_key")
+  question      String
+  answer        String?
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  parent        User     @relation(fields: [parentId], references: [id], onDelete: Cascade)
+
+  @@unique([parentId, submissionKey], map: "parent_adeline_turns_parent_key")
+  @@index([parentId, id(sort: Desc)], map: "parent_adeline_turns_parent_id_idx")
+  @@map("parent_adeline_turns")
 }

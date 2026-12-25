@@ -19,7 +19,7 @@ import re
 import time
 from typing import Optional, AsyncIterator, Literal
 
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Query, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from app.connections.conversation_store import conversation_store
@@ -487,6 +487,7 @@ async def _conversation_sse(
             yield _sse("error", {"message": "I ran into a hiccup — give me a moment and try again."})
             return
 
+        persisted = False
         try:
             await conversation_store.save_interaction(
                 student_id,
@@ -496,10 +497,11 @@ async def _conversation_sse(
                 mastery_band=mastery_band.value,
                 track=tracks[0],
             )
+            persisted = True
         except Exception:
             logger.exception("[/conversation/stream] Could not persist conversation")
 
-        yield _sse("done", {})
+        yield _sse("done", {"saved": persisted})
         logger.info(
             "[/conversation/stream] timing student=%s first_event_ms=%.1f total_ms=%.1f resource_count=%d history_turns=%d",
             student_id,
@@ -512,6 +514,35 @@ async def _conversation_sse(
     except Exception as e:
         logger.exception(f"[/conversation/stream] Unhandled error: {e}")
         yield _sse("error", {"message": "I ran into a hiccup — give me a moment and try again."})
+
+
+@router.get("/history/{student_id}")
+async def conversation_history(
+    student_id: str, response: Response,
+    limit: int = Query(default=100, ge=1, le=100),
+    before: Optional[int] = Query(default=None, ge=1, le=2147483647),
+    current_user_id: str = Depends(get_current_user_id),
+):
+    """Restore only the authorized learner's saved text conversation."""
+    await verify_student_access_for_user(current_user_id, student_id)
+    response.headers["Cache-Control"] = "private, no-store, max-age=0"
+    try:
+        rows = await conversation_store.get_recent_history(
+            student_id, limit=limit + 1, before_id=before
+        )
+    except Exception:
+        logger.warning("[/conversation/history] Stored messages unavailable", exc_info=True)
+        raise HTTPException(status_code=503, detail="Could not load the saved conversation. Please retry.")
+    has_more = len(rows) > limit
+    return {
+        "messages": [
+            {"id": str(item["id"]), "role": "user" if item["role"] == "USER" else "adeline",
+             "content": item["content"], "created_at": item["created_at"]}
+            for item in rows[-limit:]
+            if item["role"] in {"USER", "ASSISTANT"}
+        ],
+        "has_more": has_more,
+    }
 
 
 @router.post("/stream")
