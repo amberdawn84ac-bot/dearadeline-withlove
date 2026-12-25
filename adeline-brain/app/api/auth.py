@@ -77,9 +77,11 @@ async def set_auth_cookie(
         logger.info(f"[Auth] Set auth cookie for user {user_id}")
         return SessionResponse(ok=True, user_id=user_id)
         
-    except Exception as e:
-        logger.error(f"[Auth] Failed to set auth cookie: {e}")
-        raise HTTPException(status_code=401, detail="Invalid token")
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("[Auth] Failed to set auth cookie")
+        raise HTTPException(status_code=503, detail="Session service temporarily unavailable.")
 
 
 @router.post("/parent/bootstrap", response_model=SessionResponse)
@@ -141,7 +143,7 @@ async def get_session_status(
     try:
         # Try Authorization header first
         if authorization:
-            user_id = get_current_user_id(authorization=authorization)
+            user_id = get_current_user_id(authorization=authorization, auth_token=request.cookies.get(COOKIE_NAME))
             return SessionResponse(ok=True, user_id=user_id)
         
         # Fall back to cookie
@@ -156,9 +158,9 @@ async def get_session_status(
         
     except HTTPException:
         raise
-    except Exception as e:
-        logger.error(f"[Auth] Session check failed: {e}")
-        raise HTTPException(status_code=401, detail="Invalid session")
+    except Exception:
+        logger.exception("[Auth] Session check failed")
+        raise HTTPException(status_code=503, detail="Session service temporarily unavailable.")
 
 
 @router.get("/dashboard")
