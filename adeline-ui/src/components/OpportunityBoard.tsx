@@ -85,7 +85,7 @@ async function request(family:boolean, accountId:string, body?:object, endpoint=
     const token = (await supabase.auth.getSession()).data.session?.access_token;
     if (token) headers.set('Authorization', 'Bearer ' + token);
   }
-  const res = await fetch(api + endpoint + '?expected_account=' + encodeURIComponent(accountId), {headers, method:body ? 'POST' : 'GET', cache:'no-store', body:body ? JSON.stringify(body) : undefined});
+  const res = await fetch(api + endpoint + '?expected_account=' + encodeURIComponent(accountId), {headers, method:body ? 'POST' : 'GET', cache:'no-store', keepalive:endpoint==='/board/draft', body:body ? JSON.stringify(body) : undefined});
   if (!res.ok) {
     const info = await res.json().catch(() => ({}));
     throw Error(typeof info.detail === 'string' ? info.detail : 'Could not sync. Check your entries, then refresh.');
@@ -148,7 +148,12 @@ function AccountBoard({ accountId, family=false, storageKey='', children }: Para
           plan=>!person.plans.some(saved=>saved.item.url===plan.item.url))||[];
         // Preserve an open editor when a second device removes its card.
         // Only retain drafts for learners still authorized in this response.
-        return {...person,plans:[...person.plans,...missing.map(plan=>({...plan,removedOnServer:true}))]};
+        const previousDrafts=previous.find(old=>old.owner===person.owner)?.drafts||[];
+        // A list request may have started before a draft write finished.
+        // Acknowledged revisions (including tombstones) must never move backward.
+        let next={...person,plans:[...person.plans,...missing.map(plan=>({...plan,removedOnServer:true}))]};
+        for(const draft of previousDrafts)next=updateDraft(next,draft);
+        return next;
       }));
       setLoaded(true);
       setLoadError(false);
@@ -306,6 +311,7 @@ function Editor({initial,person,busy,change,syncDraft,remote}:{initial:Plan;pers
   const [known,setKnown]=useState<DraftRecord|null>(remote||null);
   const [incoming,setIncoming]=useState<DraftRecord|null>(null);
   const [saving,setSaving]=useState(false);
+  const [resolving,setResolving]=useState(false);
   const [failure,setFailure]=useState<{key:string;message:string}|null>(null);
   const baseline=useRef(initial);
   const alive=useRef(false);
@@ -368,8 +374,19 @@ function Editor({initial,person,busy,change,syncDraft,remote}:{initial:Plan;pers
   useEffect(()=>{
     if(!pending&&!saving&&!incoming)return;
     const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue='';};
+    const navigate=(event:MouseEvent)=>{
+      if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+      const anchor=event.target instanceof Element?event.target.closest('a[href]'):null;
+      if(!(anchor instanceof HTMLAnchorElement)||anchor.target==='_blank'||anchor.hasAttribute('download'))return;
+      const destination=new URL(anchor.href,window.location.href);
+      if(destination.origin===window.location.origin&&destination.pathname!==window.location.pathname
+          &&!window.confirm('Your draft has not been confirmed. Leave this page anyway?')){
+        event.preventDefault();event.stopPropagation();
+      }
+    };
     window.addEventListener('beforeunload',warn);
-    return ()=>window.removeEventListener('beforeunload',warn);
+    document.addEventListener('click',navigate,true);
+    return ()=>{window.removeEventListener('beforeunload',warn);document.removeEventListener('click',navigate,true);};
   },[pending,saving,incoming]);
   const useOther=()=>{
     if(!incoming)return;
@@ -378,18 +395,27 @@ function Editor({initial,person,busy,change,syncDraft,remote}:{initial:Plan;pers
   const keepMine=async()=>{
     if(!incoming)return;
     if(!window.confirm('Replace the other device’s private draft with these notes? The official application will not change.'))return;
-    const result=await write(fields,p.revision,incoming.revision);
-    if(result)setIncoming(null);
+    setResolving(true);
+    try {
+      const result=await write(fields,p.revision,incoming.revision);
+      if(result)setIncoming(null);
+    } finally {if(alive.current)setResolving(false);}
   };
   const discard=async()=>{
     if(!window.confirm('Discard your private draft and load the official application?'))return;
-    const result=await write(null,known?.base_revision||p.revision,known?.revision||0);
-    if(result){reset(initial);setIncoming(null);if(initial.removedOnServer)void change(initial,'dismiss');}
+    setResolving(true);
+    try {
+      const result=await write(null,known?.base_revision||p.revision,known?.revision||0);
+      if(result){reset(initial);setIncoming(null);if(initial.removedOnServer)void change(initial,'dismiss');}
+    } finally {if(alive.current)setResolving(false);}
   };
   const rebase=async()=>{
     if(!window.confirm('Keep your draft instead of the latest saved field values? Review all fields before officially saving.'))return;
-    const result=await write(fields,initial.revision,known?.revision||0);
-    if(result){reset(initial,result);}
+    setResolving(true);
+    try {
+      const result=await write(fields,initial.revision,known?.revision||0);
+      if(result){reset(initial,result);}
+    } finally {if(alive.current)setResolving(false);}
   };
   const save=async(action='save',recreate=false)=>{
     if(pending||saving||incoming||writing.current)return;
@@ -406,10 +432,11 @@ function Editor({initial,person,busy,change,syncDraft,remote}:{initial:Plan;pers
     <summary className="cursor-pointer"><strong>{person.name} · {initial.item.title}</strong>
       <span className="mt-1 block">{initial.stage} · {countdown(initial)} · {initial.decision==='Unchecked'?'Needs review':'Parent review · '+initial.decision+' '+initial.reviewed}</span>
     </summary>
-    <fieldset disabled={busy} className="mt-3 min-w-0 space-y-3">
+    <fieldset disabled={busy||resolving} className="mt-3 min-w-0 space-y-3">
       <p role="status">{saving?'Saving private draft…':incoming?'Two devices have different draft changes.':
         pending?'Draft not yet confirmed. Keep this page open.':known?.fields?'Private draft saved to your account. Not submitted.':'No unsaved changes.'}</p>
-      {failure&&<p role="alert">{failure.message} <button className={button} type="button" disabled={saving||!!incoming} onClick={()=>setFailure(null)}>Retry draft save</button></p>}
+      {failure&&<p role="alert">{failure.message} {pending&&!incoming&&<button className={button} type="button" disabled={saving} onClick={()=>setFailure(null)}>Retry draft save</button>}</p>}
+      {pending&&!incoming&&!saving&&<button type="button" className={button} onClick={()=>void write(desired,p.revision,known?.revision||0)}>Save private draft now</button>}
       {incoming&&<div role="alert" className="rounded-xl border border-[#c9af79] bg-[#fff4df] p-3">
         Another device changed your private draft. Your notes are still here.
         <details className="my-2"><summary>View other device’s draft</summary>
