@@ -36,6 +36,7 @@ export function StudentProvider({ children }: { children: ReactNode }) {
   const [parent, setParent] = useState<ParentProfile | null>(null);
   const [sessionError, setSessionError] = useState(false);
   const attempt = useRef(0);
+  const activeParent = useRef<string | null>(null);
   const [student, setStudent] = useState<StudentProfile | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -43,6 +44,7 @@ export function StudentProvider({ children }: { children: ReactNode }) {
     const current = ++attempt.current;
     setLoading(true);
     setSessionError(false);
+    activeParent.current = null;
     setStudent(null);
     setParent(null);
     try {
@@ -61,6 +63,7 @@ export function StudentProvider({ children }: { children: ReactNode }) {
       const data = await response.json();
       if (attempt.current !== current) return;
       if (data?.parent?.id) {
+        activeParent.current = data.parent.id;
         setParent(data.parent);
         return;
       }
@@ -83,7 +86,18 @@ export function StudentProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     void loadStudent();
-    return () => { attempt.current++; };
+    // Refresh the secure parent cookie without remounting an open lesson or
+    // conversation. The server refuses to replace a different active account.
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event !== 'TOKEN_REFRESHED' || !session || activeParent.current !== session.user.id) return;
+      void fetch('/api/student-auth?dashboard=1&refresh=1', {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { Authorization: 'Bearer ' + session.access_token },
+      }).catch(() => undefined);
+    });
+    return () => { attempt.current++; activeParent.current = null; subscription.unsubscribe(); };
   }, []);
 
   return (

@@ -95,10 +95,13 @@ export async function POST(request: NextRequest) {
 export async function GET(request: NextRequest) {
   const cookie = request.cookies.get(AUTH_COOKIE_NAME)?.value;
   const dashboard = request.nextUrl.searchParams.get('dashboard') === '1';
+  const refreshOnly = dashboard && request.nextUrl.searchParams.get('refresh') === '1';
   // A refreshed Supabase session may replace its own stale cookie, never a
   // different active account on a shared device. Brain still validates it.
   const bearer = dashboard ? request.headers.get('authorization')?.match(/^Bearer (\S+)$/i)?.[1] : undefined;
   const sameAccount = bearer && cookie && jwtSubject(cookie) && jwtSubject(cookie) === jwtSubject(bearer);
+  // Background refresh must never create a new session or replace a learner.
+  if (refreshOnly && !sameAccount) return NextResponse.json({ ok: false }, { status: 409 });
   const token = (sameAccount || !cookie) && bearer ? bearer : cookie;
   if (!token) {
     return NextResponse.json({ ok: false }, { status: 401 });
@@ -106,26 +109,37 @@ export async function GET(request: NextRequest) {
 
   const authHeaders = { Authorization: `Bearer ${token}` };
   const endpoint = dashboard ? 'dashboard' : 'session';
-  const session = await fetch(`${BRAIN_URL}/brain/auth/${endpoint}`, {
-    headers: authHeaders,
-    cache: 'no-store',
-  });
+  let session: Response;
+  try {
+    session = await fetch(`${BRAIN_URL}/brain/auth/${endpoint}`, {
+      headers: authHeaders,
+      cache: 'no-store',
+    });
+  } catch {
+    return NextResponse.json({ ok: false }, { status: 503 });
+  }
   if (!session.ok) {
     if (session.status !== 401) {
       return NextResponse.json({ ok: false }, { status: session.status === 403 ? 403 : 503 });
     }
     const response = NextResponse.json({ ok: false }, { status: 401 });
-    response.cookies.set({
-      ...sessionCookieOptions(request, 0),
-      value: '',
-    });
+    // A rejected refresh candidate is not proof the existing cookie is invalid.
+    if (!refreshOnly && token === cookie) {
+      response.cookies.set({
+        ...sessionCookieOptions(request, 0),
+        value: '',
+      });
+    }
     return response;
   }
 
-  const sessionData = await session.json();
+  const sessionData = await session.json().catch(() => null);
   const studentId = sessionData?.user_id;
-  if (!studentId) {
-    return NextResponse.json({ ok: false }, { status: 401 });
+  if (typeof studentId !== 'string' || !studentId || jwtSubject(token) !== studentId) {
+    return NextResponse.json({ ok: false }, { status: 503 });
+  }
+  if (refreshOnly && sessionData.role !== 'PARENT') {
+    return NextResponse.json({ ok: false }, { status: 403 });
   }
 
   if (dashboard && sessionData.role === 'PARENT') {
@@ -142,17 +156,23 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ ok: false }, { status: 403 });
   }
 
-  const profileResponse = await fetch(`${BRAIN_URL}/students/${studentId}/profile`, {
-    headers: authHeaders,
-    cache: 'no-store',
-  });
+  let profileResponse: Response;
+  try {
+    profileResponse = await fetch(`${BRAIN_URL}/students/${encodeURIComponent(studentId)}/profile`, {
+      headers: authHeaders,
+      cache: 'no-store',
+    });
+  } catch {
+    return NextResponse.json({ ok: false }, { status: 503 });
+  }
   if (!profileResponse.ok) {
     if (profileResponse.status >= 500) return NextResponse.json({ ok: false }, { status: 503 });
     // A valid parent session is not a student session. Do not clear the shared
     // auth cookie; simply tell student-only consumers that no learner is active.
     return NextResponse.json({ ok: false }, { status: 403 });
   }
-  const profile = await profileResponse.json();
+  const profile = await profileResponse.json().catch(() => null);
+  if (!profile || typeof profile !== 'object') return NextResponse.json({ ok: false }, { status: 503 });
 
   return NextResponse.json({
     ok: true,

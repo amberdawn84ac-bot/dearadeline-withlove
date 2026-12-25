@@ -56,21 +56,32 @@ describe('POST /api/auth-session', () => {
     expect(cookie).toMatch(/Path=\//i);
   });
 
-  it('still sets the cookie for a signed-in parent when Brain rejects the JWT', async () => {
+  it('never sets a cookie for a well-formed token rejected by Brain', async () => {
     const token = parentJwt();
-    vi.stubGlobal('fetch', vi.fn(async () =>
-      new Response(JSON.stringify({ detail: 'Invalid token' }), { status: 401 }),
-    ));
-
-    const response = await POST(jsonRequest('POST', { token }, undefined, 'www.dearadeline.co'));
-    const payload = await response.json();
-    const cookie = cookieHeader(response);
-
-    expect(response.status).toBe(200);
-    expect(payload).toEqual({ ok: true, user_id: 'parent-1' });
-    expect(cookie).toContain(`auth_token=${token}`);
-    expect(cookie).toMatch(/Domain=\.dearadeline\.co/i);
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ detail: 'Invalid token' }, { status: 401 })));
+    const response = await POST(jsonRequest('POST', { token }, 'auth_token=existing', 'www.dearadeline.co'));
+    expect(response.status).toBe(401);
+    expect(cookieHeader(response)).toBe('');
+    expect(response.headers.get('cache-control')).toContain('no-store');
   });
+
+  it('sets the domain cookie only after verification succeeds', async () => {
+    const token = parentJwt();
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, user_id: 'parent-1' })));
+    const response = await POST(jsonRequest('POST', { token }, undefined, 'www.dearadeline.co'));
+    expect(response.status).toBe(200);
+    expect(cookieHeader(response)).toContain('auth_token=' + token);
+    expect(cookieHeader(response)).toMatch(/Domain=\.dearadeline\.co/i);
+  });
+
+  it.each([{ ok: true }, { ok: true, user_id: 'other' }, { ok: false, user_id: 'parent-1' }])(
+    'rejects an incomplete or inconsistent upstream success (%j)', async (body) => {
+      vi.stubGlobal('fetch', vi.fn(async () => Response.json(body)));
+      const response = await POST(jsonRequest('POST', { token: parentJwt() }));
+      expect(response.status).toBe(503);
+      expect(cookieHeader(response)).toBe('');
+    },
+  );
 
   it('does not set a cookie when Brain rejects a token that is not a parent JWT', async () => {
     vi.stubGlobal('fetch', vi.fn(async () =>
@@ -94,15 +105,16 @@ describe('POST /api/auth-session', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('returns 503 when Brain is unreachable and the token is not a parent JWT', async () => {
+  it('returns 503 when Brain is unreachable even for a well-formed JWT', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => {
       throw new Error('ECONNREFUSED');
     }));
 
-    const response = await POST(jsonRequest('POST', { token: 'parent-jwt' }));
+    const response = await POST(jsonRequest('POST', { token: parentJwt() }));
     const payload = await response.json();
     expect(response.status).toBe(503);
     expect(payload.detail).toMatch(/temporarily unavailable/i);
+    expect(cookieHeader(response)).toBe('');
   });
 });
 
@@ -129,16 +141,35 @@ describe('GET /api/auth-session', () => {
     );
     vi.stubGlobal('fetch', fetchMock);
 
-    const response = await GET(jsonRequest('GET', undefined, 'auth_token=parent-jwt'));
+    const response = await GET(jsonRequest('GET', undefined, 'auth_token=' + parentJwt()));
     const payload = await response.json();
     expect(response.status).toBe(200);
     expect(payload).toEqual({ ok: true, user_id: 'parent-1' });
     expect(fetchMock).toHaveBeenCalledWith(
       'https://dearadeline-withlove-production.up.railway.app/brain/auth/session',
       expect.objectContaining({
-        headers: { Authorization: 'Bearer parent-jwt' },
+        headers: { Authorization: 'Bearer ' + parentJwt() },
       }),
     );
+  });
+});
+
+describe('GET auth rejection and availability', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([401, 403, 429, 500, 503])('handles status %i without clearing sessions on outages', async (status) => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({}, { status })));
+    const response = await GET(jsonRequest('GET', undefined, 'auth_token=' + parentJwt()));
+    const rejected = status === 401 || status === 403;
+    expect(response.status).toBe(rejected ? 401 : 503);
+    expect(cookieHeader(response).includes('Max-Age=0')).toBe(rejected);
+  });
+
+  it('keeps the cookie if the verification service returns a malformed success', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true })));
+    const response = await GET(jsonRequest('GET', undefined, 'auth_token=' + parentJwt()));
+    expect(response.status).toBe(503);
+    expect(cookieHeader(response)).toBe('');
   });
 });
 
