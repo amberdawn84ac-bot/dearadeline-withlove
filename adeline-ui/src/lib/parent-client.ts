@@ -118,6 +118,19 @@ export interface ParentAdelineTurn {
   content: string;
 }
 
+export interface ParentChatRecord {
+  id: string;
+  submission_key: string;
+  question: string;
+  answer: string | null;
+  created_at: string;
+}
+
+export interface ParentChatHistory {
+  turns: ParentChatRecord[];
+  has_more: boolean;
+}
+
 // ── API Functions ─────────────────────────────────────────────────────────────
 
 export async function listStudents(): Promise<StudentSummary[]> {
@@ -210,17 +223,28 @@ export async function enqueueFamilyInvestigation(
   if (!res.ok) throw new Error(`Could not add that investigation to the queue (${res.status})`);
 }
 
+export async function getParentAdelineHistory(before?: string): Promise<ParentChatHistory> {
+  const query = before ? `?before=${encodeURIComponent(before)}` : '';
+  const res = await fetch(`${BRAIN_URL}/api/parent/adeline/history${query}`, {
+    headers: await getAuthHeaders(),
+    credentials: 'include',
+    cache: 'no-store',
+  });
+  if (!res.ok) throw new Error('Could not load your saved conversation. Please retry.');
+  return res.json();
+}
+
 export async function askParentAdeline(
   message: string,
-  conversationHistory: ParentAdelineTurn[] = [],
-): Promise<string> {
+  submissionKey: string,
+): Promise<ParentChatRecord> {
   const res = await fetch(`${BRAIN_URL}/api/parent/adeline`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(await getAuthHeaders()) },
     credentials: 'include',
     body: JSON.stringify({
       message,
-      conversation_history: conversationHistory.slice(-10),
+      submission_key: submissionKey,
     }),
   });
   if (!res.ok) {
@@ -228,7 +252,7 @@ export async function askParentAdeline(
     throw new Error(body.detail || `Parent Adeline failed: ${res.status}`);
   }
   const body = await res.json();
-  return body.response;
+  return body.turn;
 }
 
 export async function updateStudent(
