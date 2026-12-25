@@ -3,11 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StudentProvider } from '@/lib/useStudent';
 import { AppSidebar } from '@/components/nav/AppSidebar';
 import Today from '../page';
+import ParentHome from '../parent/page';
 import Explore from '../explore/page';
 import Spaces from '../spaces/page';
 
 const mocks = vi.hoisted(() => ({
-  list: vi.fn(), redirect: vi.fn(), session: vi.fn(),
+  family: vi.fn(), list: vi.fn(), redirect: vi.fn(), session: vi.fn(),
   path: '/dashboard/explore',
 }));
 vi.mock('next/navigation', () => ({
@@ -15,6 +16,7 @@ vi.mock('next/navigation', () => ({
   redirect: mocks.redirect,
 }));
 vi.mock('@/lib/supabase', () => ({ supabase: { auth: { getSession: mocks.session } } }));
+vi.mock('@/lib/parent-client', () => ({ getFamilyDashboard: mocks.family }));
 vi.mock('@/lib/brain-client', () => ({ clearStudentDataCaches: vi.fn() }));
 vi.mock('@/lib/classroom-client', () => ({
   ESTUARY_ITEM: 'sample', TRACKS: { CREATION_SCIENCE: 'Science' },
@@ -72,6 +74,30 @@ describe('parent dashboard navigation', () => {
     await waitFor(() => expect(mocks.redirect).toHaveBeenCalledWith('/dashboard/parent'));
     expect(mocks.list).not.toHaveBeenCalled();
     expect(screen.queryByText('Learner chat')).toBeNull();
+  });
+
+  it('opens the parent Today destination for a family with no learners', async () => {
+    network();
+    mocks.family.mockResolvedValue({ parent_id: 'p1', students: [] });
+    render(<StudentProvider><ParentHome /></StudentProvider>);
+    expect(await screen.findByText('Add your first learner')).toBeInTheDocument();
+    expect(mocks.family).toHaveBeenCalledTimes(1);
+    expect(mocks.list).not.toHaveBeenCalled();
+  });
+
+  it('does not show data returned for a different parent after a switch', async () => {
+    network();
+    mocks.family.mockResolvedValue({ parent_id: 'another', students: [] });
+    render(<StudentProvider><ParentHome /></StudentProvider>);
+    expect(await screen.findByText(/Your account changed/)).toBeInTheDocument();
+    expect(screen.queryByText('Add your first learner')).toBeNull();
+  });
+
+  it('never queries the parent dashboard from a learner bookmark', async () => {
+    network({ student_id: 'child', user: { name: 'Alex', gradeLevel: '6' } });
+    render(<StudentProvider><ParentHome /></StudentProvider>);
+    expect(await screen.findByRole('link', { name: 'Back to Today' })).toHaveAttribute('href', '/dashboard');
+    expect(mocks.family).not.toHaveBeenCalled();
   });
 
   it('supports a verified cookie-only parent on the original Spaces URL', async () => {
