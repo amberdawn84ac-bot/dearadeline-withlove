@@ -22,8 +22,12 @@ export async function unitApi<T>(route:string,body?:unknown,method=body?'POST':'
   const headers=new Headers({'Content-Type':'application/json'});
   if(parent){
     const token=(await supabase.auth.getSession()).data.session?.access_token;
-    if(!token)throw Error('Sign in as a parent to plan family units.');
-    headers.set('Authorization','Bearer '+token);
+    if(token) headers.set('Authorization','Bearer '+token);
+    else {
+      // The shared HttpOnly cookie can also be the only active parent session.
+      const identity=await fetch('/brain/auth/dashboard',{cache:'no-store',credentials:'same-origin'});
+      if(!identity.ok || (await identity.json()).role!=='PARENT')throw Error('Could not verify the parent account. Please try again.');
+    }
   }
   const response=await fetch('/brain/unit-maps'+route,{method,cache:'no-store',headers,body:body?JSON.stringify(body):undefined});
   const data=await response.json().catch(()=>null);
@@ -250,7 +254,7 @@ export default function UnitBuilder({initial,item,student,family=false}:{initial
 }
 
 
-export function ParentUnits(){
+export function ParentUnits({expanded=false}:{expanded?:boolean}={}){
   const [active,open]=useState<{unit:Unit;item:string}>();
   const [maps,list]=useState<{topic:string;item:string}[]>([]);
   const [topic,edit]=useState('');
@@ -258,15 +262,30 @@ export function ParentUnits(){
   const [track,pick]=useState<ClassroomTrack>('CREATION_SCIENCE');
   const [busy,lock]=useState(false);
   const [error,fail]=useState('');
-  async function load(item?:string){
+  const [reload,refresh]=useState(expanded?1:0);
+  const [shelfError,setShelfError]=useState('');
+  const [loadingShelf,setLoadingShelf]=useState(expanded);
+  useEffect(()=>{
+    if(!reload)return;
+    let current=true;
+    setLoadingShelf(true);
+    setShelfError('');
+    void Promise.all([
+      unitApi<typeof maps>('',undefined,'GET',true),
+      unitApi<Child[]>('/family/children',undefined,'GET',true),
+    ]).then(([saved,kids])=>{
+      if(!current)return;
+      list(saved);
+      grades(previous=>previous || Array.from(new Set(kids.map(k=>k.grade).filter(Boolean))).join(', '));
+    }).catch(e=>{
+      if(current)setShelfError(e instanceof Error?e.message:'Unable to load family units.');
+    }).finally(()=>{if(current)setLoadingShelf(false);});
+    return ()=>{current=false;};
+  },[reload]);
+
+  async function load(item:string){
     lock(true);fail('');
     try{
-      if(!item){
-        list(await unitApi<typeof maps>('',undefined,'GET',true));
-        const kids=await unitApi<Child[]>('/family/children',undefined,'GET',true);
-        grades(Array.from(new Set(kids.map(k=>k.grade).filter(Boolean))).join(', '));
-        return;
-      }
       const unit=item==='create'?undefined:await unitApi<Unit>('/'+item,undefined,'GET',true);
       if(item==='create'){
         const id='new-'+uuid();
@@ -275,17 +294,25 @@ export function ParentUnits(){
       else fail('Unit unavailable.');
     }catch(e){fail(e instanceof Error?e.message:'Unable to load units.');}finally{lock(false);}
   }
-  return <details className="min-w-0 rounded-2xl border bg-[#fffdf7] p-4 text-[#183d32]" onToggle={e=>{if(e.target===e.currentTarget&&e.currentTarget.open&&!active)void load();}}>
-    <summary className="cursor-pointer text-xl font-bold">Family units and assignments</summary>
+  const content=<>
+    {loadingShelf&&<p role="status" className="mt-3">Opening family units…</p>}
+    {shelfError&&<div role="alert"><p>{shelfError}</p><button type="button" className={btn} onClick={()=>refresh(n=>n+1)}>Try loading units again</button></div>}
     {error&&<p role="alert">{error}</p>}
-    {active?<><button className={btn} onClick={()=>{open(undefined);void load();}}>Back to saved units</button>
-      <UnitBuilder family initial={active.unit} student="" item={active.item}/></>:<fieldset disabled={busy} className="min-w-0 space-y-3">
+    {active?<><button className={btn} onClick={()=>{open(undefined);refresh(n=>n+1);}}>Back to saved units</button>
+      <UnitBuilder family initial={active.unit} student="" item={active.item}/></>:<fieldset disabled={busy||loadingShelf||!!shelfError} className="mt-4 min-w-0 space-y-3">
       <p>Choose investigations, build the unit and prepare a family guide. Open a grade to assign it to a child. Each child can find their copy under My units.</p>
       <label className="block">Topic<input className={field} maxLength={500} value={topic} onChange={e=>edit(e.target.value)}/></label>
       <label className="block">Grades<input className={field} maxLength={100} placeholder="1, 6, 11" value={level} onChange={e=>grades(e.target.value)}/></label>
       <select aria-label="Track" className={field} value={track} onChange={e=>pick(e.target.value as ClassroomTrack)}>{Object.entries(TRACKS).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select>
       <button className={main} disabled={topic.trim().length<3||!level.trim()} onClick={()=>void load('create')}>{busy?'Loading…':'Map the full unit'}</button>
+      {maps.length>0&&<h3 className="pt-3 text-lg font-bold">Saved family units</h3>}
       {maps.map(m=><button className={btn+' block'} key={m.item} onClick={()=>void load(m.item)}>{m.topic}</button>)}
     </fieldset>}
+  </>;
+  const panel='min-w-0 rounded-2xl border border-[#d9cfbc] bg-[#fffdf7] p-5 text-[#183d32] sm:p-7';
+  if(expanded)return <section className={panel}><h2 className="text-2xl font-bold">Family units and assignments</h2>{content}</section>;
+  return <details className={panel} onToggle={e=>{if(e.target===e.currentTarget&&e.currentTarget.open&&!active)refresh(n=>n+1);}}>
+    <summary className="cursor-pointer text-xl font-bold">Family units and assignments</summary>
+    {content}
   </details>;
 }
