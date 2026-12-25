@@ -9,13 +9,14 @@ import Spaces from '../spaces/page';
 
 const mocks = vi.hoisted(() => ({
   family: vi.fn(), list: vi.fn(), redirect: vi.fn(), session: vi.fn(),
+  subscribe: vi.fn(), unsubscribe: vi.fn(),
   path: '/dashboard/explore',
 }));
 vi.mock('next/navigation', () => ({
   useRouter: () => ({}), usePathname: () => mocks.path,
   redirect: mocks.redirect,
 }));
-vi.mock('@/lib/supabase', () => ({ supabase: { auth: { getSession: mocks.session } } }));
+vi.mock('@/lib/supabase', () => ({ supabase: { auth: { getSession: mocks.session, onAuthStateChange: mocks.subscribe } } }));
 vi.mock('@/lib/parent-client', () => ({ getFamilyDashboard: mocks.family }));
 vi.mock('@/lib/brain-client', () => ({ clearStudentDataCaches: vi.fn() }));
 vi.mock('@/lib/classroom-client', () => ({
@@ -28,6 +29,7 @@ vi.mock('@/components/classroom/StudyGroup', () => ({ default: () => <div>Learne
 const parent = { ok: true, parent: { id: 'p1', name: 'Pat' } };
 function network(identity: unknown = parent, status = 200) {
   const fetcher = vi.fn(async (url: string, options?: RequestInit) => {
+    if (url === '/api/student-auth?dashboard=1&refresh=1') return Response.json(parent);
     if (url === '/api/student-auth?dashboard=1') return Response.json(identity, { status });
     if (url.startsWith('/brain/daily-bread')) return Response.json({});
     if (url === '/brain/auth/dashboard') return Response.json({ role: 'PARENT', user_id: 'p1' });
@@ -44,6 +46,7 @@ describe('parent dashboard navigation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.list.mockResolvedValue([]);
+    mocks.subscribe.mockReturnValue({ data: { subscription: { unsubscribe: mocks.unsubscribe } } });
     mocks.path = '/dashboard/explore';
     mocks.session.mockResolvedValue({ data: { session: { access_token: 'test-parent' } } });
   });
@@ -122,6 +125,23 @@ describe('parent dashboard navigation', () => {
     expect(await screen.findByRole('link', { name: 'Parent sign-in' })).toHaveAttribute('href', '/login?parent=1');
     expect(screen.getByRole('link', { name: 'Learner sign-in' })).toHaveAttribute('href', '/login');
     expect(mocks.list).not.toHaveBeenCalled();
+  });
+
+  it('renews only the currently open parent session without reloading the planner', async () => {
+    const requests = network();
+    const view = render(<StudentProvider><Explore /></StudentProvider>);
+    expect(await screen.findByDisplayValue('1, 6, 11')).toBeInTheDocument();
+    const callback = mocks.subscribe.mock.calls[0][0];
+    callback('TOKEN_REFRESHED', { user: { id: 'another' }, access_token: 'other-token' });
+    expect(requests.mock.calls.some(([url]) => url.includes('refresh=1'))).toBe(false);
+    callback('TOKEN_REFRESHED', { user: { id: 'p1' }, access_token: 'renewed-token' });
+    await waitFor(() => expect(requests).toHaveBeenCalledWith('/api/student-auth?dashboard=1&refresh=1', expect.objectContaining({
+      headers: { Authorization: 'Bearer renewed-token' },
+    })));
+    expect(screen.getByDisplayValue('1, 6, 11')).toBeInTheDocument();
+    expect(requests.mock.calls.filter(([url]) => url === '/api/student-auth?dashboard=1')).toHaveLength(1);
+    view.unmount();
+    expect(mocks.unsubscribe).toHaveBeenCalled();
   });
 
   it('keeps learner Today and Explore separate from family planning', async () => {
