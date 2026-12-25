@@ -328,7 +328,7 @@ function FamilyHome({ parentId }: { parentId: string }) {
           <InvestigationQueueSection dashboard={dashboard} onChange={() => void fetchData()} />
     <ParentUnits />
     <StudyGroup family />
-          <OpportunityBoard family />
+          <OpportunityBoard family accountId={dashboard.parent_id} />
           <FamilyTimeline householdId={dashboard.parent_id} />
           <SpacesInsightsFeed students={dashboard.students.map((student) => ({ id: student.student_id, name: student.student_name }))} />
 
