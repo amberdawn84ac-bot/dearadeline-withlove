@@ -159,8 +159,8 @@ export async function GET(request: NextRequest) {
     student_id: studentId,
     user: {
       id: studentId,
-      name: profile?.name ?? 'Student',
-      display_name: profile?.name ?? 'Student',
+      name: profile?.name ?? profile?.display_name ?? 'Student',
+      display_name: profile?.name ?? profile?.display_name ?? 'Student',
       gradeLevel: profile?.grade_level ?? '8',
       grade_level: profile?.grade_level ?? '8',
       interests: [],
