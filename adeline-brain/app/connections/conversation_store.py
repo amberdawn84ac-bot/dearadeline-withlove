@@ -159,16 +159,24 @@ class ConversationStore:
         Save both user message and assistant response in one call.
         Returns (user_msg_id, assistant_msg_id).
         """
-        user_id = await self.save_message(
-            student_id, "USER", user_message,
-            session_id=session_id, zpd_zone=zpd_zone, mastery_band=mastery_band,
-            lesson_id=lesson_id, track=track,
-        )
-        assistant_id = await self.save_message(
-            student_id, "ASSISTANT", assistant_response,
-            session_id=session_id, zpd_zone=zpd_zone, mastery_band=mastery_band,
-            lesson_id=lesson_id, track=track,
-        )
+        # Commit both sides of the completed turn together, not two separate
+        # transactions that could leave an orphaned message on a DB error.
+        values = {
+            "student_id": student_id, "session_id": session_id,
+            "zpd_zone": zpd_zone, "mastery_band": mastery_band,
+            "lesson_id": lesson_id, "track": track,
+        }
+        async with self._session_factory() as session:
+            result = await session.execute(text("""
+                INSERT INTO conversation_messages
+                    (student_id, session_id, role, content, zpd_zone, mastery_band, lesson_id, track, created_at)
+                VALUES (:student_id,:session_id,'USER',:question,:zpd_zone,:mastery_band,:lesson_id,:track,NOW()),
+                       (:student_id,:session_id,'ASSISTANT',:answer,:zpd_zone,:mastery_band,:lesson_id,:track,NOW())
+                RETURNING role, id
+            """), {**values, "question": user_message, "answer": assistant_response})
+            ids = {row[0]: int(row[1]) for row in result.fetchall()}
+            user_id, assistant_id = ids["USER"], ids["ASSISTANT"]
+            await session.commit()
         logger.info(f"[ConversationStore] Saved interaction for {student_id}: user#{user_id}, assistant#{assistant_id}")
         return (user_id, assistant_id)
 
@@ -177,6 +185,7 @@ class ConversationStore:
         student_id: str,
         limit: int = 10,
         session_id: str | None = None,
+        before_id: int | None = None,
     ) -> list[dict]:
         """
         Fetch the most recent messages for a student.
@@ -189,10 +198,11 @@ class ConversationStore:
                         SELECT id, role, content, zpd_zone, mastery_band, lesson_id, track, created_at
                         FROM conversation_messages
                         WHERE student_id = :student_id AND session_id = :session_id
-                        ORDER BY created_at DESC
+                          AND (CAST(:before_id AS INTEGER) IS NULL OR id < :before_id)
+                        ORDER BY id DESC
                         LIMIT :limit
                     """),
-                    {"student_id": student_id, "session_id": session_id, "limit": limit},
+                    {"student_id": student_id, "session_id": session_id, "limit": limit, "before_id": before_id},
                 )
             else:
                 result = await session.execute(
@@ -200,10 +210,11 @@ class ConversationStore:
                         SELECT id, role, content, zpd_zone, mastery_band, lesson_id, track, created_at
                         FROM conversation_messages
                         WHERE student_id = :student_id
-                        ORDER BY created_at DESC
+                          AND (CAST(:before_id AS INTEGER) IS NULL OR id < :before_id)
+                        ORDER BY id DESC
                         LIMIT :limit
                     """),
-                    {"student_id": student_id, "limit": limit},
+                    {"student_id": student_id, "limit": limit, "before_id": before_id},
                 )
             rows = result.mappings().all()
 
