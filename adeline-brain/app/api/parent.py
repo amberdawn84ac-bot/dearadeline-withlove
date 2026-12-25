@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from typing import Optional, List, Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException, Header, Response
+from fastapi import APIRouter, HTTPException, Header, Query, Response
 from pydantic import BaseModel, Field, field_validator
 
 from app.api.middleware import get_current_user_id
@@ -133,11 +133,48 @@ class ParentConversationTurn(BaseModel):
 
 class ParentAdelineRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
+    # Older clients may still send transient history. The server uses only its
+    # authenticated saved history; it never imports browser text as prior turns.
     conversation_history: List[ParentConversationTurn] = Field(default_factory=list, max_length=10)
+    submission_key: Optional[str] = Field(default=None, min_length=8, max_length=200)
+
+
+class ParentChatRecord(BaseModel):
+    id: str
+    submission_key: str
+    question: str
+    answer: Optional[str] = None
+    created_at: str
+
+
+class ParentChatHistory(BaseModel):
+    turns: List[ParentChatRecord]
+    has_more: bool
 
 
 class ParentAdelineResponse(BaseModel):
     response: str
+    turn: ParentChatRecord
+
+
+def parent_chat_record(row) -> ParentChatRecord:
+    return ParentChatRecord(
+        id=str(row["id"]), submission_key=row["submission_key"],
+        question=row["question"], answer=row["answer"],
+        created_at=row["created_at"].isoformat(),
+    )
+
+
+async def _parent_identity(conn, parent_id: str):
+    parent = await conn.fetchrow('SELECT name, role FROM "User" WHERE id = $1', parent_id)
+    if not parent or parent["role"] != "PARENT":
+        raise HTTPException(status_code=403, detail="Parent role required")
+    return parent
+
+
+def _private_chat_headers(response: Response):
+    response.headers["Cache-Control"] = "private, no-store, max-age=0"
+    response.headers["Pragma"] = "no-cache"
 
 
 # ── Helper Functions ──────────────────────────────────────────────────────────
@@ -561,6 +598,31 @@ async def get_spaces_insights(
     return SpaceInsightsResponse(parent_id=parent_id, insights=insights[:limit])
 
 
+@router.get("/adeline/history", response_model=ParentChatHistory)
+async def parent_adeline_history(
+    response: Response,
+    limit: int = Query(default=50, ge=1, le=100),
+    before: Optional[int] = Query(default=None, ge=1),
+    authorization: Optional[str] = Header(default=None),
+):
+    """Restore only this authenticated parent's chat; no child or household-wide access."""
+    parent_id = get_current_user_id(authorization=authorization)
+    _private_chat_headers(response)
+    async with _get_conn() as conn:
+        await _parent_identity(conn, parent_id)
+        rows = await conn.fetch(
+            """SELECT id, submission_key, question, answer, created_at
+               FROM parent_adeline_turns
+               WHERE parent_id = $1 AND ($2::bigint IS NULL OR id < $2)
+               ORDER BY id DESC LIMIT $3""",
+            parent_id, before, limit + 1,
+        )
+    return ParentChatHistory(
+        turns=[parent_chat_record(row) for row in reversed(rows[:limit])],
+        has_more=len(rows) > limit,
+    )
+
+
 @router.post("/adeline", response_model=ParentAdelineResponse)
 async def parent_adeline(
     payload: ParentAdelineRequest,
@@ -572,17 +634,39 @@ async def parent_adeline(
     from app.services.synthesis import stream_synthesis
 
     parent_id = get_current_user_id(authorization=authorization)
+    question = payload.message.strip()
+    if not question:
+        raise HTTPException(status_code=422, detail="Message cannot be empty")
+    submission_key = payload.submission_key or uuid4().hex
+    _private_chat_headers(response)
     await enforce_rate_limit("parent-adeline", parent_id, limit=20)
-    response.headers["Cache-Control"] = "private, no-store, max-age=0"
-    response.headers["Pragma"] = "no-cache"
 
     async with _get_conn() as conn:
-        parent_row = await conn.fetchrow(
-            'SELECT name, role FROM "User" WHERE id = $1',
-            parent_id,
+        parent_row = await _parent_identity(conn, parent_id)
+        # Save the parent's question before calling any AI. A retry with the
+        # same key never creates another question or overwrites earlier work.
+        turn = await conn.fetchrow(
+            """INSERT INTO parent_adeline_turns(parent_id, submission_key, question)
+               VALUES ($1,$2,$3) ON CONFLICT (parent_id, submission_key) DO NOTHING
+               RETURNING id, submission_key, question, answer, created_at""",
+            parent_id, submission_key, question,
         )
-        if not parent_row or parent_row["role"] != "PARENT":
-            raise HTTPException(status_code=403, detail="Parent role required")
+        if turn is None:
+            turn = await conn.fetchrow(
+                """SELECT id, submission_key, question, answer, created_at
+                   FROM parent_adeline_turns WHERE parent_id=$1 AND submission_key=$2""",
+                parent_id, submission_key,
+            )
+            if not turn or turn["question"] != question:
+                raise HTTPException(status_code=409, detail="This message key identifies different work")
+            if turn["answer"] is not None:
+                return ParentAdelineResponse(response=turn["answer"], turn=parent_chat_record(turn))
+        prior_turns = await conn.fetch(
+            """SELECT question, answer FROM parent_adeline_turns
+               WHERE parent_id=$1 AND id < $2 AND answer IS NOT NULL
+               ORDER BY id DESC LIMIT 5""",
+            parent_id, turn["id"],
+        )
 
         students = await conn.fetch(
             '''SELECT id, name, "gradeLevel", interests
@@ -662,8 +746,8 @@ async def parent_adeline(
         "recent_learning": recent_learning,
     }
     history = "\n".join(
-        f"{'Parent' if turn.role == 'parent' else 'Adeline'}: {turn.content}"
-        for turn in payload.conversation_history[-10:]
+        f"Parent: {item['question']}\nAdeline: {item['answer']}"
+        for item in reversed(prior_turns)
     )
     system_prompt = """You are Adeline speaking to a parent or guardian inside Dear Adeline.
 This is a parent-support conversation, never the child's learning chat.
@@ -681,15 +765,31 @@ answer warm, specific, direct, and usually under 250 words."""
     user_prompt = (
         f"AUTHORIZED FAMILY CONTEXT:\n{json.dumps(family_context, default=str)}\n\n"
         f"RECENT PARENT CONVERSATION:\n{history or '(none)'}\n\n"
-        f"PARENT QUESTION:\n{payload.message.strip()}"
+        f"PARENT QUESTION:\n{question}"
     )
     chunks = []
-    async for delta in stream_synthesis(system_prompt, user_prompt, max_tokens=900):
-        chunks.append(delta)
-    response = "".join(chunks).strip()
-    if not response:
-        raise HTTPException(status_code=503, detail="Parent Adeline is temporarily unavailable")
-    return ParentAdelineResponse(response=response)
+    try:
+        async for delta in stream_synthesis(system_prompt, user_prompt, max_tokens=900):
+            chunks.append(delta)
+    except Exception:
+        logger.warning("[Parent Adeline] Answer unavailable; saved question retained", exc_info=True)
+        raise HTTPException(status_code=503, detail="Your question is saved. Adeline is temporarily unavailable; retry this question.")
+    answer = "".join(chunks).strip()
+    if not answer:
+        raise HTTPException(status_code=503, detail="Your question is saved. Adeline is temporarily unavailable; retry this question.")
+    async with _get_conn() as conn:
+        await _parent_identity(conn, parent_id)
+        # Concurrent retries may both compute an answer; only the first saved
+        # answer becomes canonical, and all callers receive that same answer.
+        saved = await conn.fetchrow(
+            """UPDATE parent_adeline_turns SET answer=COALESCE(answer,$3)
+               WHERE parent_id=$1 AND submission_key=$2
+               RETURNING id, submission_key, question, answer, created_at""",
+            parent_id, submission_key, answer,
+        )
+        if not saved:
+            raise HTTPException(status_code=503, detail="Could not confirm that the answer was saved. Retry this question.")
+    return ParentAdelineResponse(response=saved["answer"], turn=parent_chat_record(saved))
 
 
 @router.patch("/students/{student_id}")
