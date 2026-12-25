@@ -13,7 +13,9 @@ Events emitted:
 """
 from __future__ import annotations
 
+import asyncio
 import json
+from uuid import uuid4
 import logging
 import re
 import time
@@ -104,7 +106,7 @@ class CurrentBookContext(BaseModel):
     id: str = Field(max_length=200)
     title: str = Field(max_length=300)
     author: str = Field(max_length=200)
-    cfi: Optional[str] = None
+    cfi: Optional[str] = Field(default=None, max_length=1000)
     chapter: Optional[str] = Field(default=None, max_length=300)
     progress_percent: Optional[int] = None
 
@@ -117,12 +119,13 @@ class ConversationTurn(BaseModel):
 class ConversationRequest(BaseModel):
     student_id: str
     message: str = Field(min_length=1, max_length=4000)
-    track: Optional[str] = None
-    grade_level: Optional[str] = "8"  # Default to middle school
+    submission_key: Optional[str] = Field(default=None, min_length=8, max_length=120, pattern=r'^[A-Za-z0-9_-]+$')
+    track: Optional[str] = Field(default=None, max_length=100)
+    grade_level: Optional[str] = Field(default="8", max_length=40)  # Default to middle school
     conversation_history: list[ConversationTurn] = Field(default_factory=list, max_length=20)
     # Reading context for Literature Agent
     current_book: Optional[CurrentBookContext] = None
-    highlighted_text: Optional[str] = None
+    highlighted_text: Optional[str] = Field(default=None, max_length=4000)
 
 
 _EXPLICIT_LEARNING_REQUEST_RE = re.compile(
@@ -334,7 +337,8 @@ async def _conversation_sse(
     message: str,
     track: Optional[str],
     grade_level: str,
-    history: list[dict],
+    submission_key: str,
+    reservation: dict,
     current_book: Optional[CurrentBookContext] = None,
     highlighted_text: Optional[str] = None,
 ) -> AsyncIterator[bytes]:
@@ -350,23 +354,42 @@ async def _conversation_sse(
     def _sse(event: str, data: dict) -> bytes:
         return f"event: {event}\ndata: {json.dumps(data)}\n\n".encode()
 
+    lease = reservation.get("lease")
+    segments: list[dict] = []
+
+    def remember_text(delta: str) -> None:
+        if segments and segments[-1]["type"] == "text":
+            segments[-1]["content"] += delta
+        else:
+            segments.append({"type": "text", "content": delta})
+
+    def remember_block(block: dict) -> None:
+        segments.append({"type": "block", "data": block})
+
     try:
+        yield _sse("accepted", {"submission_key": submission_key, "question_id": str(reservation["question_id"])})
+        if reservation["status"] == "complete":
+            for segment in reservation.get("segments") or [{"type": "text", "content": reservation["content"]}]:
+                if segment["type"] == "text":
+                    yield _sse("text", {"delta": segment["content"]})
+                else:
+                    yield _sse("block", segment["data"])
+            yield _sse("done", {"saved": True, "answer_id": str(reservation["answer_id"])})
+            return
         started_at = time.perf_counter()
         first_visible_at: float | None = None
         tracks = _infer_tracks(message, track)
 
-        if not history:
-            try:
-                stored_history = await conversation_store.get_recent_history(student_id, limit=8)
-                history = [
-                    {
-                        "role": "user" if item.get("role") == "USER" else "adeline",
-                        "content": str(item.get("content") or "")[:4000],
-                    }
-                    for item in stored_history
-                ]
-            except Exception:
-                logger.warning("[/conversation/stream] Persistent history unavailable", exc_info=True)
+        # Restore the durable prefix before this question; never include the
+        # current question twice or feed a later device's answer into a retry.
+        stored_history = await conversation_store.get_recent_history(
+            student_id, limit=16, before_id=reservation["question_id"]
+        )
+        history = [
+            {"role": "user" if item.get("role") == "USER" else "adeline",
+             "content": str(item.get("content") or "")[:4000]}
+            for item in stored_history if not item.get("pending")
+        ]
 
         # Load student mastery for ZPD directives
         try:
@@ -387,13 +410,14 @@ async def _conversation_sse(
         # mastery/profile data.
         try:
             from app.agents.cognitive_twin import update_from_response
-            await update_from_response(
-                student_id=student_id,
-                response_text=message,
-                was_correct=None,
-                zpd_zone=zpd_zone.value,
-                track=tracks[0],
-            )
+            if reservation["created"]:
+                await update_from_response(
+                    student_id=student_id,
+                    response_text=message,
+                    was_correct=None,
+                    zpd_zone=zpd_zone.value,
+                    track=tracks[0],
+                )
         except Exception:
             logger.warning("[/conversation/stream] Cognitive Twin update unavailable", exc_info=True)
 
@@ -429,6 +453,7 @@ async def _conversation_sse(
                         + "; ".join(remembered)
                         + ". The learner should return with an explanation, creation, screenshot, code, photo, or other demonstration; opening the resource alone earns no mastery."
                     )
+                    remember_block(resource_block)
                     yield _sse("block", resource_block)
             except Exception:
                 logger.exception("[/conversation/stream] Resource Router failed")
@@ -438,7 +463,9 @@ async def _conversation_sse(
             try:
                 from app.api.experiments import experiment_as_block, experiments_for_grade
                 for exp in experiments_for_grade(grade_level, limit=1):
-                    yield _sse("block", experiment_as_block(exp))
+                    block = experiment_as_block(exp)
+                    remember_block(block)
+                    yield _sse("block", block)
                     catalog_experiment_titles.append(exp.title)
             except Exception:
                 logger.exception("[/conversation/stream] Experiment catalog failed")
@@ -479,29 +506,29 @@ async def _conversation_sse(
             async for event in parse_stream(_stream_llm(system_prompt, llm_messages)):
                 if event["type"] == "text":
                     assistant_text += event["delta"]
+                    remember_text(event["delta"])
                     yield _sse("text", {"delta": event["delta"]})
                 elif event["type"] == "block":
+                    remember_block(event["block"])
                     yield _sse("block", event["block"])
         except Exception as llm_err:
             logger.exception(f"[/conversation/stream] LLM stream failed: {llm_err}")
-            yield _sse("error", {"message": "I ran into a hiccup — give me a moment and try again."})
+            yield _sse("error", {"message": "Your question is saved. Adeline could not finish just now; retry this question."})
             return
 
-        persisted = False
+        answer_id = None
         try:
-            await conversation_store.save_interaction(
-                student_id,
-                message,
+            if not assistant_text.strip() and not segments:
+                raise ValueError("Empty conversation response")
+            answer_id = await conversation_store.finish_turn(
+                student_id, submission_key, lease,
                 assistant_text + (f"\n\n{routed_resource_memory}" if routed_resource_memory else ""),
-                zpd_zone=zpd_zone.value,
-                mastery_band=mastery_band.value,
-                track=tracks[0],
+                segments, zpd_zone=zpd_zone.value, mastery_band=mastery_band.value, track=tracks[0],
             )
-            persisted = True
         except Exception:
             logger.exception("[/conversation/stream] Could not persist conversation")
 
-        yield _sse("done", {"saved": persisted})
+        yield _sse("done", {"saved": answer_id is not None, "answer_id": str(answer_id) if answer_id else None})
         logger.info(
             "[/conversation/stream] timing student=%s first_event_ms=%.1f total_ms=%.1f resource_count=%d history_turns=%d",
             student_id,
@@ -513,7 +540,15 @@ async def _conversation_sse(
 
     except Exception as e:
         logger.exception(f"[/conversation/stream] Unhandled error: {e}")
-        yield _sse("error", {"message": "I ran into a hiccup — give me a moment and try again."})
+        yield _sse("error", {"message": "Your question is saved. Adeline could not finish just now; retry this question."})
+    finally:
+        if lease:
+            # Shield cleanup from client cancellation. A dead worker's lease
+            # will expire, permitting the same key to be retried.
+            try:
+                await asyncio.shield(conversation_store.release_turn(student_id, submission_key, lease))
+            except Exception:
+                logger.warning("[/conversation/stream] Lease cleanup deferred to expiry", exc_info=True)
 
 
 @router.get("/history/{student_id}")
@@ -537,7 +572,9 @@ async def conversation_history(
     return {
         "messages": [
             {"id": str(item["id"]), "role": "user" if item["role"] == "USER" else "adeline",
-             "content": item["content"], "created_at": item["created_at"]}
+             "content": item["content"], "created_at": item["created_at"],
+             "submission_key": item.get("submission_key"),
+             "pending": item.get("pending", False), "segments": item.get("segments")}
             for item in rows[-limit:]
             if item["role"] in {"USER", "ASSISTANT"}
         ],
@@ -564,21 +601,39 @@ async def conversation_stream(
         raise HTTPException(status_code=422, detail="Message cannot be empty")
 
     await verify_student_access_for_user(current_user_id, body.student_id)
+    if current_user_id != body.student_id:
+        raise HTTPException(status_code=403, detail="Only the learner can send a learner conversation message.")
     await enforce_rate_limit("conversation", body.student_id, limit=30)
-
+    key = body.submission_key or str(uuid4())
+    original_request = {
+        "track": body.track, "grade_level": body.grade_level or "8",
+        "current_book": body.current_book.model_dump(mode="json") if body.current_book else None,
+        "highlighted_text": body.highlighted_text,
+    }
+    try:
+        reservation = await conversation_store.reserve_turn(body.student_id, key, body.message.strip(), original_request)
+    except Exception:
+        logger.exception("[/conversation/stream] Could not reserve question")
+        raise HTTPException(status_code=503, detail="Could not confirm your question was saved. Retry the same question.")
+    if reservation["status"] == "conflict":
+        raise HTTPException(status_code=409, detail="This question key already belongs to a different message.")
+    if reservation["status"] == "busy":
+        raise HTTPException(status_code=409, detail="Your question is saved and already being answered. Try again shortly.")
+    original = reservation["request"] or original_request
     return StreamingResponse(
         _conversation_sse(
             student_id=body.student_id,
-            message=body.message,
-            track=body.track,
-            grade_level=body.grade_level,
-            history=[item.model_dump() for item in body.conversation_history],
-            current_book=body.current_book,
-            highlighted_text=body.highlighted_text,
+            message=body.message.strip(),
+            track=original.get("track"),
+            grade_level=original.get("grade_level") or "8",
+            submission_key=key,
+            reservation=reservation,
+            current_book=CurrentBookContext.model_validate(original["current_book"]) if original.get("current_book") else None,
+            highlighted_text=original.get("highlighted_text"),
         ),
         media_type="text/event-stream",
         headers={
-            "Cache-Control": "no-cache",
+            "Cache-Control": "private, no-store",
             "X-Accel-Buffering": "no",
         },
     )
