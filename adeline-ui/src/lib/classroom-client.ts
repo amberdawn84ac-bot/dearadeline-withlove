@@ -1,3 +1,4 @@
+import { accountFetch } from '@/lib/account-session';
 import { clearStudentDataCaches } from './brain-client';
 
 export const TRACKS = {
@@ -75,7 +76,7 @@ async function request<T>(student: string, item: string, body?: unknown, suffix 
   // The active dashboard identity is determined by the verified HttpOnly
   // cookie. A previously signed-in parent's Supabase session must not
   // override a learner's cookie on a shared computer.
-  const response = await fetch(`/brain/classroom/${encodeURIComponent(student)}/${encodeURIComponent(item)}${suffix}`, {
+  const response = await accountFetch(`/brain/classroom/${encodeURIComponent(student)}/${encodeURIComponent(item)}${suffix}`, {
     method: body === undefined ? 'GET' : 'POST', credentials: 'include', cache: 'no-store',
     headers: { 'Content-Type': 'application/json' },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -113,7 +114,7 @@ export type SavedUnitSummary = { item: string; topic: string; count: number };
 // The unit-map proxy prefers an explicit Authorization header for parent tools.
 // Student Today must use the active student cookie, never the parent's session.
 export async function listUnitMaps(): Promise<SavedUnitSummary[]> {
-  const response = await fetch('/brain/unit-maps', { credentials: 'same-origin', cache: 'no-store' });
+  const response = await accountFetch('/brain/unit-maps', { credentials: 'same-origin', cache: 'no-store' });
   if (!response.ok) throw new ClassroomRequestError('Your saved units are temporarily unavailable.');
   const rows = await response.json();
   if (!Array.isArray(rows)) throw new ClassroomRequestError('Your saved units could not be loaded.');
