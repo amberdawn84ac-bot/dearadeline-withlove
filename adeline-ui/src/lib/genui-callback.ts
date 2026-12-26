@@ -1,6 +1,7 @@
 "use client";
 
-const BRAIN_URL = process.env.NEXT_PUBLIC_BRAIN_URL ?? "";
+import { accountFetch } from '@/lib/account-session';
+const BRAIN_URL = "";
 
 export interface GenUICallbackResult {
   success: boolean;
@@ -22,7 +23,7 @@ export async function fireGenUICallback(params: {
 }): Promise<GenUICallbackResult | null> {
   if (!params.studentId || !params.lessonId) return null;
   try {
-    const res = await fetch(`${BRAIN_URL}/brain/genui/callback`, {
+    const res = await accountFetch(`${BRAIN_URL}/brain/genui/callback`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "include",
