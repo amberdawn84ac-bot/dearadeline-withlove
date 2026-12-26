@@ -1,5 +1,6 @@
 'use client';
 
+import { accountFetch } from '@/lib/account-session';
 import { useEffect, useMemo, useState } from 'react';
 import { Check, Copy, Mail, Users } from 'lucide-react';
 
@@ -14,7 +15,7 @@ export function FamilyConnection() {
   const [copied, setCopied] = useState<'code' | 'link' | null>(null);
 
   useEffect(() => {
-    fetch('/api/student-auth', { cache: 'no-store' })
+    accountFetch('/api/student-auth', { cache: 'no-store' })
       .then(async response => response.ok ? response.json() : null)
       .then(data => {
         if (!data?.user) return;
