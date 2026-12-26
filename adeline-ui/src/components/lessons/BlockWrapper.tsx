@@ -1,5 +1,6 @@
 "use client";
 
+import { accountFetch } from '@/lib/account-session';
 /**
  * BlockWrapper — the outer shell for every lesson block.
  *
@@ -13,7 +14,7 @@ import { FocusReset } from "@/components/gen-ui/patterns/FocusReset";
 import { useFocusMonitor } from "@/hooks/useFocusMonitor";
 import type { LessonBlockResponse } from "@/lib/brain-client";
 
-const BRAIN_URL = process.env.NEXT_PUBLIC_BRAIN_URL ?? "";
+const BRAIN_URL = "";
 
 interface BlockWrapperProps {
   block: LessonBlockResponse;
@@ -91,7 +92,7 @@ export default function BlockWrapper({
 
   const handleFocusResetDone = () => {
     if (!studentId) return;
-    fetch(`${BRAIN_URL}/brain/focus/reset-complete`, {
+    accountFetch(`${BRAIN_URL}/brain/focus/reset-complete`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ student_id: studentId }),
