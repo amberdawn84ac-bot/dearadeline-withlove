@@ -1,16 +1,16 @@
+import { accountFetch } from '@/lib/account-session';
 /**
  * Parent Dashboard API Client
  * Type-safe client for parent multi-student management endpoints
  */
 
-import { supabase } from '@/lib/supabase';
+import { scopedBearerToken } from '@/lib/account-auth';
 
 const BRAIN_URL = "/brain";
 
 /** Parent accounts use Supabase bearer auth; student cookies remain automatic. */
 async function getAuthHeaders(): Promise<Record<string, string>> {
-  const { data } = await supabase.auth.getSession();
-  const token = data.session?.access_token;
+  const token = await scopedBearerToken();
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
@@ -134,7 +134,7 @@ export interface ParentChatHistory {
 // ── API Functions ─────────────────────────────────────────────────────────────
 
 export async function listStudents(): Promise<StudentSummary[]> {
-  const res = await fetch(`${BRAIN_URL}/api/parent/students`, {
+  const res = await accountFetch(`${BRAIN_URL}/api/parent/students`, {
     headers: await getAuthHeaders(),
     credentials: 'include', // Important: sends auth cookies
     cache: "no-store",
@@ -144,7 +144,7 @@ export async function listStudents(): Promise<StudentSummary[]> {
 }
 
 export async function addStudent(payload: AddStudentRequest): Promise<StudentSummary> {
-  const res = await fetch(`${BRAIN_URL}/api/parent/students`, {
+  const res = await accountFetch(`${BRAIN_URL}/api/parent/students`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(await getAuthHeaders()) },
     credentials: 'include', // Important: sends auth cookies
@@ -166,7 +166,7 @@ export interface ClaimStudentResponse {
 }
 
 export async function claimStudent(code: string, privacyConsent: boolean): Promise<ClaimStudentResponse> {
-  const res = await fetch(`${BRAIN_URL}/students/claim`, {
+  const res = await accountFetch(`${BRAIN_URL}/students/claim`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(await getAuthHeaders()) },
     credentials: 'include',
@@ -180,7 +180,7 @@ export async function claimStudent(code: string, privacyConsent: boolean): Promi
 }
 
 export async function getFamilyDashboard(): Promise<FamilyDashboard> {
-  const res = await fetch(`${BRAIN_URL}/api/parent/dashboard`, {
+  const res = await accountFetch(`${BRAIN_URL}/api/parent/dashboard`, {
     headers: await getAuthHeaders(),
     credentials: 'include', // Important: sends auth cookies
     cache: "no-store",
@@ -199,7 +199,7 @@ export interface SpaceInsight {
 }
 
 export async function getSpacesInsights(limit = 20): Promise<SpaceInsight[]> {
-  const res = await fetch(`${BRAIN_URL}/api/parent/spaces-insights?limit=${limit}`, {
+  const res = await accountFetch(`${BRAIN_URL}/api/parent/spaces-insights?limit=${limit}`, {
     headers: await getAuthHeaders(),
     credentials: 'include',
     cache: 'no-store',
@@ -212,7 +212,7 @@ export async function getSpacesInsights(limit = 20): Promise<SpaceInsight[]> {
 export async function enqueueFamilyInvestigation(
   householdId: string, slot: 'family' | 'science' | 'history', canonicalTopic: string, track: string,
 ): Promise<void> {
-  const res = await fetch(`${BRAIN_URL}/learning-plan/family-investigation-queue`, {
+  const res = await accountFetch(`${BRAIN_URL}/learning-plan/family-investigation-queue`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(await getAuthHeaders()) },
     credentials: 'include',
@@ -225,7 +225,7 @@ export async function enqueueFamilyInvestigation(
 
 export async function getParentAdelineHistory(before?: string): Promise<ParentChatHistory> {
   const query = before ? `?before=${encodeURIComponent(before)}` : '';
-  const res = await fetch(`${BRAIN_URL}/api/parent/adeline/history${query}`, {
+  const res = await accountFetch(`${BRAIN_URL}/api/parent/adeline/history${query}`, {
     headers: await getAuthHeaders(),
     credentials: 'include',
     cache: 'no-store',
@@ -238,7 +238,7 @@ export async function askParentAdeline(
   message: string,
   submissionKey: string,
 ): Promise<ParentChatRecord> {
-  const res = await fetch(`${BRAIN_URL}/api/parent/adeline`, {
+  const res = await accountFetch(`${BRAIN_URL}/api/parent/adeline`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(await getAuthHeaders()) },
     credentials: 'include',
@@ -259,7 +259,7 @@ export async function updateStudent(
   studentId: string,
   payload: UpdateStudentRequest
 ): Promise<{ message: string }> {
-  const res = await fetch(`${BRAIN_URL}/api/parent/students/${encodeURIComponent(studentId)}`, {
+  const res = await accountFetch(`${BRAIN_URL}/api/parent/students/${encodeURIComponent(studentId)}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json", ...(await getAuthHeaders()) },
     credentials: 'include', // Important: sends auth cookies
@@ -270,7 +270,7 @@ export async function updateStudent(
 }
 
 export async function removeStudent(studentId: string): Promise<{ message: string }> {
-  const res = await fetch(`${BRAIN_URL}/api/parent/students/${encodeURIComponent(studentId)}`, {
+  const res = await accountFetch(`${BRAIN_URL}/api/parent/students/${encodeURIComponent(studentId)}`, {
     method: "DELETE",
     headers: await getAuthHeaders(),
     credentials: 'include', // Important: sends auth cookies
