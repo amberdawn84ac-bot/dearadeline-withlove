@@ -1,5 +1,6 @@
 'use client';
 
+import { accountFetch } from '@/lib/account-session';
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { Gamepad2, Loader2, MessageCircle, Users, Wrench } from 'lucide-react';
 
@@ -25,7 +26,7 @@ export default function FamilyRoomPage() {
 
   const load = useCallback(async () => {
     try {
-      const response = await fetch('/brain/family/feed', { credentials: 'include', cache: 'no-store' });
+      const response = await accountFetch('/brain/family/feed', { credentials: 'include', cache: 'no-store' });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.detail || 'The family room could not be opened.');
       setFeed(data);
@@ -43,7 +44,7 @@ export default function FamilyRoomPage() {
     setStatus('saving');
     setError('');
     try {
-      const response = await fetch('/brain/family/feed', {
+      const response = await accountFetch('/brain/family/feed', {
         method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ kind, title: title.trim() || null, body, resource_url: resourceUrl.trim() || null }),
       });
