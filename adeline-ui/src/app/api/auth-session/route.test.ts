@@ -157,12 +157,12 @@ describe('GET /api/auth-session', () => {
 describe('GET auth rejection and availability', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it.each([401, 403, 429, 500, 503])('handles status %i without clearing sessions on outages', async (status) => {
+  it.each([401, 403, 429, 500, 503])('handles status %i without mutating the cookie from a read', async (status) => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({}, { status })));
     const response = await GET(jsonRequest('GET', undefined, 'auth_token=' + parentJwt()));
     const rejected = status === 401 || status === 403;
     expect(response.status).toBe(rejected ? 401 : 503);
-    expect(cookieHeader(response).includes('Max-Age=0')).toBe(rejected);
+    expect(cookieHeader(response)).toBe('');
   });
 
   it('keeps the cookie if the verification service returns a malformed success', async () => {
