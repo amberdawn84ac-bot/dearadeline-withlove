@@ -24,6 +24,7 @@ import { DefaultChatTransport } from 'ai';
 import { extractTextParts } from '@/types/lesson-stream';
 import { MessageCircle, X, ChevronLeft, Send } from 'lucide-react';
 import { useReader } from '@/lib/reader-context';
+import { accountFetch } from '@/lib/account-session';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TYPES
@@ -57,6 +58,7 @@ export function ReaderChatSidebar({ studentId, isOpen, onToggle }: ReaderChatSid
   // useChat to re-initialize its reducer and triggers an infinite update loop.
   const chatTransport = useMemo(() => new DefaultChatTransport({
     api: '/api/reader-chat',
+    fetch: accountFetch,
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }), []);
 
