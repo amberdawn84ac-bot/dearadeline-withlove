@@ -89,9 +89,9 @@ export async function GET(request: NextRequest) {
 
   if (!session.ok) {
     const rejected = session.status === 401 || session.status === 403;
-    const response = sessionResponse({ ok: false }, rejected ? 401 : 503);
-    if (rejected) clearSessionCookie(response, request);
-    return response;
+    // A read-only check may return after a different login. Do not let an
+    // old response delete the new account's cookie.
+    return sessionResponse({ ok: false }, rejected ? 401 : 503);
   }
 
   const userId = await verifiedSubject(session, token);
