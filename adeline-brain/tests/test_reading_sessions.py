@@ -63,3 +63,44 @@ def test_imported_book_can_open_before_reading_level_is_assigned():
     book = BookDetailResponse(id='book-1', title='A classic', author='Author',
                               track='ENGLISH_LITERATURE', lexile_level=None, grade_band=None)
     assert book.lexile_level is None
+
+@pytest.mark.asyncio
+async def test_checkpoint_rejects_active_account_switch_before_database(monkeypatch):
+    denied = AsyncMock(side_effect=AssertionError("No database write allowed"))
+    monkeypatch.setattr(api, "_get_conn", denied)
+    payload = api.ReadingCheckpoint(revision=0, reading_seconds=30, expected_student_id="student-1")
+    with pytest.raises(HTTPException) as error:
+        await api.save_reading_checkpoint("session-1", payload, "student-2")
+    assert error.value.status_code == 403
+    denied.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_checkpoint_rejects_stale_device_without_overwriting(monkeypatch):
+    conn = connection(monkeypatch, [record(progressRevision=5, readingSeconds=135, currentLocation="epubcfi(new)")])
+    @asynccontextmanager
+    async def transaction():
+        yield
+    conn.transaction = transaction
+    payload = api.ReadingCheckpoint(revision=4, reading_seconds=180, current_location="epubcfi(old)", expected_student_id="student-1")
+    with pytest.raises(HTTPException) as error:
+        await api.save_reading_checkpoint("session-1", payload, "student-1")
+    assert error.value.status_code == 409
+    assert conn.fetchrow.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_checkpoint_retry_is_idempotent_and_preserves_finished_status(monkeypatch):
+    row = record(status="finished", progressRevision=3, readingSeconds=122, minutesRead=2,
+                 currentLocation="epubcfi(saved)", bookmarks='[{"cfi":"epubcfi(saved)","chapter":"chapter.xhtml"}]')
+    conn = connection(monkeypatch, [row])
+    @asynccontextmanager
+    async def transaction():
+        yield
+    conn.transaction = transaction
+    payload = api.ReadingCheckpoint(revision=2, reading_seconds=122, current_location="epubcfi(saved)",
+        bookmarks=[api.Bookmark(cfi="epubcfi(saved)", chapter="chapter.xhtml")], expected_student_id="student-1")
+    result = await api.save_reading_checkpoint("session-1", payload, "student-1")
+    assert result.progress_revision == 3 and result.reading_seconds == 122
+    assert result.status == "finished"
+    assert conn.fetchrow.call_count == 1
