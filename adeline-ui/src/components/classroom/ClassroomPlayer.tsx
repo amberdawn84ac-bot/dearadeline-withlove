@@ -4,9 +4,10 @@ import StudyGroup from '@/components/classroom/StudyGroup';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ActivityLab from './ActivityLab';
+import useClassroomDrafts from './useClassroomDrafts';
 import SceneVisual, { LessonImage } from './SceneVisual';
 import LearningReviewPanel from './LearningReview';
-import { ActivityWork, ClassroomRequestError, ClassroomScene, ClassroomState, Feedback, ClassroomTurn, SceneMaterial, getSceneMaterials, saveClassroomPosition, reviewClassroomResponse, talkToClassroom, submitClassroomResponse } from '@/lib/classroom-client';
+import { ActivityWork, ClassroomRequestError, ClassroomScene, ClassroomState, ClassroomDrafts, Feedback, ClassroomTurn, SceneMaterial, getSceneMaterials, getClassroomDrafts, saveClassroomPosition, reviewClassroomResponse, talkToClassroom, submitClassroomResponse } from '@/lib/classroom-client';
 import { matterMenu } from '@/lib/classroom-models';
 
 function sortingChoices(response: string): Record<string, string> {
@@ -38,10 +39,32 @@ type PlayerProps = { state: ClassroomState; studentId: string; itemId: string; g
 
 export default function ClassroomPlayer(props: PlayerProps) {
   // A different learner or lesson must never inherit the mounted editor's state.
-  return <ClassroomPlayerSession key={JSON.stringify([props.studentId, props.itemId, props.state.id])} {...props} />;
+  return <ClassroomDraftBoundary key={JSON.stringify([props.studentId, props.itemId, props.state.id])} {...props} />;
 }
 
-function ClassroomPlayerSession({ state, studentId, itemId, grade }: PlayerProps) {
+function ClassroomDraftBoundary(props: PlayerProps) {
+  const { state, studentId, itemId } = props;
+  const [drafts, setDrafts] = useState<ClassroomDrafts>();
+  const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    if (!state.drafts_available) return;
+    let active = true;
+    setError('');
+    void getClassroomDrafts(studentId, itemId).then(
+      result => { if (active) setDrafts(result); },
+      reason => { if (active) setError(reason instanceof Error ? reason.message : 'Your drafts could not be recovered.'); },
+    );
+    return () => { active = false; };
+  }, [studentId, itemId, state.drafts_available, retry]);
+  if (state.drafts_available && drafts === undefined) return <section className="mx-auto max-w-3xl rounded-2xl border p-6">
+    {error ? <><p role="alert">{error} No draft has been changed.</p><button onClick={() => setRetry(n => n + 1)} className="mt-3 min-h-11 rounded-xl border px-4">Retry recovery</button></> : <p role="status">Recovering your classroom drafts…</p>}
+  </section>;
+  return <ClassroomPlayerSession {...props} initialDrafts={drafts} />;
+}
+
+function ClassroomPlayerSession({ state, studentId, itemId, grade, initialDrafts }: PlayerProps & { initialDrafts?: ClassroomDrafts }) {
+  const draftSync = useClassroomDrafts(studentId, itemId, initialDrafts);
   const classroom = state.classroom!;
   const positionKey = `adeline:scene:${studentId}:${itemId}`;
   const [index, setIndex] = useState(() => {
@@ -84,6 +107,10 @@ function ClassroomPlayerSession({ state, studentId, itemId, grade }: PlayerProps
       },
     );
   }, [studentId, itemId, targetScene, checkpoint, positionError, positionSaving]);
+  // Initialize from the recovered document before the first interactive paint.
+  // Effects still reset the editor when the learner moves to another page.
+  const bootWork = draftSync.value(targetScene, 'work');
+  const bootDraft = bootWork && bootWork.base_submission_key === (state.responses?.[targetScene]?.feedback.submission_key ?? null) ? bootWork : null;
   const [focus, setFocus] = useState<string | null>(null);
   const [narratedNode, setNarratedNode] = useState<string | null>(null);
   const [highlightId, setHighlightId] = useState<string | null>(null);
@@ -93,7 +120,8 @@ function ClassroomPlayerSession({ state, studentId, itemId, grade }: PlayerProps
   const [narrationIndex, setNarrationIndex] = useState(0);
   const [speaking, setSpeaking] = useState(false);
   const [paused, setPaused] = useState(false);
-  const [activityDirty, setActivityDirty] = useState(false);
+  const [activityDirty, setActivityDirty] = useState(() => !!bootDraft?.activity);
+  const [labReset, setLabReset] = useState(0);
   const [showTranscript, setShowTranscript] = useState(false);
   const narrationToken = useRef(0);
   const restoredScene = useRef<string | null>(null);
@@ -130,23 +158,44 @@ function ClassroomPlayerSession({ state, studentId, itemId, grade }: PlayerProps
   useEffect(() => {
     if (promisesMaterial && !pageMaterials.length && !materialErrors[scene.id]) void loadMaterials(scene.id);
   }, [scene.id, promisesMaterial, pageMaterials.length, loadMaterials, materialErrors]);
-  const [response, setResponse] = useState('');
-  const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const [response, setResponse] = useState(() => bootDraft?.text ?? state.responses?.[targetScene]?.text ?? '');
+  const [feedback, setFeedback] = useState<Feedback | null>(() => bootDraft ? null : state.responses?.[targetScene]?.feedback ?? null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const pending = useRef<{ text: string; key: string } | null>(null);
   const [saved, setSaved] = useState(state.responses ?? {});
   const [speechAvailable, setSpeechAvailable] = useState(false);
   const [dialogue, setDialogue] = useState<Record<string, ClassroomTurn[]>>(state.dialogue ?? {});
-  const [question, setQuestion] = useState('');
+  const [question, setQuestion] = useState(() => draftSync.value(targetScene, 'question')?.text ?? '');
   const [asking, setAsking] = useState(false);
   const questionKey = useRef<{ text: string; key: string } | null>(null);
+  const baseKey = saved[scene.id]?.feedback.submission_key ?? null;
+  const workDraft = draftSync.value(scene.id, 'work');
+  const staleWork = !!workDraft && workDraft.base_submission_key !== baseKey;
+  const activeWorkDraft = staleWork ? null : workDraft;
+  function changeResponse(value: string) {
+    setResponse(value); setFeedback(null);
+    draftSync.edit(scene.id, 'work', value === (saved[scene.id]?.text ?? '') ? null : { text: value, base_submission_key: baseKey, activity: null });
+  }
+  function changeQuestion(value: string) {
+    setQuestion(value);
+    draftSync.edit(scene.id, 'question', value ? { text: value, base_submission_key: null, activity: null } : null);
+  }
+  function changeLab(text: string, activity: ActivityWork) {
+    draftSync.edit(scene.id, 'work', activity.stage === 'prediction' && !text ? null : { text, base_submission_key: baseKey, activity });
+  }
   async function ask(message = question) {
     if (!message.trim() || asking) return;
     setAsking(true); setError('');
     if (questionKey.current?.text !== message) questionKey.current = { text: message, key: crypto.randomUUID() };
     try {
-      const turn = await talkToClassroom(studentId, itemId, scene.id, message, questionKey.current.key);
+      // The provider sees the message only after an explicit Send. A hint
+      // request does not overwrite or clear a separately typed question.
+      const receipt = draftSync.enabled && message === question ? await draftSync.flush(scene.id, 'question', { text: message, base_submission_key: null, activity: null }) : undefined;
+      const turn = receipt?.value
+        ? await talkToClassroom(studentId, itemId, scene.id, message, receipt.value.submission_key, receipt.revision)
+        : await talkToClassroom(studentId, itemId, scene.id, message, questionKey.current.key);
+      if (receipt) draftSync.submitted(scene.id, 'question', receipt);
       setDialogue(current => ({ ...current, [scene.id]: [...(current[scene.id] ?? []).filter(t => t.key !== turn.key), turn] }));
       if (message === question) setQuestion('');
       questionKey.current = null;
@@ -161,14 +210,17 @@ function ClassroomPlayerSession({ state, studentId, itemId, grade }: PlayerProps
   const hasLab = !!(scene.interaction || scene.simulation);
   const dirty = activityDirty || (!hasLab && response !== (saved[scene.id]?.text ?? ''));
   const attemptPending = scene.response_required && !saved[scene.id];
+  const unsafeDraft = draftSync.enabled ? draftSync.pending || staleWork : dirty || !!question.trim();
+  const pageBlocked = draftSync.enabled ? unsafeDraft : dirty;
   useEffect(() => {
-    if (!positionPending && !positionSaving && !dirty && !question.trim() && !asking && !saving) return;
+    if (!positionPending && !positionSaving && !unsafeDraft && !asking && !saving) return;
     const warn = (event: BeforeUnloadEvent) => { if (!leavingPosition.current) { event.preventDefault(); event.returnValue = ''; } };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [positionPending, positionSaving, dirty, question, asking, saving]);
-  function reopenSavedClassroom() {
-    if (dirty || question.trim() || asking || saving) return;
+  }, [positionPending, positionSaving, unsafeDraft, asking, saving]);
+  function reopenSavedClassroom(discardLocal = false) {
+    if (asking || saving || (!discardLocal && unsafeDraft)) return;
+    if (discardLocal && unsafeDraft && !window.confirm('Reopen the saved classroom? Unacknowledged changes on this device may be lost.')) return;
     const url = new URL(window.location.href);
     url.searchParams.delete('scene');
     leavingPosition.current = true;
@@ -187,12 +239,12 @@ function ClassroomPlayerSession({ state, studentId, itemId, grade }: PlayerProps
       heading.current?.scrollIntoView?.({ block: 'start' });
     }
     narrationToken.current += 1; setShowTranscript(false);
-    setFocus(null); setNarratedNode(null); setHighlightId(null); setAnnotation(null); setNarrationIndex(0); setSpeaking(false); setPaused(false); setActivityDirty(false);
+    setFocus(null); setNarratedNode(null); setHighlightId(null); setAnnotation(null); setNarrationIndex(0); setSpeaking(false); setPaused(false); setActivityDirty(!!activeWorkDraft?.activity);
     setNarrationText('');
-    setQuestion(''); questionKey.current = null;
-    setResponse(saved[scene.id]?.text ?? ''); setFeedback(saved[scene.id]?.feedback ?? null); setError(''); pending.current = null;
+    setQuestion(draftSync.value(scene.id, 'question')?.text ?? ''); questionKey.current = null;
+    setResponse(activeWorkDraft?.text ?? saved[scene.id]?.text ?? ''); setFeedback(activeWorkDraft ? null : saved[scene.id]?.feedback ?? null); setError(''); pending.current = null;
     window.speechSynthesis?.cancel();
-  }, [scene.id, saved]);
+  }, [scene.id, saved, activeWorkDraft, draftSync]);
   function stopNarration() {
     narrationToken.current += 1;
     window.speechSynthesis?.cancel(); setSpeaking(false); setPaused(false); setFocus(null); setNarratedNode(null);
@@ -244,12 +296,16 @@ function ClassroomPlayerSession({ state, studentId, itemId, grade }: PlayerProps
     void reviewClassroomResponse(studentId, itemId, key).then(updateReview, () => updateReview());
   }
   async function saveActivity(text: string, activity: ActivityWork) {
-    if (saving) throw new Error('Please wait for the current save.');
+    if (saving || staleWork) throw new Error('Reopen the saved classroom before submitting this work.');
     setSaving(true); setError('');
     const fingerprint = JSON.stringify({ text, activity });
     if (pending.current?.text !== fingerprint) pending.current = { text: fingerprint, key: crypto.randomUUID() };
     try {
-      const receipt = await submitClassroomResponse(studentId, itemId, scene.id, text, pending.current.key, activity);
+      const draft = draftSync.enabled ? await draftSync.flush(scene.id, 'work', { text, activity, base_submission_key: baseKey }) : undefined;
+      const receipt = draft?.value
+        ? await submitClassroomResponse(studentId, itemId, scene.id, text, draft.value.submission_key, activity, draft.revision)
+        : await submitClassroomResponse(studentId, itemId, scene.id, text, pending.current.key, activity);
+      if (draft) draftSync.submitted(scene.id, 'work', draft);
       const result = { ...receipt, assessment_pending: activity.stage === 'observation' && !!receipt.submission_key };
       setSaved(current => ({ ...current, [scene.id]: { text, feedback: result, activity } }));
       setFeedback(result); pending.current = null; setActivityDirty(false);
@@ -258,11 +314,15 @@ function ClassroomPlayerSession({ state, studentId, itemId, grade }: PlayerProps
     finally { setSaving(false); }
   }
   async function save() {
-    if (!response.trim() || saving || !sortingComplete) return;
+    if (!response.trim() || saving || !sortingComplete || staleWork) return;
     setSaving(true); setError('');
     if (pending.current?.text !== response) pending.current = { text: response, key: crypto.randomUUID() };
     try {
-      const receipt = await submitClassroomResponse(studentId, itemId, scene.id, response, pending.current.key);
+      const draft = draftSync.enabled ? await draftSync.flush(scene.id, 'work', { text: response, activity: null, base_submission_key: baseKey }) : undefined;
+      const receipt = draft?.value
+        ? await submitClassroomResponse(studentId, itemId, scene.id, response, draft.value.submission_key, undefined, draft.revision)
+        : await submitClassroomResponse(studentId, itemId, scene.id, response, pending.current.key);
+      if (draft) draftSync.submitted(scene.id, 'work', draft);
       const result = { ...receipt, assessment_pending: !!receipt.submission_key };
       setSaved(current => ({ ...current, [scene.id]: { text: response, feedback: result } })); setFeedback(result); pending.current = null;
       reviewSavedWork(scene.id, result);
@@ -282,13 +342,13 @@ function ClassroomPlayerSession({ state, studentId, itemId, grade }: PlayerProps
   const task = <div className={`space-y-2 leading-7 ${focus === 'task' ? 'rounded-xl ring-2 ring-[#bba978] ring-offset-4' : ''}`}>
     <p>{scene.learner_task}</p><p className="text-sm">{scene.family_roles[band]}</p>
   </div>;
-  const responseForm = !hasLab && <fieldset className="space-y-3" disabled={saving}><legend className="mb-3 font-semibold">{scene.question?.prompt ?? (scene.sorting ? 'Check your classifications' : scene.portfolio_title ?? 'Record your work')}</legend>
-    {scene.question ? scene.question.choices.map(choice => <label key={choice.id} className="flex cursor-pointer gap-3 rounded-xl border border-[#c9bfa9] bg-white p-4 has-[:checked]:border-[#183d32] has-[:checked]:bg-[#e7efdf]"><input type="radio" name={`answer-${scene.id}`} value={choice.id} checked={response === choice.id} onChange={() => { setResponse(choice.id); setFeedback(null); }} />{choice.label}</label>) : !scene.sorting && <textarea aria-label="Your response" rows={5} value={response} onChange={e => { setResponse(e.target.value); setFeedback(null); }} className="w-full rounded-xl border border-[#c9bfa9] bg-white p-4" />}
+  const responseForm = !hasLab && <fieldset className="space-y-3" disabled={saving || staleWork}><legend className="mb-3 font-semibold">{scene.question?.prompt ?? (scene.sorting ? 'Check your classifications' : scene.portfolio_title ?? 'Record your work')}</legend>
+    {scene.question ? scene.question.choices.map(choice => <label key={choice.id} className="flex cursor-pointer gap-3 rounded-xl border border-[#c9bfa9] bg-white p-4 has-[:checked]:border-[#183d32] has-[:checked]:bg-[#e7efdf]"><input type="radio" name={`answer-${scene.id}`} value={choice.id} checked={response === choice.id} onChange={() => changeResponse(choice.id)} />{choice.label}</label>) : !scene.sorting && <textarea aria-label="Your response" rows={5} maxLength={8000} value={response} onChange={e => changeResponse(e.target.value)} className="w-full rounded-xl border border-[#c9bfa9] bg-white p-4" />}
     <button onClick={save} disabled={!response.trim() || saving || !sortingComplete} className="min-h-11 rounded-xl bg-[#183d32] px-5 py-3 text-white disabled:opacity-50">{saving ? 'Saving…' : scene.question || scene.sorting ? 'Check and save' : scene.portfolio_title ? 'Save my evidence' : 'Save my work'}</button>
   </fieldset>;
   const activity = <div className={focus === 'activity' ? 'rounded-2xl ring-2 ring-[#bba978] ring-offset-4' : ''}>
-    {scene.sorting && <SortingActivity scene={scene} response={response} disabled={saving} onChange={value => { setResponse(value); setFeedback(null); }} />}
-    {hasLab && <ActivityLab key={`${studentId}:${itemId}:${scene.id}`} scene={scene} saved={saved[scene.id]} saving={saving} onSave={saveActivity} onDirty={setActivityDirty} narratedNode={narratedNode} />}
+    {scene.sorting && <SortingActivity scene={scene} response={response} disabled={saving || staleWork} onChange={changeResponse} />}
+    {hasLab && <ActivityLab key={`${studentId}:${itemId}:${scene.id}:${labReset}`} scene={scene} saved={saved[scene.id]} saving={saving || staleWork} onSave={saveActivity} onDirty={setActivityDirty} draft={activeWorkDraft} onDraft={changeLab} narratedNode={narratedNode} />}
   </div>;
   const project = <div className="rounded-2xl border border-[#d9cfbc] bg-[#fff9ec] p-5">
     {scene.materials.length > 0 && <div className="mb-5"><h3 className="font-semibold">Gather</h3><ul className="mt-2 flex flex-wrap gap-2">{scene.materials.map(material => <li key={material} className="rounded-lg bg-[#f2ead7] px-3 py-1">{material}</li>)}</ul></div>}
@@ -296,7 +356,7 @@ function ClassroomPlayerSession({ state, studentId, itemId, grade }: PlayerProps
     <ol className="mt-3 list-decimal space-y-3 pl-5 leading-7">{scene.steps.map(step => <li key={step}>{step}</li>)}</ol>
   </div>;
   const review = feedback && saved[scene.id]?.feedback.submission_key === feedback.submission_key ? saved[scene.id]?.feedback : feedback;
-  const nextDisabled = index === classroom.scenes.length - 1 || saving || asking || dirty || attemptPending;
+  const nextDisabled = index === classroom.scenes.length - 1 || saving || asking || pageBlocked || attemptPending;
   const narrationFinished = narrationIndex >= scene.actions.length;
   return <main className="mx-auto max-w-6xl space-y-6 text-[#183d32]">
     <header className="rounded-3xl bg-[#183d32] p-7 text-[#fff9ec] md:p-10"><h1 className="text-3xl md:text-4xl">{classroom.blueprint.title}</h1><p className="mt-3 max-w-3xl text-lg">{classroom.blueprint.essential_question}</p></header>
@@ -343,24 +403,30 @@ function ClassroomPlayerSession({ state, studentId, itemId, grade }: PlayerProps
         {review?.submission_key && <details open={scene.type === 'pbl'||review.assessment?.findings.some(f=>f.result==='developing')}><summary className="cursor-pointer font-semibold">Learning review</summary><LearningReviewPanel key={review.submission_key} feedback={review} studentId={studentId} itemId={itemId} track={state.request?.track ?? classroom.blueprint.integrated_tracks[0]} /></details>}
         <div className="sticky bottom-0 z-10 border-t border-[#d9cfbc] bg-[#fffdf7] py-3">
           {saving ? <p role="status" className="mb-2 text-sm">Saving your work…</p> : dirty ? <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
-            <p>Save your work before changing pages.</p>
-            {!hasLab && <button onClick={() => { setResponse(saved[scene.id]?.text ?? ''); setFeedback(saved[scene.id]?.feedback ?? null); setError(''); pending.current = null; }} className="min-h-11 underline">Discard unsaved changes</button>}
+            <p>{draftSync.enabled ? 'Submit your attempt when ready. A draft does not unlock required work.' : 'Save your work before changing pages.'}</p>
+            {(!hasLab || draftSync.enabled) && <button disabled={staleWork} onClick={() => { draftSync.edit(scene.id, 'work', null); setResponse(saved[scene.id]?.text ?? ''); setFeedback(saved[scene.id]?.feedback ?? null); setError(''); pending.current = null; setActivityDirty(false); setLabReset(n => n + 1); }} className="min-h-11 underline">{draftSync.enabled ? 'Discard draft' : 'Discard unsaved changes'}</button>}
           </div> : attemptPending ? <p className="mb-2 text-sm">Save your first attempt above to unlock the next page.</p> : asking ? <p className="mb-2 text-sm">Waiting for Adeline’s reply…</p> : null}
+          {draftSync.enabled && (draftSync.conflict || staleWork ? <div className="mb-2 text-sm" role="alert">
+            <p>Your draft or submitted work changed elsewhere. This device will not overwrite it.</p>
+            <button disabled={asking || saving} onClick={() => reopenSavedClassroom(true)} className="min-h-11 underline">Reopen recovered classroom</button>
+          </div> : draftSync.failed ? <div className="mb-2 text-sm" role="alert"><p>Draft is not synced. Keep this page open and retry.</p><button onClick={draftSync.retry} className="min-h-11 underline">Retry draft sync</button></div>
+          : draftSync.pending ? <p aria-live="polite" className="mb-2 text-xs">Saving draft…</p>
+          : dirty || question.trim() ? <p aria-live="polite" className="mb-2 text-xs">Draft saved to your account — not submitted.</p> : null)}
           {checkpoint === undefined ? <p className="mb-2 text-xs">Page sync is unavailable. This browser remembers your place.</p> : positionError === 'conflict' ? <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
             <p>Your saved place changed on another device. Reopen it to avoid overwriting it.</p>
-            <button disabled={dirty || !!question.trim() || asking || saving} onClick={reopenSavedClassroom} className="min-h-11 underline disabled:opacity-50">Reopen saved classroom</button>
+            <button disabled={unsafeDraft || asking || saving} onClick={() => reopenSavedClassroom()} className="min-h-11 underline disabled:opacity-50">Reopen saved classroom</button>
           </div> : positionError ? <div className="mb-2 flex items-center gap-2 text-sm">
             <p role="alert">Your page change has not synced.</p><button onClick={() => setPositionError(null)} className="min-h-11 underline">Retry page sync</button>
           </div> : positionPending || positionSaving ? <p className="mb-2 text-xs" aria-live="polite">Syncing your place…</p> : <p className="mb-2 text-xs" aria-live="polite">Place saved to your account.</p>}
           <nav aria-label="Exploration pages" className="flex justify-between gap-3">
-            <button disabled={index === 0 || saving || asking || dirty} onClick={() => setIndex(i => i - 1)} className="min-h-11 rounded-xl border px-5 disabled:opacity-40">Previous</button>
+            <button disabled={index === 0 || saving || asking || pageBlocked} onClick={() => setIndex(i => i - 1)} className="min-h-11 rounded-xl border px-5 disabled:opacity-40">Previous</button>
             {index < classroom.scenes.length - 1 ? <button disabled={nextDisabled} onClick={() => setIndex(i => i + 1)} className="min-h-11 rounded-xl bg-[#183d32] px-5 text-white disabled:opacity-40">Next</button> : <Link href="/dashboard" className="inline-flex min-h-11 items-center rounded-xl border px-5">Back to Today</Link>}
           </nav>
         </div>
       </article>
       <aside className="space-y-4" aria-label="Talk with Adeline"><h2 className="text-lg font-semibold">Adeline</h2>{(pageMaterials.length > 0 || promisesMaterial) && <a href={`#scene-materials-${scene.id}`} className="block font-semibold underline">View this page’s materials ↓</a>}{discussionActions.map((action, i) => { const role = classroom.blueprint.roster.find(r => r.id === action.role_id); return <div key={`${scene.id}-${i}`} className="rounded-2xl border border-[#d9cfbc] bg-white p-5"><p className="font-semibold">{role?.name ?? 'Adeline'}</p><p className="mt-2 leading-7">{action.text}</p></div>; })}
         {(dialogue[scene.id] ?? []).map(turn => <div key={turn.key} className="space-y-3 rounded-2xl border border-[#d9cfbc] bg-white p-5"><p className="text-sm"><b>You:</b> {turn.question}</p><p className="leading-7"><b>Adeline:</b> {turn.answer}</p></div>)}
-        <form onSubmit={e => { e.preventDefault(); void ask(); }} className="grid gap-3 rounded-2xl border border-[#d9cfbc] bg-white p-5"><label htmlFor="classroom-question" className="font-semibold">Talk it through with Adeline</label><textarea id="classroom-question" rows={3} maxLength={4000} value={question} disabled={asking} onChange={e => setQuestion(e.target.value)} className="rounded-xl border p-3" placeholder="Ask a question, or explain your thinking…" /><button type="button" disabled={asking} onClick={() => void ask("Give me one small hint using a different example, then let me try.")} className="min-h-11 rounded-xl border border-[#bba978] px-4 py-3 disabled:opacity-50">Give me a hint</button><button disabled={asking || !question.trim()} className="min-h-11 rounded-xl bg-[#183d32] px-4 py-3 text-white disabled:opacity-50">{asking ? 'Adeline is thinking…' : 'Send'}</button></form>
+        <form onSubmit={e => { e.preventDefault(); void ask(); }} className="grid gap-3 rounded-2xl border border-[#d9cfbc] bg-white p-5"><label htmlFor="classroom-question" className="font-semibold">Talk it through with Adeline</label><textarea id="classroom-question" rows={3} maxLength={4000} value={question} disabled={asking} onChange={e => changeQuestion(e.target.value)} className="rounded-xl border p-3" placeholder="Ask a question, or explain your thinking…" /><button type="button" disabled={asking} onClick={() => void ask("Give me one small hint using a different example, then let me try.")} className="min-h-11 rounded-xl border border-[#bba978] px-4 py-3 disabled:opacity-50">Give me a hint</button><button disabled={asking || !question.trim()} className="min-h-11 rounded-xl bg-[#183d32] px-4 py-3 text-white disabled:opacity-50">{asking ? 'Adeline is thinking…' : 'Send'}</button></form>
       </aside>
     </div>
   </main>;

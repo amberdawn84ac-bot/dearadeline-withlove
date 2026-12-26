@@ -1612,3 +1612,124 @@ async def test_classroom_position_is_durable_revisioned_and_not_evidence(monkeyp
     finally:
         await config.close_db_pool()
         await redis.aclose()
+
+
+@pytest.mark.asyncio
+async def test_classroom_private_drafts_resume_without_awarding_evidence(monkeypatch):
+    from app.curriculum.classroom import Blueprint, Classroom, Scene
+    from tests.test_classroom import blueprint, scene
+    from tests.test_interactive_models import model_scene
+
+    redis = disposable_redis()
+    suffix = uuid4().hex
+    learner, parent, outsider, admin = (f"draft-{role}-{suffix}" for role in ("learner", "parent", "outsider", "admin"))
+    for module in (canonical_store, rate_limit, redis_client):
+        monkeypatch.setattr(module, "redis_client", redis)
+    coach = AsyncMock(side_effect=lambda policy, schema, context: schema.model_validate({"message": "Compare the two observations.", "teaching_move": "explain"}))
+    monkeypatch.setattr(classrooms, "generate_json", coach)
+    try:
+        conn = await config.get_db_conn()
+        try:
+            for user_id, role, owner in ((parent, "PARENT", None), (learner, "STUDENT", parent), (outsider, "STUDENT", None), (admin, "ADMIN", None)):
+                await conn.execute('INSERT INTO "User"(id,name,email,role,"parentId") VALUES ($1,$1,$2,$3,$4)',
+                                   user_id, f"{user_id}@example.test", role, owner)
+        finally:
+            await conn.close()
+        request = {"topic": f"Synthetic heating model {suffix}", "track": "CREATION_SCIENCE", "level": "8"}
+        plan = blueprint()
+        plan["scenes"][0].update(type="interactive", purpose="independent_attempt")
+        model = Classroom(blueprint=Blueprint(**plan), scenes=[model_scene(), *[Scene(**scene(i)) for i in range(1, 4)]])
+        slug = classrooms.classroom_slug(classrooms.ClassroomRequest(**request), learner)
+        await canonical_store.canonical_store.save(slug, {
+            "id": slug, "topic": request["topic"], "title": model.blueprint.title, "track": request["track"],
+            "oas_standards": [], "researcher_activated": False, "agent_name": "CI seed",
+            "blocks": [{"metadata": {"classroom": model.model_dump()}}],
+        })
+        path = f"/brain/classroom/{learner}/draft-{suffix}"
+        auth = {"Authorization": f"Bearer {token(learner)}"}
+
+        def draft(scene_id, channel, text, revision=0, base=None, activity=None, key=None):
+            return {"scene_id": scene_id, "channel": channel, "revision": revision, "value": {
+                "submission_key": key or uuid4().hex, "base_submission_key": base, "text": text, "activity": activity,
+            }}
+
+        async def evidence_count():
+            conn = await config.get_db_conn()
+            try:
+                count = await conn.fetchval('SELECT count(*) FROM "EvidenceAttempt" WHERE "studentId"=$1', learner)
+                assert await conn.fetchval('SELECT count(*) FROM "TranscriptEntry" WHERE "studentId"=$1', learner) == 0
+                return count
+            finally:
+                await conn.close()
+
+        async with AsyncClient(transport=ASGITransport(app=production_app), base_url="http://test", headers=auth) as first:
+            opened = checked(await first.post(path, json=request))
+            assert opened["drafts_available"] and opened["responses"] == {}
+            assert checked(await first.get(path + "/drafts")) == {}
+            body = draft("s1", "work", "My unfinished explanation.")
+            for actor in (parent, outsider, admin):
+                headers = {"Authorization": f"Bearer {token(actor)}"}
+                assert (await first.get(path + "/drafts", headers=headers)).status_code == 403
+                assert (await first.post(path + "/drafts", headers=headers, json=body)).status_code == 403
+            initial = checked(await first.post(path + "/drafts", json=body))
+            assert initial == {"revision": 1, "value": body["value"]}
+            assert checked(await first.post(path + "/drafts", json=body)) == initial
+            question = draft("s1", "question", "Why does the temperature stop rising?")
+            asked = checked(await first.post(path + "/drafts", json=question))
+            assert await evidence_count() == 0
+            assert checked(await first.get(path))["dialogue"] == {}
+            parent_state = checked(await first.get(path, headers={"Authorization": f"Bearer {token(parent)}"}))
+            assert "private_drafts" not in parent_state and body["value"]["text"] not in json.dumps(parent_state)
+            assert question["value"]["text"] not in json.dumps(parent_state)
+            coach.assert_not_awaited()
+
+            async with AsyncClient(transport=ASGITransport(app=production_app), base_url="http://test", headers=auth) as second:
+                response = await second.get(path + "/drafts")
+                assert response.headers.get("cache-control") == "private, no-store"
+                assert checked(response) == {"s1": {"work": initial, "question": asked}}
+                later = draft("s1", "work", "My completed explanation.", revision=1)
+                updated = checked(await second.post(path + "/drafts", json=later))
+                assert updated["revision"] == 2
+                assert (await first.post(path + "/drafts", json=body)).status_code == 409
+                stale_submit = {"scene_id": "s1", "text": body["value"]["text"], "submission_key": body["value"]["submission_key"], "draft_revision": 1}
+                assert (await first.post(path + "/responses", json=stale_submit)).status_code == 409
+                assert await evidence_count() == 0
+                submitted = {"scene_id": "s1", "text": later["value"]["text"], "submission_key": later["value"]["submission_key"], "draft_revision": 2}
+                receipt = checked(await second.post(path + "/responses", json=submitted))
+                assert checked(await first.post(path + "/responses", json=submitted)) == receipt
+                assert await evidence_count() == 1
+                assert checked(await first.get(path + "/drafts"))["s1"]["work"] == {"revision": 3, "value": None}
+                assert (await first.post(path + "/drafts", json=later)).status_code == 409
+
+                message = {"scene_id": "s1", "message": question["value"]["text"], "submission_key": question["value"]["submission_key"], "draft_revision": 1}
+                turn = checked(await second.post(path + "/conversation", json=message))
+                assert checked(await first.post(path + "/conversation", json=message)) == turn
+                coach.assert_awaited_once()
+                assert checked(await first.get(path + "/drafts"))["s1"]["question"] == {"revision": 2, "value": None}
+                assert (await first.post(path + "/drafts", json=question)).status_code == 409
+                assert await evidence_count() == 1
+
+                prediction = {"stage": "prediction", "prediction": "The ice will warm up.", "inputs": {}, "trials": []}
+                predicted = draft("s0", "work", prediction["prediction"], activity=prediction)
+                first_lab = checked(await second.post(path + "/drafts", json=predicted))
+                observation = {"stage": "observation", "prediction": prediction["prediction"], "inputs": {"energy_kj": 20.9}, "trials": [{"energy_kj": 4.2}, {"energy_kj": 20.9}]}
+                premature = draft("s0", "work", "The temperature stayed at zero.", revision=1, activity=observation)
+                assert (await first.post(path + "/drafts", json=premature)).status_code == 422
+                assert checked(await first.get(path + "/drafts"))["s0"]["work"] == first_lab
+                assert await evidence_count() == 1
+                prediction_submit = {"scene_id": "s0", "text": prediction["prediction"], "activity": prediction,
+                                     "submission_key": predicted["value"]["submission_key"], "draft_revision": 1}
+                assert checked(await second.post(path + "/responses", json=prediction_submit))["saved"]
+                assert await evidence_count() == 2
+                partial = draft("s0", "work", "", revision=2, base=prediction_submit["submission_key"], activity=observation)
+                saved_lab = checked(await first.post(path + "/drafts", json=partial))
+                assert checked(await second.get(path + "/drafts"))["s0"]["work"] == saved_lab
+                assert saved_lab["value"]["activity"]["trials"] == observation["trials"]
+                assert await evidence_count() == 2  # Recording trials in a draft isn't a submission.
+                discard = {"scene_id": "s0", "channel": "work", "revision": 3, "value": None}
+                assert checked(await second.post(path + "/drafts", json=discard)) == {"revision": 4, "value": None}
+                assert (await first.post(path + "/drafts", json=partial)).status_code == 409
+                assert await evidence_count() == 2
+    finally:
+        await config.close_db_pool()
+        await redis.aclose()

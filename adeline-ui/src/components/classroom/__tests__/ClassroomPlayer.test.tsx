@@ -2,9 +2,9 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ClassroomPlayer from '../ClassroomPlayer';
 import { ClassroomRequestError } from '@/lib/classroom-client';
-import type { ClassroomPosition, ClassroomScene, ClassroomState } from '@/lib/classroom-client';
-const mocks = vi.hoisted(() => ({ submit: vi.fn(), review: vi.fn(), talk: vi.fn(), materials: vi.fn(), position: vi.fn() }));
-vi.mock('@/lib/classroom-client', () => ({ submitClassroomResponse: mocks.submit, reviewClassroomResponse: mocks.review, talkToClassroom: mocks.talk, getSceneMaterials: mocks.materials, saveClassroomPosition: mocks.position, ClassroomRequestError: class extends Error { constructor(message: string, readonly retryAt?: number, readonly status?: number) { super(message); } } }));
+import type { ClassroomDrafts, ClassroomDraftValue, DraftChannel, ClassroomPosition, ClassroomScene, ClassroomState } from '@/lib/classroom-client';
+const mocks = vi.hoisted(() => ({ submit: vi.fn(), review: vi.fn(), talk: vi.fn(), materials: vi.fn(), position: vi.fn(), getDrafts: vi.fn(), saveDraft: vi.fn() }));
+vi.mock('@/lib/classroom-client', () => ({ submitClassroomResponse: mocks.submit, reviewClassroomResponse: mocks.review, talkToClassroom: mocks.talk, getSceneMaterials: mocks.materials, saveClassroomPosition: mocks.position, getClassroomDrafts: mocks.getDrafts, saveClassroomDraft: mocks.saveDraft, ClassroomRequestError: class extends Error { constructor(message: string, readonly retryAt?: number, readonly status?: number) { super(message); } } }));
 const scene: ClassroomScene = {
   id: 'one', title: 'Compare two mixtures', type: 'quiz', content: 'Compare quantities using ratios.',
   key_points: [], actions: [{ role_id: 'adeline', text: 'What relationship do you notice?' }],
@@ -20,7 +20,7 @@ const state: ClassroomState = { phase: 'ready', title: 'Mixtures', classroom: {
   scenes: [scene, { ...scene, id: 'two', title: 'Apply it elsewhere' }],
 } };
 
-beforeEach(() => { window.localStorage.clear(); mocks.position.mockReset(); });
+beforeEach(() => { window.localStorage.clear(); mocks.position.mockReset(); mocks.getDrafts.mockReset(); mocks.saveDraft.mockReset(); });
 
 it('resumes the remembered page for the same learner and lesson', () => {
   window.localStorage.setItem('adeline:scene:child:unit', 'two');
@@ -296,4 +296,167 @@ it('does not inherit another learner’s selected page when the account changes'
   view.rerender(<ClassroomPlayer state={{ ...state, position: { scene_id: 'one', revision: 4 } }} studentId="sibling" itemId="unit" grade="8" />);
   expect(screen.getByText('Compare two mixtures')).toBeInTheDocument();
   expect(mocks.position).not.toHaveBeenCalled();
+});
+
+
+function draftValue(text: string, key: string, activity: ClassroomDraftValue['activity'] = null, base: string | null = null): ClassroomDraftValue {
+  return { text, submission_key: key, activity, base_submission_key: base };
+}
+
+const syncedState: ClassroomState = { ...state, drafts_available: true };
+
+it('reopens private quiz and question drafts without submitting or unlocking required work', async () => {
+  const required = { ...syncedState, classroom: { ...syncedState.classroom!, scenes: [{ ...scene, response_required: true }, state.classroom!.scenes[1]] } };
+  mocks.getDrafts.mockResolvedValue({ one: {
+    work: { revision: 2, value: draftValue('a', 'recovered-answer') },
+    question: { revision: 1, value: draftValue('Why double both?', 'recovered-question') },
+  } });
+  mocks.submit.mockClear(); mocks.talk.mockClear();
+  render(<ClassroomPlayer state={required} studentId="child" itemId="unit" grade="8" />);
+  expect(await screen.findByLabelText('2:4')).toBeChecked();
+  expect(screen.getByLabelText('Talk it through with Adeline')).toHaveValue('Why double both?');
+  expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
+  expect(mocks.submit).not.toHaveBeenCalled();
+  expect(mocks.talk).not.toHaveBeenCalled();
+  expect(mocks.saveDraft).not.toHaveBeenCalled();
+  mocks.submit.mockResolvedValueOnce({ saved: true, review: 'Saved answer.', submission_key: 'recovered-answer' });
+  mocks.review.mockResolvedValueOnce(undefined);
+  fireEvent.click(screen.getByText('Check and save'));
+  await screen.findByText(/Saved answer/);
+  expect(mocks.submit).toHaveBeenLastCalledWith('child', 'unit', 'one', 'a', 'recovered-answer', undefined, 2);
+  expect(screen.getByLabelText('Talk it through with Adeline')).toHaveValue('Why double both?');
+});
+
+it('automatically saves unfinished answer and question separately and restores them after reopening', async () => {
+  const saved: ClassroomDrafts = {};
+  mocks.getDrafts.mockImplementation(async () => structuredClone(saved));
+  mocks.saveDraft.mockImplementation(async (_student: string, _item: string, page: string, channel: DraftChannel, revision: number, value: ClassroomDraftValue | null) => {
+    const receipt = { revision: revision + 1, value };
+    (saved[page] ??= {})[channel] = receipt;
+    return receipt;
+  });
+  mocks.submit.mockClear(); mocks.talk.mockClear();
+  const first = render(<ClassroomPlayer state={syncedState} studentId="child" itemId="unit" grade="8" />);
+  fireEvent.click(await screen.findByLabelText('2:3'));
+  fireEvent.change(screen.getByLabelText('Talk it through with Adeline'), { target: { value: 'I am not sure.' } });
+  expect(await screen.findByText('Draft saved to your account — not submitted.')).toBeInTheDocument();
+  expect(saved.one.work?.value?.text).toBe('b');
+  expect(saved.one.question?.value?.text).toBe('I am not sure.');
+  expect(mocks.submit).not.toHaveBeenCalled();
+  expect(mocks.talk).not.toHaveBeenCalled();
+  first.unmount();
+  render(<ClassroomPlayer state={syncedState} studentId="child" itemId="unit" grade="8" />);
+  expect(await screen.findByLabelText('2:3')).toBeChecked();
+  expect(screen.getByLabelText('Talk it through with Adeline')).toHaveValue('I am not sure.');
+  expect(JSON.stringify(window.localStorage)).not.toContain('I am not sure.');
+});
+
+it('keeps the same recovered submission key after a lost formal-save receipt', async () => {
+  mocks.getDrafts.mockResolvedValue({ one: { work: { revision: 3, value: draftValue('a', 'stable-answer') } } });
+  mocks.submit.mockReset();
+  mocks.submit.mockRejectedValueOnce(new Error('Connection interrupted')).mockResolvedValueOnce({ saved: true, review: 'Saved after retry.' });
+  render(<ClassroomPlayer state={syncedState} studentId="child" itemId="unit" grade="8" />);
+  await waitFor(() => expect(screen.getByLabelText('2:4')).toBeChecked());
+  fireEvent.click(screen.getByText('Check and save'));
+  await screen.findByText('Connection interrupted');
+  fireEvent.click(screen.getByText('Check and save'));
+  await screen.findByText(/Saved after retry/);
+  expect(mocks.submit.mock.calls).toEqual([
+    ['child', 'unit', 'one', 'a', 'stable-answer', undefined, 3],
+    ['child', 'unit', 'one', 'a', 'stable-answer', undefined, 3],
+  ]);
+  expect(mocks.saveDraft).not.toHaveBeenCalled();
+});
+
+it('restores a partial model observation, slider and recorded trials without submitting them', async () => {
+  const lab = { ...scene, question: null, type: 'interactive' as const, interaction: { kind: 'water_heating' as const, prediction_prompt: 'What will change?', observation_prompt: 'Explain your result.', nodes: [], edges: [], formula: 'H2O' as const } };
+  const prediction = { stage: 'prediction' as const, prediction: 'The temperature will rise.', inputs: {}, trials: [] };
+  const labState = { ...syncedState, classroom: { ...state.classroom!, scenes: [lab, state.classroom!.scenes[1]] },
+    responses: { one: { text: prediction.prediction, activity: prediction, feedback: { saved: true, review: 'Prediction saved.', submission_key: 'official-prediction' } } } };
+  mocks.getDrafts.mockResolvedValue({ one: { work: { revision: 3, value: draftValue('Some ice melted.', 'model-draft', { ...prediction, stage: 'observation', inputs: { energy_kj: 20.9 }, trials: [{ energy_kj: 4.2 }, { energy_kj: 20.9 }] }, 'official-prediction') } } });
+  mocks.saveDraft.mockImplementation(async (_s, _i, _p, _c, revision, value) => ({ revision: revision + 1, value }));
+  mocks.submit.mockClear();
+  render(<ClassroomPlayer state={labState} studentId="child" itemId="unit" grade="8" />);
+  expect(await screen.findByLabelText('Energy added')).toHaveValue('20.9');
+  expect(screen.getByLabelText('Your observations')).toHaveValue('Some ice melted.');
+  expect(screen.getByRole('list', { name: 'Recorded trials' }).children).toHaveLength(2);
+  expect(mocks.submit).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText('Energy added'), { target: { value: '37.6' } });
+  fireEvent.click(screen.getByText('Record this result'));
+  await waitFor(() => expect(mocks.saveDraft).toHaveBeenCalledWith('child', 'unit', 'one', 'work', 3,
+    expect.objectContaining({ base_submission_key: 'official-prediction', text: 'Some ice melted.', activity: expect.objectContaining({ inputs: { energy_kj: 37.6 }, trials: [{ energy_kj: 4.2 }, { energy_kj: 20.9 }, { energy_kj: 37.6 }] }) })));
+  expect(mocks.submit).not.toHaveBeenCalled();
+});
+
+it('warns when a draft fails to sync, retries it, and never automatically overwrites a conflict', async () => {
+  mocks.getDrafts.mockResolvedValue({});
+  mocks.saveDraft.mockRejectedValueOnce(new Error('offline')).mockImplementationOnce(async (_s, _i, _p, _c, revision, value) => ({ revision: revision + 1, value }));
+  mocks.submit.mockClear();
+  render(<ClassroomPlayer state={syncedState} studentId="child" itemId="unit" grade="8" />);
+  fireEvent.click(await screen.findByLabelText('2:4'));
+  expect(await screen.findByText('Draft is not synced. Keep this page open and retry.')).toBeInTheDocument();
+  fireEvent.click(screen.getByText('Retry draft sync'));
+  expect(await screen.findByText('Draft saved to your account — not submitted.')).toBeInTheDocument();
+  expect(mocks.saveDraft.mock.calls[0]).toEqual(mocks.saveDraft.mock.calls[1]);
+  mocks.saveDraft.mockRejectedValueOnce(new ClassroomRequestError('conflict', undefined, 409));
+  fireEvent.click(screen.getByLabelText('2:3'));
+  expect(await screen.findByText(/Your draft or submitted work changed elsewhere/)).toBeInTheDocument();
+  expect(screen.getByLabelText('2:3')).toBeChecked();
+  expect(mocks.saveDraft).toHaveBeenCalledTimes(3);
+  expect(mocks.submit).not.toHaveBeenCalled();
+});
+
+it('drops recovered private drafts when the active account changes', async () => {
+  mocks.getDrafts.mockResolvedValueOnce({ one: { question: { revision: 1, value: draftValue('Private question', 'private-key') } } }).mockResolvedValueOnce({});
+  const view = render(<ClassroomPlayer state={syncedState} studentId="child" itemId="unit" grade="8" />);
+  await waitFor(() => expect(screen.getByLabelText('Talk it through with Adeline')).toHaveValue('Private question'));
+  view.rerender(<ClassroomPlayer state={syncedState} studentId="sibling" itemId="unit" grade="8" />);
+  await waitFor(() => expect(screen.getByLabelText('Talk it through with Adeline')).toHaveValue(''));
+  expect(mocks.saveDraft).not.toHaveBeenCalled();
+});
+
+
+it('restores incomplete sorting choices without grading or completing the required page', async () => {
+  const sortingScene: ClassroomScene = { ...scene, type: 'interactive', question: null, response_required: true, sorting: {
+    instruction: 'Sort these materials.', categories: [{ id: 'solid', label: 'Solid' }, { id: 'liquid', label: 'Liquid' }],
+    items: [{ id: 'rock', label: 'Rock' }, { id: 'water', label: 'Water' }],
+  } };
+  mocks.getDrafts.mockResolvedValue({ one: { work: { revision: 1, value: draftValue('{"rock":"solid"}', 'sorting-draft') } } });
+  mocks.submit.mockClear();
+  render(<ClassroomPlayer state={{ ...syncedState, classroom: { ...state.classroom!, scenes: [sortingScene, state.classroom!.scenes[1]] } }} studentId="child" itemId="unit" grade="3" />);
+  expect(await screen.findByLabelText('Category for Rock')).toHaveValue('solid');
+  expect(screen.getByLabelText('Category for Water')).toHaveValue('');
+  expect(screen.getByText('Check and save')).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
+  expect(mocks.submit).not.toHaveBeenCalled();
+});
+
+it('restores an unsent prediction without revealing the model', async () => {
+  const lab = { ...scene, type: 'interactive' as const, question: null, response_required: true, interaction: { kind: 'water_heating' as const, prediction_prompt: 'What will change?', observation_prompt: 'Explain your result.', nodes: [], edges: [], formula: 'H2O' as const } };
+  mocks.getDrafts.mockResolvedValue({ one: { work: { revision: 1, value: draftValue('Ice will melt.', 'prediction-draft', { stage: 'prediction', prediction: 'Ice will melt.', inputs: {}, trials: [] }) } } });
+  mocks.submit.mockClear();
+  render(<ClassroomPlayer state={{ ...syncedState, classroom: { ...state.classroom!, scenes: [lab, state.classroom!.scenes[1]] } }} studentId="child" itemId="unit" grade="8" />);
+  expect(await screen.findByLabelText('Your prediction')).toHaveValue('Ice will melt.');
+  expect(screen.queryByLabelText('Energy added')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
+  expect(mocks.submit).not.toHaveBeenCalled();
+});
+
+it('retries an unsent question with its recovered key after a provider failure', async () => {
+  mocks.getDrafts.mockResolvedValue({ one: { question: { revision: 2, value: draftValue('Why does this work?', 'stable-question') } } });
+  mocks.talk.mockClear();
+  mocks.talk.mockRejectedValueOnce(new Error('Adeline is unavailable')).mockResolvedValueOnce({ key: 'stable-question', question: 'Why does this work?', answer: 'Try comparing equal groups.', teaching_move: 'explain' });
+  render(<ClassroomPlayer state={syncedState} studentId="child" itemId="unit" grade="8" />);
+  expect(await screen.findByLabelText('Talk it through with Adeline')).toHaveValue('Why does this work?');
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await screen.findByText('Adeline is unavailable');
+  expect(screen.getByLabelText('Talk it through with Adeline')).toHaveValue('Why does this work?');
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await screen.findByText('Try comparing equal groups.');
+  expect(mocks.talk.mock.calls).toEqual([
+    ['child', 'unit', 'one', 'Why does this work?', 'stable-question', 2],
+    ['child', 'unit', 'one', 'Why does this work?', 'stable-question', 2],
+  ]);
+  expect(screen.getByLabelText('Talk it through with Adeline')).toHaveValue('');
+  expect(mocks.saveDraft).not.toHaveBeenCalled();
 });
