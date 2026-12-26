@@ -6,17 +6,14 @@ import { Loader2, AlertCircle, ChevronLeft } from 'lucide-react';
 import {
   getBook,
   startReading,
-  getShelf,
-  moveBook,
   ReadingSession,
-  ShelfData,
   BookshelfAPIError,
 } from '@/lib/bookshelf-client';
 import { EPUBReader } from '@/components/reading-nook/EPUBReader';
 import { ReflectionModal } from '@/components/reading-nook/ReflectionModal';
 import { ReaderProvider } from '@/lib/reader-context';
 import { useStudent } from '@/lib/useStudent';
-import { curatedBookAsReaderData, findCuratedBook } from '@/lib/public-domain-books';
+import { curatedBookAsReaderData, findCuratedBook, findCuratedEdition } from '@/lib/public-domain-books';
 
 interface BookData {
   id: string;
@@ -34,11 +31,16 @@ interface BookData {
 
 export default function ReadingPage() {
   const params = useParams();
-  const router = useRouter();
   const bookId = params.bookId as string;
 
   const { student } = useStudent();
   const studentId = student?.id ?? '';
+  if (!studentId) return <p className="p-6">Select or sign in to your reading account to open this book.</p>;
+  return <ReadingPageSession key={`${studentId}:${bookId}`} studentId={studentId} bookId={bookId} />;
+}
+
+function ReadingPageSession({ studentId, bookId }: { studentId: string; bookId: string }) {
+  const router = useRouter();
 
   const [book, setBook] = useState<BookData | null>(null);
   const [session, setSession] = useState<ReadingSession | null>(null);
@@ -46,77 +48,34 @@ export default function ReadingPage() {
   const [error, setError] = useState<string | null>(null);
   const [showReflection, setShowReflection] = useState(false);
 
-  // Load book metadata and existing session
+  // Do not mount the reader until the authenticated, durable session is loaded.
   useEffect(() => {
+    let cancelled = false;
     const loadBook = async () => {
       try {
-        setLoading(true);
-        setError(null);
-
-        const readerSource = `/api/reading-books/${encodeURIComponent(bookId)}`;
-        try {
-          const bookData = await getBook(studentId, bookId);
-          setBook({ ...bookData, source_url: readerSource } as BookData);
-        } catch (lookupError) {
-          const curated = findCuratedBook(bookId);
-          if (!curated) throw lookupError;
-          setBook({ ...curatedBookAsReaderData(curated), source_url: readerSource } as BookData);
-        }
-
-        // Check if reading session already exists
-        try {
-          const shelfData = await getShelf(studentId, 'all');
-          const sessions = Array.isArray(shelfData)
-            ? shelfData
-            : [
-                ...(shelfData as ShelfData).reading,
-                ...(shelfData as ShelfData).finished,
-                ...(shelfData as ShelfData).wishlist,
-              ];
-          const existingSession = sessions.find((s) => s.book_id === bookId);
-
-          if (existingSession) {
-            setSession(
-              existingSession.status === 'wishlist'
-                ? await moveBook(studentId, existingSession.id, 'reading')
-                : existingSession
-            );
-          }
-        } catch {
-          console.debug('No existing session found, will create new one');
-        }
+        const curated = findCuratedBook(bookId);
+        const data = curated ? curatedBookAsReaderData(curated) : await getBook(studentId, bookId);
+        if (cancelled) return;
+        const active = await startReading(studentId, bookId, 'reading');
+        if (cancelled) return;
+        if (active.student_id !== studentId) throw new Error('Your reading account changed. Please reopen the book.');
+        const edition = curated || findCuratedEdition(data.title, data.author);
+        setBook({ ...data, source_url: `/api/reading-books/${encodeURIComponent(edition?.id || active.book_id)}` } as BookData);
+        setSession(active);
       } catch (err) {
+        if (cancelled) return;
         if (err instanceof BookshelfAPIError && err.statusCode === 404) {
           setError('Book not found. It may have been removed from the library.');
         } else {
-          const message = err instanceof Error ? err.message : 'Unknown error';
-          setError(`Failed to load book: ${message}`);
+          setError(`Failed to load book: ${err instanceof Error ? err.message : 'Unknown error'}`);
         }
-        console.error('Error loading book:', err);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
-
-    if (studentId) loadBook();
+    void loadBook();
+    return () => { cancelled = true; };
   }, [bookId, studentId]);
-
-  // Create reading session on first load (if no session exists)
-  useEffect(() => {
-    if (book && !session && !loading && !error && studentId && !findCuratedBook(bookId)) {
-      const createSession = async () => {
-        try {
-          const newSession = await startReading(studentId, bookId, 'reading');
-          setSession(newSession);
-        } catch (err) {
-          console.error('Failed to create reading session:', err);
-          // Continue anyway — session might already exist or can be created on first interaction
-        }
-      };
-
-      createSession();
-    }
-  }, [book, session, loading, error, bookId, studentId]);
 
   const handleComplete = useCallback(() => {
     setShowReflection(true);
@@ -169,14 +128,15 @@ export default function ReadingPage() {
   // Render reader
   return (
     <ReaderProvider>
-      {book ? (
+      {book && session ? (
         <>
           <EPUBReader
-            bookId={bookId}
-            sessionId={session?.id || ''}
+            bookId={session.book_id}
+            sessionId={session.id}
+            initialProgress={session}
             studentId={studentId}
             book={book}
-            htmlUrl={findCuratedBook(bookId)?.readingUrl}
+            htmlUrl={findCuratedEdition(book.title, book.author)?.readingUrl}
             onComplete={handleComplete}
             onBack={() => router.push('/dashboard/reading-nook')}
           />
