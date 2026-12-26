@@ -318,6 +318,7 @@ describe('bookshelf-client', () => {
         body: JSON.stringify({
           book_id: 'book-1',
           status: 'reading',
+          expected_student_id: STUDENT_ID,
         }),
       })
     );
@@ -348,6 +349,7 @@ describe('bookshelf-client', () => {
         body: JSON.stringify({
           book_id: 'book-1',
           status: 'wishlist',
+          expected_student_id: STUDENT_ID,
         }),
       })
     );
