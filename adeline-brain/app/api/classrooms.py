@@ -7,7 +7,7 @@ import logging
 import time
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field, ValidationError
 
 from app.agents.persona import ADELINE_CLASSROOM_PERSONA
@@ -316,6 +316,11 @@ def document_from(record):
     return meta if meta.get("format_version") == CLASSROOM_VERSION else None
 
 
+def classroom_position(doc):
+    # Navigation is not evidence and must never change responses, mastery or credit.
+    return doc.get("position") or {"scene_id": None, "revision": 0}
+
+
 def public_state(record):
     doc = document_from(record)
     if not doc:
@@ -330,6 +335,7 @@ def public_state(record):
         "retry_at": doc.get("retry_at"),
         "responses": doc.get("responses", {}),
         "dialogue": doc.get("dialogue", {}),
+        "position": classroom_position(doc),
     }
     if (
         doc["phase"] == "building"
@@ -1214,8 +1220,9 @@ async def build_document(student_id, item_id):
 
 @router.get("/{student_id}/{plan_item_id}")
 async def get_classroom(
-    student_id: str, plan_item_id: str, _user=Depends(verify_student_access)
+    student_id: str, plan_item_id: str, response: Response, _user=Depends(verify_student_access)
 ):
+    response.headers["Cache-Control"] = "private, no-store"
     return public_state(
         await student_experience_store.get(student_id, plan_key(plan_item_id))
     )
@@ -1428,6 +1435,65 @@ async def prepare_classroom(
     finally:
         await planning_conn.execute("SELECT pg_advisory_unlock($1)", shared_lock)
         await planning_conn.close()
+
+
+class ClassroomPositionBody(BaseModel):
+    scene_id: str = Field(min_length=1, max_length=200)
+    revision: int = Field(ge=0)
+
+
+@router.post("/{student_id}/{plan_item_id}/position")
+async def save_classroom_position(
+    student_id: str,
+    plan_item_id: str,
+    body: ClassroomPositionBody,
+    response: Response,
+    _user=Depends(verify_learner_author),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    conn = await get_db_conn()
+    try:
+        async with conn.transaction():
+            # All ready-classroom metadata writers lock this same experience.
+            # Updating just the position avoids touching learner work or reviews.
+            row = await conn.fetchrow(
+                'SELECT id,"metadataJson" FROM "StudentExperience" WHERE "studentId"=$1 AND "planItemId"=$2 FOR UPDATE',
+                student_id, plan_key(plan_item_id),
+            )
+            doc = row["metadataJson"] if row else None
+            if isinstance(doc, str):
+                doc = json.loads(doc)
+            if not doc or doc.get("format_version") != CLASSROOM_VERSION or doc.get("phase") != "ready":
+                raise HTTPException(409, "Open a complete exploration to save your place.")
+            classroom = Classroom(blueprint=doc["blueprint"], scenes=doc["scenes"])
+            target = next((i for i, scene in enumerate(classroom.scenes) if scene.id == body.scene_id), None)
+            if target is None:
+                raise HTTPException(422, "This page is not part of the exploration.")
+            responses = doc.get("responses", {})
+            # Match public_classroom's required-attempt policy for this revision.
+            locked = next((i for i, brief in enumerate(classroom.blueprint.scenes)
+                           if doc.get("authoring_revision") == CLASSROOM_AUTHORING_REVISION
+                           and brief.purpose in {"independent_attempt", "independent_check"}
+                           and not responses.get(brief.id)), None)
+            if locked is not None and target > locked:
+                raise HTTPException(422, "Save the required attempt before moving to this page.")
+            current = classroom_position(doc)
+            # Replaying an acknowledged or timed-out save of the same location
+            # is harmless. Different stale locations must not overwrite it.
+            if current["scene_id"] == body.scene_id:
+                return current
+            if current["revision"] != body.revision:
+                raise HTTPException(409, "Your classroom place changed on another device.")
+            position = {"scene_id": body.scene_id, "revision": current["revision"] + 1}
+            await conn.execute(
+                """UPDATE "StudentExperience" SET "metadataJson" =
+                   jsonb_set("metadataJson", '{position}', $2::jsonb, true)
+                   WHERE id=$1""",
+                row["id"], json.dumps(position),
+            )
+            return position
+    finally:
+        await conn.close()
 
 
 @router.post("/{student_id}/{plan_item_id}/responses")
