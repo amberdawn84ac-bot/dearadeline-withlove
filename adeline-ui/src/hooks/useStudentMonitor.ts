@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback } from "react";
+import { accountFetch, accountGeneration } from "@/lib/account-session";
 
 // ── Event types mirroring adeline-brain/app/api/realtime.py ──────────────────
 
@@ -104,13 +105,16 @@ export function useStudentMonitor({
 
   const wsRef = useRef<WebSocket | null>(null);
   const retriesRef = useRef(0);
+  const lifecycle = useRef(0);
+  const reconnect = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pingIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const opening = useRef(false);
 
-  const clearPing = () => {
-    if (pingIntervalRef.current) {
-      clearInterval(pingIntervalRef.current);
-      pingIntervalRef.current = null;
-    }
+  const clearTimers = () => {
+    if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
+    if (reconnect.current) clearTimeout(reconnect.current);
+    pingIntervalRef.current = null;
+    reconnect.current = null;
   };
 
   const handleMessage = useCallback(
@@ -139,55 +143,76 @@ export function useStudentMonitor({
     [onEvent, onTwinUpdate, onSafetyFlag]
   );
 
-  const openSocket = useCallback(() => {
-    if (!studentId) return;
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) return;
-
+  const openSocket = useCallback(async () => {
+    if (!studentId || opening.current || wsRef.current) return;
+    const current = lifecycle.current;
+    const identity = accountGeneration();
+    const valid = () => current === lifecycle.current && identity === accountGeneration();
+    opening.current = true;
     setStatus("connecting");
-    const ws = new WebSocket(`${WS_URL}/ws/monitor/${studentId}`);
-    wsRef.current = ws;
-
-    ws.onopen = () => {
-      setStatus("connected");
-      retriesRef.current = 0;
-
-      // Keep-alive ping every 25s
-      clearPing();
-      pingIntervalRef.current = setInterval(() => {
-        if (ws.readyState === WebSocket.OPEN) ws.send("ping");
-      }, 25_000);
+    const retry = () => {
+      if (!valid() || !autoReconnect || retriesRef.current >= maxRetries) return;
+      retriesRef.current += 1;
+      reconnect.current = setTimeout(() => { void openSocket(); }, Math.min(1000 * 2 ** retriesRef.current, 30_000));
     };
-
-    ws.onmessage = (e) => handleMessage(e.data);
-
-    ws.onerror = () => setStatus("error");
-
-    ws.onclose = () => {
-      setStatus("disconnected");
-      clearPing();
-
-      if (autoReconnect && retriesRef.current < maxRetries) {
-        retriesRef.current += 1;
-        const delay = Math.min(1000 * 2 ** retriesRef.current, 30_000);
-        setTimeout(openSocket, delay);
+    try {
+      const response = await accountFetch(`/brain/monitor/${encodeURIComponent(studentId)}/ticket`, { method: "POST" });
+      if (!response.ok) {
+        if (!valid()) return;
+        setStatus("error");
+        if (![401,403,409].includes(response.status)) retry();
+        return;
       }
-    };
+      const { ticket } = await response.json();
+      if (!valid()) return;
+      if (typeof ticket !== "string" || !ticket) throw Error("Monitor ticket unavailable");
+      const ws = new WebSocket(`${WS_URL}/ws/monitor/${encodeURIComponent(studentId)}`, ["adeline-monitor", ticket]);
+      wsRef.current = ws;
+      ws.onopen = () => {
+        if (!valid()) { ws.close(); return; }
+        setStatus("connected");
+        retriesRef.current = 0;
+        pingIntervalRef.current = setInterval(() => {
+          if (!valid()) { ws.close(); return; }
+          if (ws.readyState === WebSocket.OPEN) ws.send("ping");
+        }, 25_000);
+      };
+      ws.onmessage = e => { if (valid()) handleMessage(e.data); };
+      ws.onerror = () => { if (valid()) setStatus("error"); };
+      ws.onclose = () => {
+        if (wsRef.current !== ws) return;
+        wsRef.current = null;
+        clearTimers();
+        if (!valid()) return;
+        setStatus("disconnected");
+        retry();
+      };
+    } catch {
+      if (valid()) { setStatus("error"); retry(); }
+    } finally {
+      if (current === lifecycle.current) opening.current = false;
+    }
   }, [studentId, autoReconnect, maxRetries, handleMessage]);
 
   const disconnect = useCallback(() => {
-    autoReconnect = false;
-    clearPing();
+    lifecycle.current++;
+    clearTimers();
+    opening.current = false;
     wsRef.current?.close();
     wsRef.current = null;
     setStatus("disconnected");
+    setTwin(null);
+    setEvents([]);
+    setSafetyFlags([]);
   }, []);
 
   useEffect(() => {
-    openSocket();
-    return () => {
-      clearPing();
-      wsRef.current?.close();
-    };
+    disconnect();
+    retriesRef.current = 0;
+    void openSocket();
+    return disconnect;
+    // Callback props may change while the read-only socket is open; identity is
+    // checked on every event and the effect is scoped to the selected learner.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [studentId]);
 
