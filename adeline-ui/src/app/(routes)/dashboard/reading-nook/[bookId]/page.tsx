@@ -59,8 +59,9 @@ function ReadingPageSession({ studentId, bookId }: { studentId: string; bookId: 
         const active = await startReading(studentId, bookId, 'reading');
         if (cancelled) return;
         if (active.student_id !== studentId) throw new Error('Your reading account changed. Please reopen the book.');
-        const edition = curated || findCuratedEdition(data.title, data.author);
-        setBook({ ...data, source_url: `/api/reading-books/${encodeURIComponent(edition?.id || active.book_id)}` } as BookData);
+        // Use the canonical session's edition for both entry points, including
+        // previously imported copies with existing EPUB positions.
+        setBook({ ...data, source_url: `/api/reading-books/${encodeURIComponent(active.book_id)}` } as BookData);
         setSession(active);
       } catch (err) {
         if (cancelled) return;
