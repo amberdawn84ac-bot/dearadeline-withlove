@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, ValidationError
 
 from app.agents.persona import ADELINE_CLASSROOM_PERSONA
-from app.api.middleware import verify_student_access
+from app.api.middleware import verify_learner_author, verify_student_access
 from app.config import (
     GEMINI_API_KEY,
     GEMINI_BASE_URL,
@@ -1435,7 +1435,7 @@ async def save_response(
     student_id: str,
     plan_item_id: str,
     body: Submission,
-    _user=Depends(verify_student_access),
+    _user=Depends(verify_learner_author),
 ):
     conn = await get_db_conn()
     try:
@@ -1715,7 +1715,7 @@ async def converse(
     student_id: str,
     plan_item_id: str,
     body: CoachRequest,
-    _user=Depends(verify_student_access),
+    _user=Depends(verify_learner_author),
 ):
     from app.services.rate_limit import enforce_rate_limit
 
