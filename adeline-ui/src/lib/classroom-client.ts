@@ -1,5 +1,4 @@
 import { clearStudentDataCaches } from './brain-client';
-import { supabase } from './supabase';
 
 export const TRACKS = {
   CREATION_SCIENCE: 'Science & Creation', HEALTH_NATUROPATHY: 'Health & Natural Medicine',
@@ -68,11 +67,12 @@ export class ClassroomRequestError extends Error {
 }
 
 async function request<T>(student: string, item: string, body?: unknown, suffix = ''): Promise<T> {
-  const { data } = await supabase.auth.getSession();
-  const token = data.session?.access_token;
+  // The active dashboard identity is determined by the verified HttpOnly
+  // cookie. A previously signed-in parent's Supabase session must not
+  // override a learner's cookie on a shared computer.
   const response = await fetch(`/brain/classroom/${encodeURIComponent(student)}/${encodeURIComponent(item)}${suffix}`, {
     method: body === undefined ? 'GET' : 'POST', credentials: 'include', cache: 'no-store',
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    headers: { 'Content-Type': 'application/json' },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   if (response.status === 404 && body === undefined) return null as T;
