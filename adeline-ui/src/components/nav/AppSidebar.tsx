@@ -1,12 +1,13 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { useStudent } from '@/lib/useStudent';
 import { supabase } from '@/lib/supabase';
 import { clearStudentDataCaches } from '@/lib/brain-client';
 import { clearAuthCookie } from '@/lib/auth-cookies';
+import { accountFetch, publishAccountChange, setActiveAccount, withAuthSessionLock } from '@/lib/account-session';
 import styles from './sites-dashboard.module.css';
 
 const NAV_ITEMS = [
@@ -22,15 +23,16 @@ const NAV_ITEMS = [
 
 export function AppSidebar({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const router = useRouter();
   const { student, parent } = useStudent();
   const today = parent ? '/dashboard/parent' : '/dashboard';
   const [profileOpen, setProfileOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState('');
   const [dailyBread, setDailyBread] = useState<{ verse: string; reference: string; bigIdea: string; practice: string } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    void fetch(`/brain/daily-bread?day=${new Date().toLocaleDateString('en-CA')}`, { cache: 'no-store' })
+    void accountFetch(`/brain/daily-bread?day=${new Date().toLocaleDateString('en-CA')}`, { cache: 'no-store' })
       .then((response) => response.ok ? response.json() : null)
       .then((data) => { if (!cancelled && data?.verse) setDailyBread(data); })
       .catch(() => undefined);
@@ -47,14 +49,26 @@ export function AppSidebar({ children }: { children: React.ReactNode }) {
   };
 
   async function signOut() {
+    if (signingOut) return;
+    setSigningOut(true);
+    setSignOutError('');
+    setActiveAccount(null);
     clearStudentDataCaches();
-    await Promise.allSettled([
-      fetch('/api/student-auth', { method: 'DELETE' }),
-      clearAuthCookie(),
-      supabase.auth.signOut(),
-    ]);
-    router.replace('/login');
-    router.refresh();
+    try {
+      await withAuthSessionLock(async () => {
+        // Clear the remembered parent session first, so a failed logout cannot
+        // silently re-bootstrap it after the shared cookie has been deleted.
+        const { error } = await supabase.auth.signOut({ scope: 'local' });
+        if (error) throw error;
+        await clearAuthCookie();
+      });
+      publishAccountChange();
+      window.location.replace('/login');
+    } catch {
+      setSignOutError('Sign-out could not be confirmed. Please try again.');
+      setSigningOut(false);
+      setActiveAccount(parent ? { id: parent.id, role: 'PARENT' } : student ? { id: student.id, role: 'STUDENT' } : null);
+    }
   }
 
   return (
@@ -74,7 +88,8 @@ export function AppSidebar({ children }: { children: React.ReactNode }) {
           {profileOpen && (
             <div className={styles.profileMenu}>
               <p>{parent ? parent.name + ' · Parent' : student?.name || 'Dear Adeline'}</p>
-              <button type="button" onClick={signOut}>Sign out</button>
+              <button type="button" disabled={signingOut} onClick={signOut}>{signingOut ? 'Signing out…' : 'Sign out'}</button>
+              {signOutError && <p role="alert">{signOutError}</p>}
             </div>
           )}
         </div>
@@ -103,7 +118,7 @@ export function AppSidebar({ children }: { children: React.ReactNode }) {
           </article>
         </aside>
 
-        <main className={styles.content}>{children}</main>
+        <main className={styles.content}>{signingOut ? <p role="status">Signing out…</p> : children}</main>
       </div>
     </div>
   );
