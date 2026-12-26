@@ -408,6 +408,16 @@ CREATE TABLE IF NOT EXISTS opportunity_plans (
     PRIMARY KEY (owner_id, link)
 );
 ALTER TABLE opportunity_plans ENABLE ROW LEVEL SECURITY;
+CREATE TABLE IF NOT EXISTS opportunity_plan_drafts (
+    actor_id text NOT NULL REFERENCES "User"(id) ON DELETE CASCADE,
+    owner_id text NOT NULL REFERENCES "User"(id) ON DELETE CASCADE,
+    link text NOT NULL,
+    revision integer NOT NULL DEFAULT 1,
+    base_revision integer NOT NULL CHECK (base_revision > 0),
+    data jsonb,
+    PRIMARY KEY (actor_id, owner_id, link)
+);
+ALTER TABLE opportunity_plan_drafts ENABLE ROW LEVEL SECURITY;
 CREATE TABLE IF NOT EXISTS opportunity_digest (
     bucket text PRIMARY KEY,
     checked timestamptz NOT NULL DEFAULT now(),
@@ -498,6 +508,7 @@ class Plan(BaseModel):
     owner: str
     item: Opportunity
     revision: int = Field(default=0, ge=0)
+    draft_revision: int | None = Field(default=None, ge=0)
     stage: Literal["Saved", "Preparing", "Parent review", "Applied", "Awarded", "Completed"] = "Saved"
     due: date | None = None
     min_age: int | None = Field(default=None, ge=0, le=100)
@@ -541,6 +552,9 @@ async def board(response: Response, user_id: str = Depends(get_current_user_id),
         cards = await conn.fetch("""SELECT owner_id, data, revision FROM opportunity_plans
             WHERE owner_id=ANY($1::text[]) AND COALESCE(data->>'removed','false') <> 'true'""",
                                  [p["id"] for p in profiles])
+        drafts = await conn.fetch("""SELECT owner_id, link, revision, base_revision, data
+            FROM opportunity_plan_drafts WHERE actor_id=$1 AND owner_id=ANY($2::text[])""",
+                                  user_id, [p["id"] for p in profiles])
         digests = await conn.fetch("""SELECT bucket, checked, hits FROM opportunity_digest
             WHERE bucket=ANY($1::text[]) AND checked > now() - interval '48 hours' ORDER BY checked DESC""",
                                    list({k for p in profiles for k in _buckets(p)}))
@@ -557,15 +571,112 @@ async def board(response: Response, user_id: str = Depends(get_current_user_id),
         result.append(dict(owner=p["id"], name=p["name"], grade=_grade_number(p["gradeLevel"]),
                            managed=bool(p["managed"]), leads=list(leads.values()),
                            plans=[dict(json.loads(c["data"]), revision=c["revision"])
-                                  for c in cards if c["owner_id"] == p["id"]]))
+                                  for c in cards if c["owner_id"] == p["id"]],
+                           drafts=[_draft_record(d) for d in drafts if d["owner_id"] == p["id"]]))
     return result
+
+
+class DraftFields(BaseModel):
+    """Private editable form, not an application or an academic submission."""
+
+    stage: Literal["Saved", "Preparing", "Parent review", "Applied", "Awarded", "Completed"]
+    due: str | None = Field(default=None, max_length=20)
+    age: int | None = Field(default=None, ge=-100000, le=100000)
+    min_age: int | None = Field(default=None, ge=-100000, le=100000)
+    min_grade: int | None = Field(default=None, ge=-100000, le=100000)
+    max_grade: int | None = Field(default=None, ge=-100000, le=100000)
+    rules: str = Field(default="", max_length=800)
+    decision: Literal["Unchecked", "Eligible", "Ineligible"] = "Unchecked"
+    venue: str = Field(default="", max_length=200)
+    skills: str = Field(default="", max_length=6000)
+    done: list[str] = Field(default_factory=list, max_length=100)
+    project: bool = False
+    evidence: str = Field(default="", max_length=1700)
+
+
+class DraftWrite(BaseModel):
+    owner: str = Field(max_length=250)
+    link: str = Field(max_length=1800)
+    revision: int = Field(ge=0)
+    base_revision: int = Field(gt=0)
+    fields: DraftFields | None = None
+
+
+def _draft_record(row):
+    data = json.loads(row["data"]) if row["data"] is not None else {}
+    return dict(link=row["link"], revision=row["revision"], base_revision=row["base_revision"],
+                fields=data.get("fields"), item=data.get("item"))
+
+
+async def _get_draft(conn, actor, owner, link):
+    return await conn.fetchrow("""SELECT link, revision, base_revision, data
+        FROM opportunity_plan_drafts WHERE actor_id=$1 AND owner_id=$2 AND link=$3 FOR UPDATE""",
+                               actor, owner, link)
+
+
+async def _clear_draft(conn, actor, owner, link, row):
+    if row and row["data"] is not None:
+        row = await conn.fetchrow("""UPDATE opportunity_plan_drafts SET data=NULL,revision=revision+1
+            WHERE actor_id=$1 AND owner_id=$2 AND link=$3
+            RETURNING link,revision,base_revision,data""", actor, owner, link)
+    return _draft_record(row) if row else None
+
+
+@router.post("/board/draft")
+async def save_draft(draft: DraftWrite, response: Response, user_id: str = Depends(get_current_user_id),
+                     expected_account: str | None = None):
+    if expected_account is not None and expected_account != user_id:
+        raise HTTPException(403, "Your active account changed. Reopen the dashboard.")
+    response.headers["Cache-Control"] = "private, no-store"
+    if not _trusted(draft.link) or len(draft.model_dump_json()) > 30000:
+        raise HTTPException(422, "Shorten the draft and use a supported listing.")
+    async with _connection() as conn:
+        async with conn.transaction():
+            await conn.execute("SELECT pg_advisory_xact_lock(hashtext($1))", draft.owner)
+            profile = next((p for p in await _profiles(conn, user_id) if p["id"] == draft.owner), None)
+            if not profile:
+                raise HTTPException(403, "Student access required.")
+            old = await _get_draft(conn, user_id, draft.owner, draft.link)
+            plan = await conn.fetchrow("""SELECT revision,data FROM opportunity_plans
+                WHERE owner_id=$1 AND link=$2 FOR UPDATE""", draft.owner, draft.link)
+            if not plan or draft.base_revision > plan["revision"]:
+                raise HTTPException(409, "The original application is not available. Keep your notes and refresh.")
+            record = json.loads(plan["data"])
+            previous = _draft_record(old) if old else None
+            payload = None
+            if draft.fields is not None:
+                fields = draft.fields.model_dump(mode="json")
+                if profile["managed"]:
+                    fields["evidence"] = ""
+                else:
+                    fields["decision"] = "Unchecked"
+                if record.get("assessment", {}).get("sealed"):
+                    fields["evidence"] = ""
+                item = record.get("item") or (previous or {}).get("item")
+                if not item:
+                    raise HTTPException(409, "This listing was removed before its draft was saved. Keep your notes.")
+                payload = {"fields": fields, "item": item}
+            current = old["revision"] if old else 0
+            if current != draft.revision:
+                # A reply can be lost after a commit. Replaying precisely that one
+                # write is safe; anything different must be reviewed by the actor.
+                if (old and current == draft.revision + 1 and old["base_revision"] == draft.base_revision
+                        and (json.loads(old["data"]) if old["data"] is not None else None) == payload):
+                    return _draft_record(old)
+                raise HTTPException(409, "A newer draft exists on another device. Refresh and review both versions.")
+            row = await conn.fetchrow("""INSERT INTO opportunity_plan_drafts(actor_id,owner_id,link,base_revision,data)
+                VALUES($1,$2,$3,$4,$5::jsonb) ON CONFLICT(actor_id,owner_id,link) DO UPDATE
+                SET data=excluded.data,base_revision=excluded.base_revision,revision=opportunity_plan_drafts.revision+1
+                RETURNING link,revision,base_revision,data""",
+                user_id, draft.owner, draft.link, draft.base_revision, json.dumps(payload) if payload is not None else None)
+            return _draft_record(row)
 
 
 _REVIEW = ("rules", "min_age", "min_grade", "max_grade", "due", "age", "requirements", "venue")
 
 
 def _review(plan, old, managed):
-    data = plan.model_dump(mode="json", exclude={"action", "revision"})
+    data = plan.model_dump(mode="json", exclude={"action", "revision", "draft_revision"})
     changed = any(old.get(k) != data[k] for k in _REVIEW)
     if managed and plan.decision != "Unchecked":
         data["reviewed"] = datetime.now(timezone.utc).date().isoformat()
@@ -598,6 +709,14 @@ async def save_plan(plan: Plan, user_id: str = Depends(get_current_user_id), exp
             await conn.execute("SELECT pg_advisory_xact_lock(hashtext($1))", plan.owner)
             row = await conn.fetchrow("""SELECT revision,data FROM opportunity_plans
                 WHERE owner_id=$1 AND link=$2 FOR UPDATE""", plan.owner, url)
+            own_draft = None
+            if plan.draft_revision is not None:
+                own_draft = await _get_draft(conn, user_id, plan.owner, url)
+                if (own_draft["revision"] if own_draft else 0) != plan.draft_revision:
+                    raise HTTPException(409, "Your draft changed on another device. Refresh and review it.")
+                if own_draft and own_draft["data"] is not None and plan.action != "remove":
+                    if row and own_draft["base_revision"] != row["revision"] and not json.loads(row["data"]).get("removed"):
+                        raise HTTPException(409, "Review the updated application before saving your draft.")
             old = json.loads(row["data"]) if row else {}
             removed = bool(old.get("removed"))
             if plan.action == "import":
@@ -622,9 +741,11 @@ async def save_plan(plan: Plan, user_id: str = Depends(get_current_user_id), exp
                 raise HTTPException(409, "Assessment in progress. Refresh before editing.")
             if plan.action == "remove":
                 if row:
-                    await conn.execute("""UPDATE opportunity_plans SET data='{"removed":true}'::jsonb,revision=revision+1
-                        WHERE owner_id=$1 AND link=$2""", plan.owner, url)
-                return {"removed": True}
+                    await conn.execute("""UPDATE opportunity_plans SET data=$3::jsonb,revision=revision+1
+                        WHERE owner_id=$1 AND link=$2""", plan.owner, url,
+                        json.dumps({"removed": True, "item": old.get("item")}))
+                cleared = await _clear_draft(conn, user_id, plan.owner, url, own_draft)
+                return {"removed": True, "draft": cleared}
             if plan.item.category == "PAID_WORK" and _grade_number(profile["gradeLevel"]) < 9:
                 raise HTTPException(422, "Paid work is available from grade 9.")
             data = _review(plan, old, profile["managed"])
@@ -650,6 +771,7 @@ async def save_plan(plan: Plan, user_id: str = Depends(get_current_user_id), exp
             rev = await conn.fetchval("""INSERT INTO opportunity_plans(owner_id,link,data) VALUES($1,$2,$3::jsonb)
                 ON CONFLICT(owner_id,link) DO UPDATE SET data=excluded.data,revision=opportunity_plans.revision+1
                 RETURNING revision""", plan.owner, url, json.dumps(data))
+            cleared = await _clear_draft(conn, user_id, plan.owner, url, own_draft)
     if plan.action == "assess":
         from app.api.activities import ActivityReportRequest, report_activity
         try:
@@ -664,7 +786,7 @@ async def save_plan(plan: Plan, user_id: str = Depends(get_current_user_id), exp
                 await conn.execute("""UPDATE opportunity_plans SET data=$3::jsonb,revision=revision+1
                     WHERE owner_id=$1 AND link=$2 AND revision=$4""", plan.owner, url, json.dumps(data), rev)
         rev += 1
-    return {"saved": True, "plan": dict(data, revision=rev)}
+    return {"saved": True, "plan": dict(data, revision=rev), "draft": cleared}
 
 
 @router.get("/route")
