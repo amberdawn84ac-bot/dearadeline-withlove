@@ -318,6 +318,7 @@ describe('bookshelf-client', () => {
         body: JSON.stringify({
           book_id: 'book-1',
           status: 'reading',
+          expected_student_id: STUDENT_ID,
         }),
       })
     );
@@ -348,6 +349,7 @@ describe('bookshelf-client', () => {
         body: JSON.stringify({
           book_id: 'book-1',
           status: 'wishlist',
+          expected_student_id: STUDENT_ID,
         }),
       })
     );
@@ -755,7 +757,7 @@ describe('bookshelf-client', () => {
     await startReading(STUDENT_ID, 'book-1', 'reading');
 
     const callOptions = (global.fetch as any).mock.calls[0][1];
-    expect(callOptions.body).toBe(JSON.stringify({ book_id: 'book-1', status: 'reading' }));
+    expect(callOptions.body).toBe(JSON.stringify({ book_id: 'book-1', status: 'reading', expected_student_id: STUDENT_ID }));
   });
 
   it('sends JSON body for PATCH requests', async () => {

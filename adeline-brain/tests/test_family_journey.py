@@ -1733,3 +1733,58 @@ async def test_classroom_private_drafts_resume_without_awarding_evidence(monkeyp
     finally:
         await config.close_db_pool()
         await redis.aclose()
+
+
+@pytest.mark.asyncio
+async def test_reading_checkpoint_survives_device_switch_and_is_private():
+    redis = disposable_redis()
+    from app.api import reading_session
+    suffix = uuid4().hex
+    learner, sibling = f"reader-{suffix}", f"sibling-{suffix}"
+    try:
+        conn = await config.get_db_conn()
+        try:
+            for user_id in (learner, sibling):
+                await conn.execute(
+                    'INSERT INTO "User"(id,name,email,role,"gradeLevel") VALUES ($1,$1,$2,\'STUDENT\',\'8\')',
+                    user_id, f"{user_id}@example.test",
+                )
+            # A new disposable CI database can use the same compatibility path as production.
+            reading_session._COLUMNS_READY = False
+        finally:
+            await conn.close()
+        path = "/api/reading-session"
+        auth = {"Authorization": f"Bearer {token(learner)}"}
+        create = {"book_id": "just-so-stories", "status": "wishlist", "expected_student_id": learner}
+        async with AsyncClient(transport=ASGITransport(app=production_app), base_url="http://test", headers=auth) as first:
+            wish = checked(await first.post(path, json=create))
+            opened = checked(await first.post(path, json=dict(create, status="reading")))
+            assert opened["id"] == wish["id"] and opened["status"] == "reading"
+            progress = path + "/" + opened["id"] + "/progress"
+            initial = {"revision": opened["progress_revision"], "current_location": "epubcfi(/6/2!/4/8)",
+                       "reading_seconds": 91, "bookmarks": [{"cfi": "epubcfi(/6/2!/4/8)", "chapter": "one.xhtml"}],
+                       "expected_student_id": learner}
+            saved = checked(await first.patch(progress, json=initial))
+            assert saved["status"] == "reading" and saved["completed_at"] is None
+            assert saved["reading_seconds"] == 91 and saved["reading_minutes"] == 1
+            assert checked(await first.patch(progress, json=initial)) == saved
+            async with AsyncClient(transport=ASGITransport(app=production_app), base_url="http://test", headers=auth) as second:
+                reopened = checked(await second.post(path, json=dict(create, status="reading")))
+                assert reopened == saved
+                shelf = checked(await second.get(path))
+                assert shelf["reading"][0]["bookmarks"] == initial["bookmarks"]
+                newer = dict(initial, revision=saved["progress_revision"], current_location="epubcfi(/6/4!/4/10)", reading_seconds=125)
+                latest = checked(await second.patch(progress, json=newer))
+                assert latest["reading_seconds"] == 125 and latest["progress_revision"] == saved["progress_revision"] + 1
+                assert (await first.patch(progress, json=initial)).status_code == 409
+                assert (await first.patch(path + "/" + opened["id"], json={"current_location":"stale"})).status_code == 409
+            async with AsyncClient(transport=ASGITransport(app=production_app), base_url="http://test",
+                                  headers={"Authorization": f"Bearer {token(sibling)}"}) as other:
+                assert (await other.patch(progress, json=dict(initial, expected_student_id=sibling))).status_code == 403
+                assert (await other.post(path, json=create)).status_code == 403
+                assert checked(await other.get(path))["reading"] == []
+                own = checked(await other.post(path, json=dict(create, expected_student_id=sibling, status="reading")))
+                assert own["id"] != opened["id"] and own["reading_seconds"] == 0 and own["bookmarks"] == []
+    finally:
+        await config.close_db_pool()
+        await redis.aclose()

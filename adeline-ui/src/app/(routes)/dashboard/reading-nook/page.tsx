@@ -7,7 +7,6 @@ import Bookshelf from '@/components/reading-nook/Bookshelf';
 import { AddBookDialog } from '@/components/reading-nook/AddBookDialog';
 import { useStudent } from '@/lib/useStudent';
 import { CURATED_PUBLIC_DOMAIN_BOOKS } from '@/data/learningVault';
-import { addBook } from '@/lib/brain-client';
 import { startReading } from '@/lib/bookshelf-client';
 
 export default function ReadingNookPage() {
@@ -31,8 +30,7 @@ export default function ReadingNookPage() {
     setAddingClassic(book.id);
     setError('');
     try {
-      const imported = await addBook(book.title, book.author);
-      await startReading(studentId, imported.id, 'wishlist');
+      await startReading(studentId, book.id, 'wishlist');
       setRefreshKey((key) => key + 1);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not add this book.');

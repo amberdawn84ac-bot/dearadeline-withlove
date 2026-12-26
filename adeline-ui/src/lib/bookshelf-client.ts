@@ -51,8 +51,29 @@ export interface ReadingSession {
   current_location?: string; // EPUB CFI
   student_reflection?: string;
   reading_minutes?: number;
+  reading_seconds?: number;
+  progress_revision?: number;
+  bookmarks?: ReadingBookmark[];
   created_at: string;
   updated_at: string;
+}
+
+export interface ReadingBookmark { cfi: string; chapter: string }
+
+export interface ReadingProgress {
+  current_location: string | null;
+  reading_seconds: number;
+  bookmarks: ReadingBookmark[];
+  revision: number;
+}
+
+export async function saveReadingCheckpoint(
+  studentId: string, sessionId: string, progress: ReadingProgress, keepalive = false
+): Promise<ReadingSession> {
+  return fetchAPI<ReadingSession>(`${SESSIONS_URL}/${encodeURIComponent(sessionId)}/progress`, {
+    method: 'PATCH', studentId, keepalive,
+    body: JSON.stringify({ ...progress, expected_student_id: studentId }),
+  });
 }
 
 export interface ShelfData {
@@ -238,6 +259,7 @@ export async function startReading(
     body: JSON.stringify({
       book_id: bookId,
       status: initialStatus,
+      expected_student_id: studentId,
     }),
   });
 }

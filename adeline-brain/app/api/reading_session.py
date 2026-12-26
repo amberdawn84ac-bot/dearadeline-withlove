@@ -9,6 +9,7 @@ Endpoints:
 
 All endpoints require Authorization header with student_id or X-User-Id header.
 """
+import json
 import logging
 import uuid
 from typing import Optional, List
@@ -30,6 +31,9 @@ _COLUMN_STATEMENTS = (
     'ALTER TABLE "ReadingSession" ADD COLUMN IF NOT EXISTS "studentReflection" TEXT',
     'ALTER TABLE "ReadingSession" ADD COLUMN IF NOT EXISTS "minutesRead" INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE "ReadingSession" ADD COLUMN IF NOT EXISTS "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP',
+    'ALTER TABLE "ReadingSession" ADD COLUMN IF NOT EXISTS "progressRevision" INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE "ReadingSession" ADD COLUMN IF NOT EXISTS "readingSeconds" INTEGER NOT NULL DEFAULT 0',
+    '''ALTER TABLE "ReadingSession" ADD COLUMN IF NOT EXISTS "bookmarks" JSONB NOT NULL DEFAULT '[]'::jsonb''',
 )
 
 
@@ -39,6 +43,20 @@ class SessionCreateRequest(BaseModel):
     """Request to start a new reading session."""
     book_id: str = Field(..., description="UUID of the book")
     status: str = Field(default="reading", description="Status: 'reading', 'finished', or 'wishlist'")
+    expected_student_id: Optional[str] = None
+
+
+class Bookmark(BaseModel):
+    cfi: str = Field(min_length=1, max_length=2048)
+    chapter: str = Field(max_length=2048)
+
+
+class ReadingCheckpoint(BaseModel):
+    revision: int = Field(ge=0)
+    current_location: Optional[str] = Field(default=None, max_length=2048)
+    reading_seconds: int = Field(ge=0, le=2_000_000_000)
+    bookmarks: List[Bookmark] = Field(default_factory=list, max_length=100)
+    expected_student_id: str
 
 
 class SessionResponse(BaseModel):
@@ -54,6 +72,9 @@ class SessionResponse(BaseModel):
     current_location: Optional[str] = None
     student_reflection: Optional[str] = None
     reading_minutes: int = 0
+    reading_seconds: int = 0
+    progress_revision: int = 0
+    bookmarks: List[Bookmark] = Field(default_factory=list)
 
 
 class BookInShelf(BaseModel):
@@ -80,6 +101,9 @@ class SessionDetailResponse(BaseModel):
     current_location: Optional[str] = None
     student_reflection: Optional[str] = None
     reading_minutes: int = 0
+    reading_seconds: int = 0
+    progress_revision: int = 0
+    bookmarks: List[Bookmark] = Field(default_factory=list)
 
 
 class ShelfResponse(BaseModel):
@@ -114,6 +138,51 @@ async def _ensure_reading_session_columns(conn) -> None:
     _COLUMNS_READY = True
 
 
+def _checkpoint_fields(row):
+    bookmarks = row.get("bookmarks") or []
+    if isinstance(bookmarks, str):
+        bookmarks = json.loads(bookmarks)
+    return dict(
+        reading_seconds=max(row.get("readingSeconds") or 0, (row.get("minutesRead") or 0) * 60),
+        progress_revision=row.get("progressRevision") or 0,
+        bookmarks=bookmarks,
+    )
+
+
+# Exact allowlist matching learningVault.ts; no client-supplied metadata or URLs.
+_CURATED_BOOKS = {
+    "just-so-stories": ("Just So Stories", "Rudyard Kipling"),
+    "childrens-gardening": ("The Children's Book of Gardening", "Mrs. Alfred Sidgwick and Mrs. Paynter"),
+    "plants-and-their-children": ("Plants and Their Children", "Frances Theodora Parsons"),
+    "book-of-herbs": ("The Book of Herbs", "Rosalind Northcote"),
+    "manual-of-gardening": ("Manual of Gardening", "L. H. Bailey"),
+    "childs-history-world": ("A Child's History of the World", "V. M. Hillyer"),
+}
+
+
+async def _resolve_book(conn, book_id, student_id):
+    if book_id not in _CURATED_BOOKS:
+        return await conn.fetchrow('SELECT id FROM "Book" WHERE id = $1', book_id)
+    title, author = _CURATED_BOOKS[book_id]
+    # Reuse the student's existing imported edition if present. Otherwise prefer
+    # the stable catalog ID; concurrent first opens cannot create duplicates.
+    existing = await conn.fetchrow(
+        '''SELECT b.id FROM "Book" b
+           LEFT JOIN "ReadingSession" rs ON rs."bookId" = b.id AND rs."studentId" = $3
+           WHERE lower(b.title) = lower($1) AND lower(b.author) = lower($2)
+           ORDER BY (rs.id IS NOT NULL) DESC, (b.id = $4) DESC, b.id LIMIT 1''',
+        title, author, student_id, book_id,
+    )
+    if existing:
+        return existing
+    await conn.execute(
+        '''INSERT INTO "Book" (id, title, author, track, "updatedAt")
+           VALUES ($1, $2, $3, 'ENGLISH_LITERATURE', NOW()) ON CONFLICT (id) DO NOTHING''',
+        book_id, title, author,
+    )
+    return await conn.fetchrow('SELECT id FROM "Book" WHERE id = $1', book_id)
+
+
 # ── POST /api/reading-session ────────────────────────────────────────────────────
 
 @router.post("", status_code=201, response_model=SessionResponse)
@@ -138,6 +207,9 @@ async def create_reading_session(
     - 500: Database error
     """
 
+    if payload.expected_student_id is not None and payload.expected_student_id != student_id:
+        raise HTTPException(status_code=403, detail="Active reading account changed")
+
     # Validate status
     valid_statuses = {"reading", "finished", "wishlist"}
     if payload.status not in valid_statuses:
@@ -151,10 +223,7 @@ async def create_reading_session(
     async with _get_conn() as conn:
         await _ensure_reading_session_columns(conn)
         # Check if book exists
-        book_row = await conn.fetchrow(
-            'SELECT id FROM "Book" WHERE id = $1',
-            payload.book_id,
-        )
+        book_row = await _resolve_book(conn, payload.book_id, student_id)
         if not book_row:
             logger.warning(f"[ReadingSession] Book not found: {payload.book_id}")
             raise HTTPException(
@@ -162,6 +231,7 @@ async def create_reading_session(
                 detail=f"Book not found: {payload.book_id}",
             )
 
+        book_id = book_row['id']
         # Try to insert new session with ON CONFLICT DO NOTHING
         result = await conn.fetchrow(
             """
@@ -171,9 +241,9 @@ async def create_reading_session(
             ON CONFLICT ("studentId", "bookId") DO NOTHING
             RETURNING id, "studentId", "bookId", status, "startedAt",
                       "completedAt", "pagesRead", "totalPages",
-                      "currentLocation", "studentReflection", "minutesRead"
+                      "currentLocation", "studentReflection", "minutesRead", "readingSeconds", "progressRevision", "bookmarks"
             """,
-            session_id, student_id, payload.book_id, payload.status,
+            session_id, student_id, book_id, payload.status,
         )
 
         # If no rows returned, session already exists — fetch it
@@ -182,11 +252,11 @@ async def create_reading_session(
                 """
                 SELECT id, "studentId", "bookId", status, "startedAt",
                        "completedAt", "pagesRead", "totalPages",
-                       "currentLocation", "studentReflection", "minutesRead"
+                       "currentLocation", "studentReflection", "minutesRead", "readingSeconds", "progressRevision", "bookmarks"
                 FROM "ReadingSession"
                 WHERE "studentId" = $1 AND "bookId" = $2
                 """,
-                student_id, payload.book_id,
+                student_id, book_id,
             )
 
             if existing:
@@ -204,7 +274,7 @@ async def create_reading_session(
                         WHERE id = $1
                         RETURNING id, "studentId", "bookId", status, "startedAt",
                                   "completedAt", "pagesRead", "totalPages",
-                                  "currentLocation", "studentReflection", "minutesRead"
+                                  "currentLocation", "studentReflection", "minutesRead", "readingSeconds", "progressRevision", "bookmarks"
                         ''',
                         existing["id"],
                     )
@@ -235,6 +305,7 @@ async def create_reading_session(
         current_location=result["currentLocation"],
         student_reflection=result["studentReflection"],
         reading_minutes=result["minutesRead"] or 0,
+        **_checkpoint_fields(result),
     )
 
 
@@ -245,7 +316,7 @@ class SessionUpdateRequest(BaseModel):
     status: Optional[str] = None
     current_location: Optional[str] = None
     pages_read: Optional[int] = None
-    reading_minutes: Optional[int] = None
+    reading_minutes: Optional[int] = Field(default=None, ge=0, le=33_000_000)
     student_reflection: Optional[str] = None
     total_pages: Optional[int] = None
 
@@ -297,7 +368,7 @@ async def update_reading_session(
         # Verify session exists and belongs to student (security check)
         existing = await conn.fetchrow(
             """
-            SELECT "studentId", status, "completedAt"
+            SELECT "studentId", status, "completedAt", "progressRevision"
             FROM "ReadingSession"
             WHERE id = $1
             """,
@@ -321,6 +392,10 @@ async def update_reading_session(
                 detail="This reading session does not belong to you",
             )
 
+        legacy_progress = payload.current_location is not None or payload.reading_minutes is not None
+        if legacy_progress and existing.get("progressRevision", 0) > 0:
+            raise HTTPException(status_code=409, detail="Reopen the reader to continue saving progress")
+
         # Bind only supplied fields, with contiguous parameter positions.
         # Prisma stores these IDs as text and timestamps are generated in Postgres.
         update_cols = ['"updatedAt" = NOW()']
@@ -333,25 +408,32 @@ async def update_reading_session(
             value = getattr(payload, field)
             if value is not None:
                 params.append(value)
-                update_cols.append(f'"{column}" = ${len(params)}')
+                if field == "reading_minutes":
+                    update_cols.append(f'"minutesRead" = GREATEST("minutesRead", ${len(params)})')
+                    update_cols.append(f'"readingSeconds" = GREATEST("readingSeconds", ${len(params)} * 60)')
+                else:
+                    update_cols.append(f'"{column}" = ${len(params)}')
 
         if payload.status == "finished" and not existing["completedAt"]:
             update_cols.append('"completedAt" = NOW()')
 
         params.extend((session_id, student_id))
         update_clause = ", ".join(update_cols)
+        revision_guard = 'AND "progressRevision" = 0' if legacy_progress else ''
         query = f"""
             UPDATE "ReadingSession"
             SET {update_clause}
-            WHERE id = ${len(params) - 1} AND "studentId" = ${len(params)}
+            WHERE id = ${len(params) - 1} AND "studentId" = ${len(params)} {revision_guard}
             RETURNING id, "studentId", "bookId", status, "startedAt",
                       "completedAt", "pagesRead", "totalPages",
-                      "currentLocation", "studentReflection", "minutesRead"
+                      "currentLocation", "studentReflection", "minutesRead", "readingSeconds", "progressRevision", "bookmarks"
         """
 
         result = await conn.fetchrow(query, *params)
 
         if not result:
+            if legacy_progress:
+                raise HTTPException(status_code=409, detail="Reopen the reader to continue saving progress")
             logger.error(
                 f"[ReadingSession] Update returned no rows: "
                 f"session={session_id}, student={student_id}"
@@ -360,14 +442,15 @@ async def update_reading_session(
 
         # ── Award reading credit if finished with reflection ─────────
         if (
-            result["status"] == "finished"
+            (payload.status == "finished" or payload.student_reflection is not None)
+            and result["status"] == "finished"
             and result["studentReflection"]
             and result["studentReflection"].strip()
         ):
             try:
                 from app.services.reading_credit import award_reading_credit
                 book_row = await conn.fetchrow(
-                    'SELECT title, track, lexile_level FROM "Book" WHERE id = $1',
+                    '''SELECT title, track, COALESCE(to_jsonb(b)->>'lexile_level', to_jsonb(b)->>'lexileLevel')::int AS lexile_level FROM "Book" b WHERE id = $1''',
                     result["bookId"],
                 )
                 if book_row:
@@ -414,6 +497,58 @@ async def update_reading_session(
         current_location=result["currentLocation"],
         student_reflection=result["studentReflection"],
         reading_minutes=result["minutesRead"] or 0,
+        **_checkpoint_fields(result),
+    )
+
+
+@router.patch("/{session_id}/progress", response_model=SessionResponse)
+async def save_reading_checkpoint(
+    session_id: str,
+    payload: ReadingCheckpoint,
+    student_id: str = Depends(get_current_user_id),
+) -> SessionResponse:
+    """Atomic, owner-scoped checkpoint; never changes shelf status or awards credit."""
+    if payload.expected_student_id != student_id:
+        raise HTTPException(status_code=403, detail="Active reading account changed")
+    bookmarks = [bookmark.model_dump() for bookmark in payload.bookmarks]
+    if len({bookmark["cfi"] for bookmark in bookmarks}) != len(bookmarks):
+        raise HTTPException(status_code=422, detail="Duplicate bookmark")
+    async with _get_conn() as conn:
+        await _ensure_reading_session_columns(conn)
+        async with conn.transaction():
+            row = await conn.fetchrow(
+                'SELECT * FROM "ReadingSession" WHERE id = $1 FOR UPDATE', session_id,
+            )
+            if not row:
+                raise HTTPException(status_code=404, detail="Reading session not found")
+            if row["studentId"] != student_id:
+                raise HTTPException(status_code=403, detail="This reading session does not belong to you")
+            saved = _checkpoint_fields(row)
+            seconds = max(saved["reading_seconds"], payload.reading_seconds)
+            location = payload.current_location if payload.current_location is not None else row["currentLocation"]
+            same = (
+                location == row["currentLocation"]
+                and seconds == saved["reading_seconds"]
+                and bookmarks == saved["bookmarks"]
+            )
+            if payload.revision != saved["progress_revision"] and not same:
+                raise HTTPException(status_code=409, detail="Reading progress changed on another device. Reopen the book to resume.")
+            if not same or saved["progress_revision"] == 0:
+                row = await conn.fetchrow(
+                    '''UPDATE "ReadingSession"
+                       SET "currentLocation" = $1, "readingSeconds" = $2,
+                           "minutesRead" = $2 / 60, "bookmarks" = $3::jsonb,
+                           "progressRevision" = "progressRevision" + 1, "updatedAt" = NOW()
+                       WHERE id = $4 AND "studentId" = $5 RETURNING *''',
+                    location, seconds, json.dumps(bookmarks), session_id, student_id,
+                )
+    return SessionResponse(
+        id=row["id"], student_id=row["studentId"], book_id=row["bookId"],
+        status=row["status"], started_at=row["startedAt"].isoformat() if row["startedAt"] else None,
+        completed_at=row["completedAt"].isoformat() if row["completedAt"] else None,
+        pages_read=row["pagesRead"] or 0, total_pages=row["totalPages"],
+        current_location=row["currentLocation"], student_reflection=row["studentReflection"],
+        reading_minutes=row["minutesRead"] or 0, **_checkpoint_fields(row),
     )
 
 
@@ -457,9 +592,11 @@ async def get_reading_shelf(
                     SELECT
                         rs.id, rs."studentId", rs."bookId", rs.status,
                         rs."startedAt", rs."completedAt", rs."pagesRead", rs."totalPages",
-                        rs."currentLocation", rs."studentReflection", rs."minutesRead",
-                        b.id as book_id, b.title, b.author, b."gutenbergId",
-                        b."lexileLevel", b.grade_band, b.track, b."coverUrl"
+                        rs."currentLocation", rs."studentReflection", rs."minutesRead", rs."readingSeconds", rs."progressRevision", rs."bookmarks",
+                        b.id as book_id, b.title, b.author,
+                        COALESCE(to_jsonb(b)->>'lexile_level', to_jsonb(b)->>'lexileLevel')::int AS "lexileLevel",
+                        COALESCE(to_jsonb(b)->>'grade_band', to_jsonb(b)->>'gradeBand') AS grade_band, b.track,
+                        COALESCE(to_jsonb(b)->>'coverUrl', to_jsonb(b)->>'coverImageUrl') AS "coverUrl"
                     FROM "ReadingSession" rs
                     JOIN "Book" b ON rs."bookId" = b.id
                     WHERE rs."studentId" = $1 AND rs.status = $2
@@ -473,9 +610,11 @@ async def get_reading_shelf(
                     SELECT
                         rs.id, rs."studentId", rs."bookId", rs.status,
                         rs."startedAt", rs."completedAt", rs."pagesRead", rs."totalPages",
-                        rs."currentLocation", rs."studentReflection", rs."minutesRead",
-                        b.id as book_id, b.title, b.author, b."gutenbergId",
-                        b."lexileLevel", b.grade_band, b.track, b."coverUrl"
+                        rs."currentLocation", rs."studentReflection", rs."minutesRead", rs."readingSeconds", rs."progressRevision", rs."bookmarks",
+                        b.id as book_id, b.title, b.author,
+                        COALESCE(to_jsonb(b)->>'lexile_level', to_jsonb(b)->>'lexileLevel')::int AS "lexileLevel",
+                        COALESCE(to_jsonb(b)->>'grade_band', to_jsonb(b)->>'gradeBand') AS grade_band, b.track,
+                        COALESCE(to_jsonb(b)->>'coverUrl', to_jsonb(b)->>'coverImageUrl') AS "coverUrl"
                     FROM "ReadingSession" rs
                     JOIN "Book" b ON rs."bookId" = b.id
                     WHERE rs."studentId" = $1
@@ -510,6 +649,7 @@ async def get_reading_shelf(
                 current_location=row["currentLocation"],
                 student_reflection=row["studentReflection"],
                 reading_minutes=row["minutesRead"] or 0,
+                **_checkpoint_fields(row),
             )
 
             if row["status"] == "reading":
@@ -533,9 +673,4 @@ async def get_reading_shelf(
     
     except Exception as e:
         logger.error(f"[ReadingSession/Shelf] Failed to fetch shelf for student={student_id}: {e}")
-        # Return empty shelf instead of 500 error
-        return ShelfResponse(
-            reading=[],
-            finished=[],
-            wishlist=[],
-        )
+        raise HTTPException(status_code=503, detail="Reading shelf is temporarily unavailable") from e

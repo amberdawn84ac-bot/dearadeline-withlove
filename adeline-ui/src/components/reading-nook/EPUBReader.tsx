@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { ChevronLeft, ChevronRight, BookOpen, Clock, X, MessageCircle } from 'lucide-react';
 import { TRACK_CONFIG } from './BookCard';
 import { useReader } from '@/lib/reader-context';
+import { saveReadingCheckpoint, BookshelfAPIError, type ReadingProgress, type ReadingSession } from '@/lib/bookshelf-client';
 
 // epubjs doesn't provide TypeScript types (@types/epubjs not available)
 // Using `any` for EPUB book and rendition refs is necessary but safe
@@ -13,6 +14,7 @@ import { useReader } from '@/lib/reader-context';
 interface EPUBReaderProps {
   bookId: string;
   sessionId: string;
+  initialProgress?: Pick<ReadingSession, 'current_location' | 'reading_minutes' | 'reading_seconds' | 'progress_revision' | 'bookmarks'>;
   studentId: string;
   book: {
     title: string;
@@ -30,6 +32,7 @@ interface EPUBReaderProps {
 export function EPUBReader({
   bookId,
   sessionId,
+  initialProgress,
   studentId,
   book,
   htmlUrl,
@@ -45,81 +48,117 @@ export function EPUBReader({
   const [error, setError] = useState<string | null>(null);
   const [isAtEnd, setIsAtEnd] = useState(false);
   const [progress, setProgress] = useState(0);
-  const [location, setLocation] = useState<string>('');
-  const [readingMinutes, setReadingMinutes] = useState(0);
+  const [location, setLocation] = useState<string>(initialProgress?.current_location || '');
+  const [readingSeconds, setReadingSeconds] = useState(initialProgress?.reading_seconds ?? (initialProgress?.reading_minutes || 0) * 60);
+  const readingMinutes = Math.floor(readingSeconds / 60);
   const [showTOC, setShowTOC] = useState(false);
   const [chapter, setChapter] = useState('');
   const [chapterTitle, setChapterTitle] = useState('');
-  const [bookmarks, setBookmarks] = useState<Array<{ cfi: string; chapter: string }>>([]);
+  const [bookmarks, setBookmarks] = useState<Array<{ cfi: string; chapter: string }>>(initialProgress?.bookmarks || []);
 
   // Text selection state for "Discuss with Adeline" feature
   const [selectedText, setSelectedText] = useState<string | null>(null);
   const [selectedCfiRange, setSelectedCfiRange] = useState<string | null>(null);
   const [selectionPosition, setSelectionPosition] = useState<{ top: number; left: number } | null>(null);
 
-  const saveProgressRef = useRef<NodeJS.Timeout | null>(null);
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
-
-  // Get ReaderContext for chat integration
+  const desired = useRef<ReadingProgress>({
+    current_location: initialProgress?.current_location || null,
+    reading_seconds: initialProgress?.reading_seconds ?? (initialProgress?.reading_minutes || 0) * 60,
+    bookmarks: initialProgress?.bookmarks || [],
+    revision: initialProgress?.progress_revision || 0,
+  });
+  const acknowledged = useRef(JSON.stringify(desired.current));
+  const readyRef = useRef(false);
+  const mountedRef = useRef(false);
+  const conflictRef = useRef(false);
+  const closingRef = useRef(false);
+  const inFlight = useRef<Promise<boolean> | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const readerContext = useReader();
 
-  // Save progress to backend
-  const saveProgress = useCallback(async () => {
-    if (!location || !sessionId) return;
-
-    try {
-      const response = await fetch(`/brain/api/reading-session/${sessionId}`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        credentials: 'include', // Important: sends auth cookies
-        body: JSON.stringify({
-          current_location: location,
-          reading_minutes: readingMinutes,
-          status: isAtEnd ? 'finished' : 'reading',
-        }),
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-
-        if (response.status === 401) {
-          console.error('Unauthorized: session may have expired');
-        } else if (response.status === 404) {
-          console.error('Session not found');
-        } else if (response.status === 500) {
-          console.error('Server error while saving progress');
-        } else {
-          console.error('Failed to save progress:', response.statusText, errorData);
+  // Always save the latest event snapshot, not a stale React closure. Serialize
+  // writes so a slow network cannot restore an older page after a newer one.
+  const saveProgress = useCallback(async (keepalive = false): Promise<boolean> => {
+    if (!sessionId || conflictRef.current) return !conflictRef.current;
+    if (!readyRef.current) return true;
+    if (inFlight.current) return inFlight.current;
+    if (JSON.stringify(desired.current) === acknowledged.current) return true;
+    const snapshot = { ...desired.current };
+    if (mountedRef.current && !keepalive) setSaving(true);
+    const job = (async () => {
+      try {
+        const saved = await saveReadingCheckpoint(studentId, sessionId, snapshot, keepalive);
+        if (saved.student_id !== studentId || saved.id !== sessionId || typeof saved.progress_revision !== 'number') {
+          throw new Error('Reading checkpoint was not acknowledged');
         }
+        const revision = saved.progress_revision;
+        const accepted = { ...snapshot, revision, reading_seconds: saved.reading_seconds ?? snapshot.reading_seconds };
+        acknowledged.current = JSON.stringify(accepted);
+        desired.current = { ...desired.current, revision, reading_seconds: Math.max(desired.current.reading_seconds, accepted.reading_seconds) };
+        if (mountedRef.current) {
+          setReadingSeconds(desired.current.reading_seconds);
+          setSaveError(null);
+          if (desired.current.current_location !== snapshot.current_location ||
+              desired.current.bookmarks !== snapshot.bookmarks) {
+            // A navigation/bookmark event arrived while this request was in flight.
+            queueMicrotask(() => { if (mountedRef.current) void saveProgress(); });
+          }
+        }
+        return true;
+      } catch (err) {
+        if (err instanceof BookshelfAPIError && [401, 403, 409].includes(err.statusCode)) conflictRef.current = true;
+        if (mountedRef.current) setSaveError(conflictRef.current
+          ? 'Reading progress changed or your account changed. Reopen the book to resume.'
+          : 'Reading progress has not saved yet. Retry before closing.');
+        return false;
+      } finally {
+        inFlight.current = null;
+        if (mountedRef.current) setSaving(false);
       }
-    } catch (err) {
-      console.error('Network error saving progress:', err);
-    }
-  }, [location, sessionId, studentId, readingMinutes, isAtEnd]);
+    })();
+    inFlight.current = job;
+    return job;
+  }, [sessionId, studentId]);
 
-  // Auto-save every 5 minutes
-  useEffect(() => {
-    saveProgressRef.current = setInterval(saveProgress, 5 * 60 * 1000);
-    return () => {
-      if (saveProgressRef.current) {
-        clearInterval(saveProgressRef.current);
-      }
-    };
+  const flush = useCallback(async () => {
+    closingRef.current = true;
+    try {
+      // The first save may already be in flight. Flush any newer snapshot too.
+      if (!(await saveProgress())) return false;
+      return await saveProgress();
+    } finally { closingRef.current = false; }
   }, [saveProgress]);
 
-  // Track reading time
+  const handleLeave = useCallback((action: () => void) => {
+    if (!inFlight.current && JSON.stringify(desired.current) === acknowledged.current) {
+      action();
+      return;
+    }
+    void flush().then(ok => { if (ok && mountedRef.current) action(); });
+  }, [flush]);
+
   useEffect(() => {
-    timerRef.current = setInterval(() => {
-      setReadingMinutes((prev) => prev + 1);
-    }, 60 * 1000);
+    mountedRef.current = true;
+    const timer = setInterval(() => {
+      if (!readyRef.current || closingRef.current || document.visibilityState === 'hidden' || conflictRef.current) return;
+      desired.current = { ...desired.current, reading_seconds: desired.current.reading_seconds + 1 };
+      setReadingSeconds(desired.current.reading_seconds);
+    }, 1000);
+    const autosave = setInterval(() => { void saveProgress(); }, 15000);
+    const onHidden = () => { if (document.visibilityState === 'hidden') void saveProgress(true); };
+    const onPageHide = () => { void saveProgress(true); };
+    document.addEventListener('visibilitychange', onHidden);
+    window.addEventListener('pagehide', onPageHide);
     return () => {
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-      }
+      mountedRef.current = false;
+      clearInterval(timer);
+      clearInterval(autosave);
+      document.removeEventListener('visibilitychange', onHidden);
+      window.removeEventListener('pagehide', onPageHide);
+      void saveProgress(true);
     };
-  }, []);
+  }, [saveProgress]);
 
   // Initialize EPUB.js
   useEffect(() => {
@@ -129,6 +168,7 @@ export function EPUBReader({
       try {
         setLoading(true);
         setError(null);
+        readyRef.current = false;
 
         // Dynamic import to avoid SSR issues
         const EPub = (await import('epubjs')).default;
@@ -189,8 +229,13 @@ export function EPUBReader({
 
         // Create event handlers with proper references for cleanup
         const handleRelocated = (location: any) => {
+          if (cancelled || !location?.start?.cfi) return;
           const cfi = location.start.cfi;
           const href = location.start.href;
+          // Ignore preliminary first-page events while restoring an existing CFI.
+          if (!readyRef.current && initialProgress?.current_location) return;
+          desired.current = { ...desired.current, current_location: cfi };
+          if (readyRef.current) void saveProgress();
           
           setLocation(cfi);
           setChapter(href);
@@ -199,21 +244,22 @@ export function EPUBReader({
           const chapterTitle = getChapterTitle(href);
           setChapterTitle(chapterTitle);
           
+          let fraction = 0;
+          try { fraction = newBook.locations.percentageFromCfi(cfi) || 0; } catch { /* Index builds asynchronously. */ }
           // Update context with current location
           if (readerContext) {
             readerContext.setLocation({
               cfi,
               chapterTitle,
               href,
-              progress: Math.round(Math.max(0, newBook.locations.percentageFromCfi(cfi) || 0) * 100),
+              progress: Math.round(Math.max(0, fraction) * 100),
             });
           }
 
           setIsAtEnd(Boolean(location.atEnd));
 
           // Update progress percentage
-          const progress = newBook.locations.percentageFromCfi(cfi);
-          setProgress(Math.round(Math.max(0, progress || 0) * 100));
+          setProgress(Math.round(Math.max(0, fraction) * 100));
         };
         
         // Handle text selection for "Discuss with Adeline" feature
@@ -241,6 +287,7 @@ export function EPUBReader({
         };
 
         const handleError = (err: any) => {
+          readyRef.current = false;
           console.error('Rendition error:', err);
           if (err.message && err.message.includes('404')) {
             setError('Unable to load this book. Please try again later.');
@@ -253,10 +300,15 @@ export function EPUBReader({
         rendition.on('error', handleError);
         rendition.on('selected', handleSelected);
 
-        // Display first page
-        await rendition.display();
+        // Restore the exact saved EPUB CFI (or legacy chapter reference).
+        await rendition.display(initialProgress?.current_location || undefined);
         if (cancelled) return;
+        const restored = await rendition.currentLocation?.();
+        if (cancelled) return;
+        readyRef.current = true;
         setLoading(false);
+        if (restored?.start?.cfi) handleRelocated(restored);
+        void saveProgress();
         
         // Set current book in context
         if (readerContext) {
@@ -276,7 +328,8 @@ export function EPUBReader({
       } catch (err: any) {
         if (cancelled) return;
         console.error('Error initializing EPUB:', err);
-        setError(err.message || 'Failed to load book');
+        readyRef.current = false;
+        setError(initialProgress?.current_location ? 'The saved reading position could not be opened. Your saved position has not been cleared.' : err.message || 'Failed to load book');
         setLoading(false);
       }
     };
@@ -294,7 +347,7 @@ export function EPUBReader({
   const handlePrevious = useCallback(async () => {
     if (renditionRef.current) {
       await renditionRef.current.prev();
-      saveProgress();
+      void saveProgress();
     }
   }, [saveProgress]);
 
@@ -315,29 +368,25 @@ export function EPUBReader({
     }
   }, [saveProgress]);
 
-  // Handle bookmark toggle
+  // Bookmarks use the exact saved CFI, never the chapter's first page.
   const handleBookmark = useCallback(() => {
-    if (location && chapter) {
-      setBookmarks((prev) => {
-        const exists = prev.some((b) => b.cfi === location);
-        return exists
-          ? prev.filter((b) => b.cfi !== location)
-          : [...prev, { cfi: location, chapter }];
-      });
+    if (!location || !chapter || !readyRef.current) return;
+    const existing = desired.current.bookmarks;
+    if (existing.length >= 100 && !existing.some(b => b.cfi === location)) {
+      setSaveError('You have 100 bookmarks. Remove one before adding another.');
+      return;
     }
-  }, [location, chapter]);
+    const next = existing.some(b => b.cfi === location)
+      ? existing.filter(b => b.cfi !== location)
+      : [...existing, { cfi: location, chapter }];
+    desired.current = { ...desired.current, bookmarks: next };
+    setBookmarks(next);
+    void saveProgress();
+  }, [location, chapter, saveProgress]);
 
-  // Navigate to bookmark
-  const handleNavigateToBookmark = useCallback(
-    async (bookmark: { cfi: string; chapter: string }) => {
-      if (renditionRef.current) {
-        // Navigate using the stored chapter href
-        await renditionRef.current.display(bookmark.chapter);
-        saveProgress();
-      }
-    },
-    [saveProgress]
-  );
+  const handleNavigateToBookmark = useCallback(async (bookmark: { cfi: string; chapter: string }) => {
+    if (renditionRef.current) await renditionRef.current.display(bookmark.cfi);
+  }, []);
 
   // Get track color
   const trackColor = TRACK_CONFIG[book.track as keyof typeof TRACK_CONFIG]?.color || '#2F4731';
@@ -351,7 +400,7 @@ export function EPUBReader({
               <X className="h-5 w-5" /> Close
             </button>
             <p className="font-bold text-[#2F4731]">{book.title}</p>
-            <span className="text-xs text-[#2F4731]/55">Public-domain edition</span>
+            <span className="text-xs text-[#2F4731]/55">Public-domain edition · position not tracked</span>
           </div>
           <iframe title={book.title} src={htmlUrl} className="h-full w-full border-0 bg-white" />
           <div className="border-t border-[#E7DAC3] bg-white px-6 py-3">
@@ -382,7 +431,7 @@ export function EPUBReader({
         {/* Controls bar */}
         <div className="flex items-center justify-between px-6 py-4 border-b-2 border-[#E7DAC3] bg-white">
           <button
-            onClick={onBack}
+            onClick={() => handleLeave(onBack)}
             className="flex items-center gap-2 text-[#2F4731] hover:text-[#BD6809] transition-colors"
             aria-label="Close book and return to bookshelf"
           >
@@ -437,6 +486,16 @@ export function EPUBReader({
           </div>
         </div>
 
+        <div className="px-4 py-1 text-xs text-[#2F4731]/70 bg-[#FFFEF7]" aria-live="polite">
+          {saveError ? (
+            <div role="alert" className="flex flex-wrap gap-2 items-center">
+              <span>{saveError}</span>
+              <button type="button" className="underline" onClick={() => void saveProgress()}>Retry save</button>
+              <button type="button" className="underline" onClick={onBack}>Leave without unsaved changes</button>
+            </div>
+          ) : saving ? 'Saving reading progress…' : 'Reading progress saves automatically'}
+        </div>
+        <div className="md:hidden px-4 pb-1 text-xs text-[#2F4731]/70">{readingMinutes} min · {bookmarks.length} bookmarks (open TOC)</div>
         {/* EPUB viewer */}
         <div className="flex-1 overflow-auto relative" aria-busy={loading}>
           <div ref={viewerRef} data-testid="epub-viewer" className="absolute inset-0" />
@@ -483,7 +542,7 @@ export function EPUBReader({
           <div className="px-6 py-4 border-t-2 border-[#E7DAC3] bg-white flex items-center justify-between">
             <p className="text-[#2F4731] font-semibold">You&apos;ve reached the end of the book!</p>
             <button
-              onClick={onComplete}
+              onClick={() => handleLeave(onComplete)}
               className="px-6 py-2 bg-[#BD6809] text-white rounded-lg hover:bg-[#2F4731] transition-colors font-semibold"
             >
               Mark as Complete
@@ -584,6 +643,18 @@ export function EPUBReader({
                 <X className="w-5 h-5" />
               </button>
             </div>
+            {bookmarks.length > 0 && (
+              <div className="md:hidden border-b border-[#E7DAC3] p-3">
+                <p className="text-sm font-bold text-[#2F4731] px-3 pb-2">Your bookmarks</p>
+                {bookmarks.map((bookmark, index) => (
+                  <button key={bookmark.cfi} type="button"
+                    className="w-full text-left px-3 py-2 text-sm text-[#BD6809]"
+                    onClick={() => { void handleNavigateToBookmark(bookmark); setShowTOC(false); }}>
+                    Bookmark {index + 1}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="divide-y divide-[#E7DAC3]">
               {bookRef.current.navigation.toc.map((item: any, idx: number) => (
                 <button

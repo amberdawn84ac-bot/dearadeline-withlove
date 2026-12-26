@@ -83,7 +83,10 @@ export async function GET(
 
   const book = (await metadataResponse.json()) as { source_url?: string; title?: string; author?: string };
   const edition = findCuratedEdition(book.title || '', book.author || '');
-  const epub = await fetchFirstEpub(epubUrlsFromSource(book.source_url || edition?.sourceUrl || ''));
+  const epub = await fetchFirstEpub([...new Set([
+    ...epubUrlsFromSource(book.source_url || ''),
+    ...epubUrlsFromSource(edition?.sourceUrl || ''),
+  ])]);
   if (epub?.body) {
     return epubResponse(epub.body, book.title || 'book', 'public, max-age=86400, s-maxage=604800');
   }
