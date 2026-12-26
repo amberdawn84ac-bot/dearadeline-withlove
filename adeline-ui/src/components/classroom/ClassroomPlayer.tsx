@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import ActivityLab from './ActivityLab';
 import SceneVisual, { LessonImage } from './SceneVisual';
 import LearningReviewPanel from './LearningReview';
-import { ActivityWork, ClassroomScene, ClassroomState, Feedback, ClassroomTurn, SceneMaterial, getSceneMaterials, reviewClassroomResponse, talkToClassroom, submitClassroomResponse } from '@/lib/classroom-client';
+import { ActivityWork, ClassroomRequestError, ClassroomScene, ClassroomState, Feedback, ClassroomTurn, SceneMaterial, getSceneMaterials, saveClassroomPosition, reviewClassroomResponse, talkToClassroom, submitClassroomResponse } from '@/lib/classroom-client';
 import { matterMenu } from '@/lib/classroom-models';
 
 function sortingChoices(response: string): Record<string, string> {
@@ -34,7 +34,14 @@ function SortingActivity({ scene, response, onChange, disabled }: { scene: Class
   </section>;
 }
 
-export default function ClassroomPlayer({ state, studentId, itemId, grade }: { state: ClassroomState; studentId: string; itemId: string; grade: string }) {
+type PlayerProps = { state: ClassroomState; studentId: string; itemId: string; grade: string };
+
+export default function ClassroomPlayer(props: PlayerProps) {
+  // A different learner or lesson must never inherit the mounted editor's state.
+  return <ClassroomPlayerSession key={JSON.stringify([props.studentId, props.itemId, props.state.id])} {...props} />;
+}
+
+function ClassroomPlayerSession({ state, studentId, itemId, grade }: PlayerProps) {
   const classroom = state.classroom!;
   const positionKey = `adeline:scene:${studentId}:${itemId}`;
   const [index, setIndex] = useState(() => {
@@ -42,7 +49,7 @@ export default function ClassroomPlayer({ state, studentId, itemId, grade }: { s
     const requested = new URLSearchParams(window.location.search).get('scene');
     let remembered: string | null = null;
     try { remembered = window.localStorage.getItem(positionKey); } catch { /* Storage can be disabled. */ }
-    const target = requested ?? remembered;
+    const target = requested ?? state.position?.scene_id ?? remembered;
     if (!target) return 0;
     const candidate = classroom.scenes.findIndex(scene => scene.id === target);
     const locked = classroom.scenes.findIndex(scene => scene.response_required && !state.responses?.[scene.id]);
@@ -51,6 +58,32 @@ export default function ClassroomPlayer({ state, studentId, itemId, grade }: { s
   useEffect(() => {
     try { window.localStorage.setItem(positionKey, classroom.scenes[index].id); } catch { /* Storage can be disabled. */ }
   }, [positionKey, classroom.scenes, index]);
+  const [checkpoint, setCheckpoint] = useState(state.position);
+  const [positionError, setPositionError] = useState<'conflict' | 'retry' | null>(null);
+  const [positionSaving, setPositionSaving] = useState(false);
+  const positionInFlight = useRef(false);
+  const leavingPosition = useRef(false);
+  const targetScene = classroom.scenes[index].id;
+  const positionPending = !!checkpoint && checkpoint.scene_id !== targetScene;
+  useEffect(() => {
+    if (!checkpoint || checkpoint.scene_id === targetScene || positionError || positionSaving || positionInFlight.current) return;
+    positionInFlight.current = true;
+    setPositionSaving(true);
+    // Serialize writes: a rapid sequence of Next clicks always uses the
+    // revision returned by the preceding acknowledged save.
+    void saveClassroomPosition(studentId, itemId, targetScene, checkpoint.revision).then(
+      result => {
+        positionInFlight.current = false;
+        setCheckpoint(result);
+        setPositionSaving(false);
+      },
+      reason => {
+        positionInFlight.current = false;
+        setPositionError(reason instanceof ClassroomRequestError && reason.status === 409 ? 'conflict' : 'retry');
+        setPositionSaving(false);
+      },
+    );
+  }, [studentId, itemId, targetScene, checkpoint, positionError, positionSaving]);
   const [focus, setFocus] = useState<string | null>(null);
   const [narratedNode, setNarratedNode] = useState<string | null>(null);
   const [highlightId, setHighlightId] = useState<string | null>(null);
@@ -128,6 +161,19 @@ export default function ClassroomPlayer({ state, studentId, itemId, grade }: { s
   const hasLab = !!(scene.interaction || scene.simulation);
   const dirty = activityDirty || (!hasLab && response !== (saved[scene.id]?.text ?? ''));
   const attemptPending = scene.response_required && !saved[scene.id];
+  useEffect(() => {
+    if (!positionPending && !positionSaving && !dirty && !question.trim() && !asking && !saving) return;
+    const warn = (event: BeforeUnloadEvent) => { if (!leavingPosition.current) { event.preventDefault(); event.returnValue = ''; } };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [positionPending, positionSaving, dirty, question, asking, saving]);
+  function reopenSavedClassroom() {
+    if (dirty || question.trim() || asking || saving) return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete('scene');
+    leavingPosition.current = true;
+    window.location.replace(url.toString());
+  }
   const workingGrade = state.request?.learner_context?.working_grade || grade;
   const numericGrade = workingGrade.toUpperCase() === 'K' ? 0 : Number.parseInt(workingGrade, 10);
   const band = numericGrade <= 5 ? 'elementary' : numericGrade <= 8 ? 'middle' : 'high_school';
@@ -300,6 +346,12 @@ export default function ClassroomPlayer({ state, studentId, itemId, grade }: { s
             <p>Save your work before changing pages.</p>
             {!hasLab && <button onClick={() => { setResponse(saved[scene.id]?.text ?? ''); setFeedback(saved[scene.id]?.feedback ?? null); setError(''); pending.current = null; }} className="min-h-11 underline">Discard unsaved changes</button>}
           </div> : attemptPending ? <p className="mb-2 text-sm">Save your first attempt above to unlock the next page.</p> : asking ? <p className="mb-2 text-sm">Waiting for Adeline’s reply…</p> : null}
+          {checkpoint === undefined ? <p className="mb-2 text-xs">Page sync is unavailable. This browser remembers your place.</p> : positionError === 'conflict' ? <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
+            <p>Your saved place changed on another device. Reopen it to avoid overwriting it.</p>
+            <button disabled={dirty || !!question.trim() || asking || saving} onClick={reopenSavedClassroom} className="min-h-11 underline disabled:opacity-50">Reopen saved classroom</button>
+          </div> : positionError ? <div className="mb-2 flex items-center gap-2 text-sm">
+            <p role="alert">Your page change has not synced.</p><button onClick={() => setPositionError(null)} className="min-h-11 underline">Retry page sync</button>
+          </div> : positionPending || positionSaving ? <p className="mb-2 text-xs" aria-live="polite">Syncing your place…</p> : <p className="mb-2 text-xs" aria-live="polite">Place saved to your account.</p>}
           <nav aria-label="Exploration pages" className="flex justify-between gap-3">
             <button disabled={index === 0 || saving || asking || dirty} onClick={() => setIndex(i => i - 1)} className="min-h-11 rounded-xl border px-5 disabled:opacity-40">Previous</button>
             {index < classroom.scenes.length - 1 ? <button disabled={nextDisabled} onClick={() => setIndex(i => i + 1)} className="min-h-11 rounded-xl bg-[#183d32] px-5 text-white disabled:opacity-40">Next</button> : <Link href="/dashboard" className="inline-flex min-h-11 items-center rounded-xl border px-5">Back to Today</Link>}

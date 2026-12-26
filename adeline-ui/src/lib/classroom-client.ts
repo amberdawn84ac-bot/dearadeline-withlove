@@ -58,10 +58,11 @@ export type ClassroomScene = {
 export type Blueprint = { title: string; understanding: string; essential_question: string; demonstration: string; integrated_tracks: ClassroomTrack[]; next_revisit: string; roster: { id: string; name: string; role: string; persona: string }[]; scenes?: { id: string; title: string; type: SceneType; objective: string; brief: string }[] };
 export type LearningReview = { status: 'prediction' | 'reviewed' | 'needs_review' | 'unmapped'; message: string; findings: { skill_id: string; result: 'developing' | 'demonstrated' | 'needs_review'; reasoning: string; evidence_quote: string; next_step: string }[] };
 export type Feedback = { submission_key?: string; assessment?: LearningReview; assessment_pending?: boolean; saved: boolean; review: string; correct?: boolean; items?: { item_id: string; correct: boolean; explanation: string }[] };
-export type ClassroomState = { id?: string; request?: ClassroomRequest; phase: 'planned' | 'building' | 'ready' | 'failed'; title: string; built_scenes?: number; error?: string; retry_at?: number | null; plan?: Blueprint; classroom?: { blueprint: Blueprint; scenes: ClassroomScene[] }; responses?: Record<string, { text: string; feedback: Feedback; activity?: SavedActivity }>; dialogue?: Record<string, ClassroomTurn[]> };
+export type ClassroomPosition = { scene_id: string | null; revision: number };
+export type ClassroomState = { id?: string; request?: ClassroomRequest; phase: 'planned' | 'building' | 'ready' | 'failed'; position?: ClassroomPosition; title: string; built_scenes?: number; error?: string; retry_at?: number | null; plan?: Blueprint; classroom?: { blueprint: Blueprint; scenes: ClassroomScene[] }; responses?: Record<string, { text: string; feedback: Feedback; activity?: SavedActivity }>; dialogue?: Record<string, ClassroomTurn[]> };
 
 export class ClassroomRequestError extends Error {
-  constructor(message: string, readonly retryAt?: number) {
+  constructor(message: string, readonly retryAt?: number, readonly status?: number) {
     super(message);
   }
 }
@@ -82,11 +83,13 @@ async function request<T>(student: string, item: string, body?: unknown, suffix 
     throw new ClassroomRequestError(
       typeof error.detail === 'string' ? error.detail : 'Your exploration could not be opened.',
       Number.isFinite(retrySeconds) && retrySeconds > 0 ? Date.now() + retrySeconds * 1000 : undefined,
+      response.status,
     );
   }
   return response.json();
 }
 export const getClassroom = (student: string, item: string) => request<ClassroomState | null>(student, item);
+export const saveClassroomPosition = (student: string, item: string, scene_id: string, revision: number) => request<ClassroomPosition>(student, item, { scene_id, revision }, '/position');
 export const prepareClassroom = (student: string, item: string, body: ClassroomRequest) => request<ClassroomState>(student, item, body);
 const saveClassroomResponse = (student: string, item: string, scene_id: string, text: string, submission_key: string, activity?: ActivityWork) => request<Feedback>(student, item, { scene_id, text, submission_key, ...(activity ? { activity } : {}) }, '/responses');
 export type ClassroomTurn = { key: string; question: string; answer: string; teaching_move: string };
