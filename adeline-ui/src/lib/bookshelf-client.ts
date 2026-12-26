@@ -1,5 +1,6 @@
 'use client';
 
+import { accountFetch } from '@/lib/account-session';
 /**
  * Bookshelf API Client
  * Type-safe wrapper for all Bookshelf endpoints
@@ -126,7 +127,7 @@ async function fetchAPI<T>(
   const { studentId, ...fetchOptions } = options;
   const url = endpoint;
 
-  const response = await fetch(url, {
+  const response = await accountFetch(url, {
     ...fetchOptions,
     headers: {
       'Content-Type': 'application/json',
@@ -205,7 +206,7 @@ export async function getRecommendations(
   // Books router is at /brain/api/books/, not /brain/bookshelf/
   const url = `/brain/api/books/recommendations?${params.toString()}`;
 
-  const response = await fetch(url, {
+  const response = await accountFetch(url, {
     method: 'GET',
     headers: {
       'Content-Type': 'application/json',
