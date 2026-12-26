@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import type { ActivityInputs, ActivityWork, ClassroomScene, SavedActivity } from '@/lib/classroom-client';
+import type { ActivityInputs, ActivityWork, ClassroomDraftValue, ClassroomScene, SavedActivity } from '@/lib/classroom-client';
 import { initialInputs, airVolume, massBalance, matterMenu, matterSamples, moleculeTargets, waterHeating } from '@/lib/classroom-models';
 
 const button = 'min-h-11 rounded-xl border border-[#bba978] px-4 py-2 disabled:opacity-50';
@@ -175,16 +175,23 @@ function describeTrial(scene: ClassroomScene, trial: ActivityInputs) {
   return `${spec.x.label}: ${x} ${spec.x.unit}; ${spec.y.label}: ${y} ${spec.y.unit} → ${spec.output_label}: ${number(spec.model === 'mixture_fraction' ? x / (x + y) : x * y)} ${spec.output_unit}`;
 }
 
-export default function ActivityLab({ scene, saved, saving, onSave, onDirty, narratedNode }: { scene: ClassroomScene; saved?: { text: string; activity?: SavedActivity }; saving: boolean; onSave: (text: string, activity: ActivityWork) => Promise<void>; onDirty: (dirty: boolean) => void; narratedNode?: string | null }) {
+export default function ActivityLab({ scene, saved, saving, onSave, onDirty, draft, onDraft, narratedNode }: { scene: ClassroomScene; saved?: { text: string; activity?: SavedActivity }; saving: boolean; onSave: (text: string, activity: ActivityWork) => Promise<void>; onDirty: (dirty: boolean) => void; draft?: ClassroomDraftValue | null; onDraft?: (text: string, activity: ActivityWork) => void; narratedNode?: string | null }) {
   const [earlierNotes] = useState(saved?.activity?.earlier_notes ?? (saved && !saved.activity ? saved.text : ''));
-  const [prediction, setPrediction] = useState(saved?.activity?.prediction ?? '');
+  const [prediction, setPrediction] = useState(draft?.activity?.prediction ?? saved?.activity?.prediction ?? '');
   const [revealed, setRevealed] = useState(!!saved?.activity);
-  const [inputs, setInputs] = useState<ActivityInputs>(saved?.activity?.stage === 'observation' ? saved.activity.inputs : initialInputs(scene));
-  const [trials, setTrials] = useState<ActivityInputs[]>(saved?.activity?.trials ?? []);
-  const [observation, setObservation] = useState(saved?.activity?.stage === 'observation' ? saved.text : '');
+  const [inputs, setInputs] = useState<ActivityInputs>(draft?.activity?.stage === 'observation' ? draft.activity.inputs : saved?.activity?.stage === 'observation' ? saved.activity.inputs : initialInputs(scene));
+  const [trials, setTrials] = useState<ActivityInputs[]>(draft?.activity?.trials ?? saved?.activity?.trials ?? []);
+  const [observation, setObservation] = useState(draft?.activity?.stage === 'observation' ? draft.text : saved?.activity?.stage === 'observation' ? saved.text : '');
   const [error, setError] = useState('');
   const spec = scene.interaction ?? scene.simulation!;
-  function change(key: string, value: number | string) { setInputs(current => ({ ...current, [key]: value })); onDirty(true); }
+  function observationDraft(nextInputs = inputs, nextTrials = trials, nextText = observation) {
+    onDirty(true);
+    onDraft?.(nextText, { stage: 'observation', prediction, inputs: nextInputs, trials: nextTrials });
+  }
+  function change(key: string, value: number | string) {
+    const next = { ...inputs, [key]: value };
+    setInputs(next); observationDraft(next);
+  }
   async function submit(stage: ActivityWork['stage']) {
     setError('');
     try {
@@ -196,7 +203,7 @@ export default function ActivityLab({ scene, saved, saving, onSave, onDirty, nar
     <h3 className="text-2xl font-semibold">{revealed ? 'Explore and explain' : 'Before you try it'}</h3>
     {earlierNotes && <details><summary className="cursor-pointer font-semibold">Earlier saved notes</summary><p className="mt-3 whitespace-pre-line rounded-xl bg-white p-3">{earlierNotes}</p></details>}
     <p>{spec.prediction_prompt}</p>
-    {!revealed ? <div className="space-y-3"><label className="grid gap-2 font-semibold">Your prediction<textarea aria-label="Your prediction" maxLength={1500} value={prediction} disabled={saving} onChange={e => { setPrediction(e.target.value); onDirty(!!e.target.value.trim()); }} className="min-h-24 w-full rounded-xl border border-[#c9bfa9] bg-white p-3" /></label><button className={primary} disabled={saving || !prediction.trim()} onClick={() => void submit('prediction')}>{saving ? 'Saving prediction…' : 'Save prediction and explore'}</button></div> : <>
+    {!revealed ? <div className="space-y-3"><label className="grid gap-2 font-semibold">Your prediction<textarea aria-label="Your prediction" maxLength={1500} value={prediction} disabled={saving} onChange={e => { setPrediction(e.target.value); onDirty(!!e.target.value.trim()); onDraft?.(e.target.value, { stage: 'prediction', prediction: e.target.value, inputs: {}, trials: [] }); }} className="min-h-24 w-full rounded-xl border border-[#c9bfa9] bg-white p-3" /></label><button className={primary} disabled={saving || !prediction.trim()} onClick={() => void submit('prediction')}>{saving ? 'Saving prediction…' : 'Save prediction and explore'}</button></div> : <>
       <details><summary className="cursor-pointer font-semibold">Your original prediction</summary><p className="mt-3 whitespace-pre-line rounded-xl bg-white p-3">{prediction}</p></details>
       <fieldset disabled={saving} className="min-w-0 space-y-4">
         {scene.simulation && <NumericView scene={scene} inputs={inputs} change={change} />}
@@ -209,11 +216,11 @@ export default function ActivityLab({ scene, saved, saving, onSave, onDirty, nar
         {scene.interaction?.kind === 'sequence' && <SequenceView scene={scene} inputs={inputs} change={change} />}
         {scene.interaction?.kind === 'matching' && <MatchingView scene={scene} inputs={inputs} change={change} />}
         {scene.interaction?.kind === 'matter_properties' && <MatterView scene={scene} inputs={inputs} change={change} />}
-        <button className={button} disabled={trials.length >= 12} onClick={() => { setTrials(current => [...current, { ...inputs }]); onDirty(true); }}>Record this result</button>
+        <button className={button} disabled={trials.length >= 12} onClick={() => { const next = [...trials, { ...inputs }]; setTrials(next); observationDraft(inputs, next); }}>Record this result</button>
         {trials.length > 0 && <ol aria-label="Recorded trials" className="list-decimal space-y-2 pl-5">{trials.map((trial, i) => <li key={i} className="break-words text-sm">{describeTrial(scene, trial)}</li>)}</ol>}
-        {trials.length > 0 && <button className={button} onClick={() => { setTrials([]); onDirty(true); }}>Start a new comparison</button>}
+        {trials.length > 0 && <button className={button} onClick={() => { setTrials([]); observationDraft(inputs, []); }}>Start a new comparison</button>}
         <p>{spec.observation_prompt}</p>
-        <label className="grid gap-2 font-semibold">Your observations<textarea aria-label="Your observations" maxLength={8000} value={observation} onChange={e => { setObservation(e.target.value); onDirty(true); }} className="min-h-28 w-full rounded-xl border border-[#c9bfa9] bg-white p-3" /></label>
+        <label className="grid gap-2 font-semibold">Your observations<textarea aria-label="Your observations" maxLength={8000} value={observation} onChange={e => { setObservation(e.target.value); observationDraft(inputs, trials, e.target.value); }} className="min-h-28 w-full rounded-xl border border-[#c9bfa9] bg-white p-3" /></label>
         <button className={primary} disabled={saving || !observation.trim() || !trials.length} onClick={() => void submit('observation')}>{saving ? 'Saving…' : 'Save observations and results'}</button>
       </fieldset>
     </>}
