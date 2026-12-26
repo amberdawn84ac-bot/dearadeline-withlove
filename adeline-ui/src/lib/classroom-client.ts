@@ -59,7 +59,11 @@ export type Blueprint = { title: string; understanding: string; essential_questi
 export type LearningReview = { status: 'prediction' | 'reviewed' | 'needs_review' | 'unmapped'; message: string; findings: { skill_id: string; result: 'developing' | 'demonstrated' | 'needs_review'; reasoning: string; evidence_quote: string; next_step: string }[] };
 export type Feedback = { submission_key?: string; assessment?: LearningReview; assessment_pending?: boolean; saved: boolean; review: string; correct?: boolean; items?: { item_id: string; correct: boolean; explanation: string }[] };
 export type ClassroomPosition = { scene_id: string | null; revision: number };
-export type ClassroomState = { id?: string; request?: ClassroomRequest; phase: 'planned' | 'building' | 'ready' | 'failed'; position?: ClassroomPosition; title: string; built_scenes?: number; error?: string; retry_at?: number | null; plan?: Blueprint; classroom?: { blueprint: Blueprint; scenes: ClassroomScene[] }; responses?: Record<string, { text: string; feedback: Feedback; activity?: SavedActivity }>; dialogue?: Record<string, ClassroomTurn[]> };
+export type DraftChannel = 'work' | 'question';
+export type ClassroomDraftValue = { submission_key: string; base_submission_key: string | null; text: string; activity: ActivityWork | null };
+export type ClassroomDraftSlot = { revision: number; value: ClassroomDraftValue | null };
+export type ClassroomDrafts = Record<string, Partial<Record<DraftChannel, ClassroomDraftSlot>>>;
+export type ClassroomState = { id?: string; request?: ClassroomRequest; phase: 'planned' | 'building' | 'ready' | 'failed'; position?: ClassroomPosition; drafts_available?: boolean; title: string; built_scenes?: number; error?: string; retry_at?: number | null; plan?: Blueprint; classroom?: { blueprint: Blueprint; scenes: ClassroomScene[] }; responses?: Record<string, { text: string; feedback: Feedback; activity?: SavedActivity }>; dialogue?: Record<string, ClassroomTurn[]> };
 
 export class ClassroomRequestError extends Error {
   constructor(message: string, readonly retryAt?: number, readonly status?: number) {
@@ -75,6 +79,7 @@ async function request<T>(student: string, item: string, body?: unknown, suffix 
     method: body === undefined ? 'GET' : 'POST', credentials: 'include', cache: 'no-store',
     headers: { 'Content-Type': 'application/json' },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(suffix === '/drafts' && body !== undefined ? { keepalive: true } : {}),
   });
   if (response.status === 404 && body === undefined) return null as T;
   if (!response.ok) {
@@ -90,10 +95,17 @@ async function request<T>(student: string, item: string, body?: unknown, suffix 
 }
 export const getClassroom = (student: string, item: string) => request<ClassroomState | null>(student, item);
 export const saveClassroomPosition = (student: string, item: string, scene_id: string, revision: number) => request<ClassroomPosition>(student, item, { scene_id, revision }, '/position');
+export async function getClassroomDrafts(student: string, item: string) {
+  const drafts = await request<ClassroomDrafts | null>(student, item, undefined, '/drafts');
+  if (!drafts) throw new ClassroomRequestError('Your drafts could not be recovered.');
+  return drafts;
+}
+export const saveClassroomDraft = (student: string, item: string, scene_id: string, channel: DraftChannel, revision: number, value: ClassroomDraftValue | null) =>
+  request<ClassroomDraftSlot>(student, item, { scene_id, channel, revision, value }, '/drafts');
 export const prepareClassroom = (student: string, item: string, body: ClassroomRequest) => request<ClassroomState>(student, item, body);
-const saveClassroomResponse = (student: string, item: string, scene_id: string, text: string, submission_key: string, activity?: ActivityWork) => request<Feedback>(student, item, { scene_id, text, submission_key, ...(activity ? { activity } : {}) }, '/responses');
+const saveClassroomResponse = (student: string, item: string, scene_id: string, text: string, submission_key: string, activity?: ActivityWork, draft_revision?: number) => request<Feedback>(student, item, { scene_id, text, submission_key, ...(activity ? { activity } : {}), ...(draft_revision !== undefined ? { draft_revision } : {}) }, '/responses');
 export type ClassroomTurn = { key: string; question: string; answer: string; teaching_move: string };
-export const talkToClassroom = (student: string, item: string, scene_id: string, message: string, submission_key: string) => request<ClassroomTurn>(student, item, { scene_id, message, submission_key }, '/conversation');
+export const talkToClassroom = (student: string, item: string, scene_id: string, message: string, submission_key: string, draft_revision?: number) => request<ClassroomTurn>(student, item, { scene_id, message, submission_key, ...(draft_revision !== undefined ? { draft_revision } : {}) }, '/conversation');
 export const listClassrooms = (student: string) => request<Array<{ item_id: string; title: string; phase: string }>>(student, '');
 
 export type SavedUnitSummary = { item: string; topic: string; count: number };
@@ -127,8 +139,8 @@ export async function reviewClassroomResponse(student: string, item: string, sub
   clearStudentDataCaches(student);
   return result;
 }
-export async function submitClassroomResponse(student: string, item: string, scene_id: string, text: string, submission_key: string, activity?: ActivityWork): Promise<Feedback> {
-  const feedback = await saveClassroomResponse(student, item, scene_id, text, submission_key, activity);
+export async function submitClassroomResponse(student: string, item: string, scene_id: string, text: string, submission_key: string, activity?: ActivityWork, draft_revision?: number): Promise<Feedback> {
+  const feedback = await saveClassroomResponse(student, item, scene_id, text, submission_key, activity, draft_revision);
   clearStudentDataCaches(student);
   return feedback;
 }
