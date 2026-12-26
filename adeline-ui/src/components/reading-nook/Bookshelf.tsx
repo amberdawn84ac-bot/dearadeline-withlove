@@ -1,5 +1,6 @@
 "use client";
 
+import { accountFetch } from '@/lib/account-session';
 /**
  * Bookshelf — Main container component for the Reading Nook.
  * Displays four shelf sections: "Currently Reading", "Finished", "Want to Read", and "Discover".
@@ -173,7 +174,7 @@ export default function Bookshelf({
       setError(null);
 
       // Fetch shelf from GET /api/reading-session
-      const shelfRes = await fetch("/brain/api/reading-session", {
+      const shelfRes = await accountFetch("/brain/api/reading-session", {
         headers: getAuthHeaders(),
         credentials: 'include', // Important: sends auth cookies
       });
@@ -220,7 +221,7 @@ export default function Bookshelf({
   const fetchRecommendations = useCallback(async () => {
     try {
       // Fetch recommendations from GET /api/books/recommendations?limit=12
-      const recRes = await fetch(
+      const recRes = await accountFetch(
         "/brain/api/books/recommendations?limit=12",
         {
           headers: getAuthHeaders(),
@@ -296,7 +297,7 @@ export default function Bookshelf({
 
       if (!existingSession) {
         // Book is from Discover — create a session first
-        const createRes = await fetch("/brain/api/reading-session", {
+        const createRes = await accountFetch("/brain/api/reading-session", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -317,7 +318,7 @@ export default function Bookshelf({
           }
         }
       } else if (shelf!.wishlist.some((candidate) => candidate.id === bookId)) {
-        await fetch(`/brain/api/reading-session/${existingSession.sessionId}`, {
+        await accountFetch(`/brain/api/reading-session/${existingSession.sessionId}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json", ...getAuthHeaders() },
           credentials: "include",
