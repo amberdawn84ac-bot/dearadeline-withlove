@@ -45,9 +45,9 @@ export function publishAccountChange() {
 }
 
 let authTail: Promise<unknown> = Promise.resolve();
-export function withAuthSessionLock<T>(task: () => Promise<T>): Promise<T> {
+export async function withAuthSessionLock<T>(task: () => Promise<T>): Promise<T> {
   if (typeof navigator !== 'undefined' && navigator.locks) {
-    return navigator.locks.request('dear-adeline-session-cookie', task);
+    return await navigator.locks.request('dear-adeline-session-cookie', task);
   }
   // Older browsers still serialize in this tab. Expected-account checks
   // remain necessary across tabs and on interrupted requests.
