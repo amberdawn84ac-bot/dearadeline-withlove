@@ -1,5 +1,6 @@
 "use client";
 
+import { accountFetch } from '@/lib/account-session';
 /**
  * QuizCard — Multiple-choice quiz component for lesson blocks.
  * Adapted from cascade-adeline/src/components/gen-ui/patterns/QuizCard.tsx.
@@ -49,8 +50,8 @@ export function QuizCard({
     onAnswer?.(isCorrect);
 
     if (studentId && lessonId) {
-      const brainUrl = process.env.NEXT_PUBLIC_BRAIN_URL ?? "";
-      fetch(`${brainUrl}/brain/genui/callback`, {
+      const brainUrl = "";
+      accountFetch(`${brainUrl}/brain/genui/callback`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
@@ -74,7 +75,7 @@ export function QuizCard({
         const correctText = options[correctIndex] ?? "";
         onWrongAnswer?.(wrongText, correctText);
 
-        fetch(`${brainUrl}/brain/genui/callback`, {
+        accountFetch(`${brainUrl}/brain/genui/callback`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "include",
@@ -95,7 +96,7 @@ export function QuizCard({
         }).catch(() => {});
 
         if (newWrongCount >= 3) {
-          fetch(`${brainUrl}/brain/genui/callback`, {
+          accountFetch(`${brainUrl}/brain/genui/callback`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             credentials: "include",
