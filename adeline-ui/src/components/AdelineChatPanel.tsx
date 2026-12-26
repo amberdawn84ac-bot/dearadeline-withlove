@@ -1,5 +1,6 @@
 "use client";
 
+import { accountFetch } from '@/lib/account-session';
 import { useState, useRef, useEffect, useCallback } from "react";
 import { Sparkles, Send, Loader2 } from "lucide-react";
 import { scaffold, listProjects, getProject, reportActivity, streamConversation, getConversationHistory, uploadActivityEvidence, uploadSpaceProjectPhoto } from "@/lib/brain-client";
@@ -336,7 +337,7 @@ function ConversationBlockCard({ block, onReflect, onLogSubmit, logFields }: {
             const masteryPrompt = typeof resource.mastery_prompt === 'string' ? resource.mastery_prompt : '';
             async function shareWithFamily() {
               if (!url) return;
-              const response = await fetch('/brain/family/feed', {
+              const response = await accountFetch('/brain/family/feed', {
                 method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ kind: 'GAME', title, body: `Would anyone like to try this with me? ${String(resource.mastery_prompt || '')}`.trim(), resource_url: url }),
               });
@@ -530,7 +531,7 @@ function AdelineChatPanelInner({
     const path = `${encodeURIComponent(studentId)}/${encodeURIComponent(spacePlanItemId)}`;
     const openSpace = async () => {
       for (let attempt = 0; attempt < 20 && !cancelled; attempt += 1) {
-        const response = await fetch(`/brain/spaces/${path}`, { cache: "no-store" });
+        const response = await accountFetch(`/brain/spaces/${path}`, { cache: "no-store" });
         if (response.ok) return response.json() as Promise<SpaceChatState>;
         if (response.status !== 409) throw new Error("This Space is not ready yet.");
         await new Promise((resolve) => setTimeout(resolve, 500));
@@ -624,7 +625,7 @@ function AdelineChatPanelInner({
           addMessage({ role: "adeline", content: "You have reached the end of this unit Space. We can still talk about anything you want to understand more deeply." });
         } else {
           const path = `${encodeURIComponent(studentId)}/${encodeURIComponent(spacePlanItemId)}`;
-          const postTurn = (expectedVersion: number) => fetch("/api/spaces/turn", {
+          const postTurn = (expectedVersion: number) => accountFetch("/api/spaces/turn", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -638,7 +639,7 @@ function AdelineChatPanelInner({
           let response = await postTurn(spaceState.version);
           let result = await response.json();
           if (response.status === 409) {
-            const refresh = await fetch(`/brain/spaces/${path}`, { cache: "no-store" });
+            const refresh = await accountFetch(`/brain/spaces/${path}`, { cache: "no-store" });
             if (refresh.ok) {
               const latest = await refresh.json() as SpaceChatState;
               priorIndex = latest.current_block_index;
