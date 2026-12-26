@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
 import { setAuthCookie } from '@/lib/auth-cookies';
+import { publishAccountChange, withAuthSessionLock } from '@/lib/account-session';
 
 const ADELINE_FACE = '/adeline-face.webp';
 
@@ -98,8 +99,8 @@ function LoginContent() {
           if (!claim.ok) throw new Error(claimBody.detail || 'Your parent account was created, but the learner invitation could not be linked.');
           window.localStorage.removeItem('adeline_parent_invite');
         }
-        router.push('/dashboard/parent');
-        router.refresh();
+        publishAccountChange();
+        window.location.replace('/dashboard/parent');
         return;
       }
       const body: Record<string, string> = {
@@ -117,12 +118,12 @@ function LoginContent() {
         }
       }
 
-      const response = await fetch('/api/student-auth', {
+      const response = await withAuthSessionLock(() => fetch('/api/student-auth', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
-        credentials: 'include',
-      });
+        credentials: 'include', cache: 'no-store',
+      }));
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
         const detail = Array.isArray(data?.detail)
@@ -136,8 +137,8 @@ function LoginContent() {
         return;
       }
 
-      router.push('/dashboard');
-      router.refresh();
+      publishAccountChange();
+      window.location.replace('/dashboard');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Adeline could not sign you in.');
     } finally {
