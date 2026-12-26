@@ -348,15 +348,15 @@ it('automatically saves unfinished answer and question separately and restores t
   render(<ClassroomPlayer state={syncedState} studentId="child" itemId="unit" grade="8" />);
   expect(await screen.findByLabelText('2:3')).toBeChecked();
   expect(screen.getByLabelText('Talk it through with Adeline')).toHaveValue('I am not sure.');
-  expect(window.localStorage.getItem('I am not sure.')).toBeNull();
+  expect(JSON.stringify(window.localStorage)).not.toContain('I am not sure.');
 });
 
 it('keeps the same recovered submission key after a lost formal-save receipt', async () => {
   mocks.getDrafts.mockResolvedValue({ one: { work: { revision: 3, value: draftValue('a', 'stable-answer') } } });
-  mocks.submit.mockClear();
+  mocks.submit.mockReset();
   mocks.submit.mockRejectedValueOnce(new Error('Connection interrupted')).mockResolvedValueOnce({ saved: true, review: 'Saved after retry.' });
   render(<ClassroomPlayer state={syncedState} studentId="child" itemId="unit" grade="8" />);
-  await screen.findByLabelText('2:4');
+  await waitFor(() => expect(screen.getByLabelText('2:4')).toBeChecked());
   fireEvent.click(screen.getByText('Check and save'));
   await screen.findByText('Connection interrupted');
   fireEvent.click(screen.getByText('Check and save'));
@@ -409,9 +409,9 @@ it('warns when a draft fails to sync, retries it, and never automatically overwr
 it('drops recovered private drafts when the active account changes', async () => {
   mocks.getDrafts.mockResolvedValueOnce({ one: { question: { revision: 1, value: draftValue('Private question', 'private-key') } } }).mockResolvedValueOnce({});
   const view = render(<ClassroomPlayer state={syncedState} studentId="child" itemId="unit" grade="8" />);
-  expect(await screen.findByLabelText('Talk it through with Adeline')).toHaveValue('Private question');
+  await waitFor(() => expect(screen.getByLabelText('Talk it through with Adeline')).toHaveValue('Private question'));
   view.rerender(<ClassroomPlayer state={syncedState} studentId="sibling" itemId="unit" grade="8" />);
-  expect(await screen.findByLabelText('Talk it through with Adeline')).toHaveValue('');
+  await waitFor(() => expect(screen.getByLabelText('Talk it through with Adeline')).toHaveValue(''));
   expect(mocks.saveDraft).not.toHaveBeenCalled();
 });
 
