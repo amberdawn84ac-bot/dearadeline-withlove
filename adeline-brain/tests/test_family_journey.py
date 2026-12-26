@@ -426,6 +426,8 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
     suffix = uuid4().hex
     learner = f"classroom-{suffix}"
     parent = f"classroom-parent-{suffix}"
+    admin = f"classroom-admin-{suffix}"
+    outsider = f"classroom-outsider-{suffix}"
     skill = f"SCI.JOURNEY.DEPTH.{suffix}"
     topic = f"Estuary layers {suffix}"
     focus = "Compare sampling depths"
@@ -563,7 +565,8 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
         assert await redis.ping()
         conn = await config.get_db_conn()
         try:
-            for user_id, role, owner in [(parent, "PARENT", None), (learner, "STUDENT", parent)]:
+            for user_id, role, owner in [(parent, "PARENT", None), (learner, "STUDENT", parent),
+                                         (admin, "ADMIN", None), (outsider, "STUDENT", None)]:
                 await conn.execute(
                     'INSERT INTO "User"(id,name,email,role,"parentId") VALUES ($1,$1,$2,$3,$4)',
                     user_id, f"{user_id}@example.test", role, owner,
@@ -698,6 +701,23 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
 
             assert provider_calls.count("Review") == 0
             submission = {"scene_id": first_scene_id, "text": text, "submission_key": suffix}
+            # Parent and admin may observe saved lessons, not impersonate a
+            # learner. Refuse before any evidence or model call is made.
+            admin_auth = {"Authorization": f"Bearer {session(admin)}"}
+            outsider_auth = {"Authorization": f"Bearer {session(outsider)}"}
+            assert checked(await client.get(path, headers=reviewer))["id"] == opened["id"]
+            assert checked(await client.get(path, headers=admin_auth))["id"] == opened["id"]
+            assert (await client.get(path, headers=outsider_auth)).status_code == 403
+            for actor in (reviewer, admin_auth, outsider_auth):
+                assert (await client.post(f"{path}/responses", headers=actor, json=submission)).status_code == 403
+                assert (await client.post(f"{path}/conversation", headers=actor, json={
+                    "scene_id": first_scene_id, "message": "A question not written by the learner.",
+                    "submission_key": suffix,
+                })).status_code == 403
+            assert (await client.post(f"/brain/classroom/{admin}/{lesson_id}/responses",
+                                      headers=admin_auth, json=submission)).status_code == 403
+            assert checked(await client.get(path))["responses"] == {}
+            assert checked(await client.get(path))["dialogue"] == {}
             saved = checked(await client.post(f"{path}/responses", json=submission))
             assert saved["saved"] is True and "assessment" not in saved
             assert checked(await client.post(f"{path}/responses", json=submission)) == saved
