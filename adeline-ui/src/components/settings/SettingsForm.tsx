@@ -1,5 +1,6 @@
 'use client';
 
+import { accountFetch } from '@/lib/account-session';
 import { useState } from 'react';
 import { Loader2, Check, AlertCircle } from 'lucide-react';
 import { INTERESTS_OPTIONS, US_STATES } from '@/components/onboarding/constants';
@@ -98,7 +99,7 @@ export function SettingsForm({ initialProfile }: SettingsFormProps) {
         updateData.historyLevel = historyLevel;
       }
 
-      const response = await fetch('/brain/api/onboarding', {
+      const response = await accountFetch('/brain/api/onboarding', {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
