@@ -1,10 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { EPUBReader } from '../EPUBReader';
 import { ReaderProvider } from '@/lib/reader-context';
 
 const epubMocks = vi.hoisted(() => ({
-  open: vi.fn(), renderTarget: vi.fn(), generate: vi.fn(), destroy: vi.fn(), handlers: {} as Record<string, (arg: unknown) => void>,
+  open: vi.fn(), display: vi.fn(), renderTarget: vi.fn(), generate: vi.fn(), destroy: vi.fn(), handlers: {} as Record<string, (arg: unknown) => void>,
 }));
 
 // Mock EPUB.js at top of file before describe block
@@ -16,7 +16,7 @@ vi.mock('epubjs', () => {
       if (!target) throw new Error('Reader container missing');
       epubMocks.renderTarget(target);
       return ({
-      display: vi.fn().mockResolvedValue(undefined),
+      display: epubMocks.display,
       prev: vi.fn().mockResolvedValue(undefined),
       next: vi.fn().mockResolvedValue(undefined),
       on: vi.fn((name: string, handler: (arg: unknown) => void) => { epubMocks.handlers[name] = handler; }),
@@ -55,7 +55,7 @@ describe('EPUBReader', () => {
     onBack: vi.fn(),
   };
 
-  const renderReader = (props = mockProps) =>
+  const renderReader = (props: Parameters<typeof EPUBReader>[0] = mockProps) =>
     render(
       <ReaderProvider>
         <EPUBReader {...props} />
@@ -65,10 +65,14 @@ describe('EPUBReader', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     epubMocks.open.mockResolvedValue(undefined);
+    epubMocks.display.mockResolvedValue(undefined);
     epubMocks.generate.mockResolvedValue(undefined);
 
     // Mock fetch
-    vi.stubGlobal('fetch', vi.fn());
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      const checkpoint = JSON.parse(String(init.body));
+      return { ok: true, json: async () => ({ id: 'session-123', student_id: 'student-123', progress_revision: checkpoint.revision + 1, reading_seconds: checkpoint.reading_seconds }) };
+    }));
   });
 
   afterEach(() => {
@@ -162,6 +166,30 @@ describe('EPUBReader', () => {
     await waitFor(() => expect(epubMocks.renderTarget).toHaveBeenCalled());
     expect(() => epubMocks.handlers.relocated({ start: { cfi: 'epubcfi(test)', href: 'chapter.xhtml' }, atEnd: false })).not.toThrow();
     expect(await screen.findByText('50% complete')).toBeInTheDocument();
+  });
+
+  it('restores the exact CFI and cumulative reading time, and saves without marking complete', async () => {
+    const saved = { current_location: 'epubcfi(saved)', reading_seconds: 181, progress_revision: 4,
+      bookmarks: [{ cfi: 'epubcfi(saved)', chapter: 'chapter.xhtml' }] };
+    renderReader({ ...mockProps, initialProgress: saved });
+    await waitFor(() => expect(epubMocks.display).toHaveBeenCalledWith(saved.current_location));
+    await waitFor(() => expect(screen.queryByText('Loading book...')).not.toBeInTheDocument());
+    expect(screen.getByText(/3 minutes reading time/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Remove bookmark')).toBeInTheDocument();
+    act(() => epubMocks.handlers.relocated({ start: { cfi: 'epubcfi(new)', href: 'chapter.xhtml' }, atEnd: true }));
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    const [url, init] = vi.mocked(fetch).mock.calls[0];
+    expect(url).toBe('/brain/api/reading-session/session-123/progress');
+    const body = JSON.parse(String(init?.body));
+    expect(body).toMatchObject({ revision: 4, current_location: 'epubcfi(new)', reading_seconds: 181,
+      bookmarks: saved.bookmarks, expected_student_id: 'student-123' });
+    expect(body).not.toHaveProperty('status');
+    expect(mockProps.onComplete).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByLabelText('Add bookmark'));
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([, request]) => {
+      const value = JSON.parse(String(request?.body));
+      return value.bookmarks.length === 2 && value.revision === 5;
+    })).toBe(true));
   });
 
   it('handles error state gracefully', async () => {
