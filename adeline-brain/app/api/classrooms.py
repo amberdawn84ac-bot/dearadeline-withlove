@@ -6,9 +6,10 @@ import json
 import logging
 import time
 from typing import Literal
+from math import isfinite
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, ConfigDict, StrictFloat, StrictInt, StrictStr
 
 from app.agents.persona import ADELINE_CLASSROOM_PERSONA
 from app.api.middleware import verify_learner_author, verify_student_access
@@ -276,6 +277,7 @@ class Submission(BaseModel):
     text: str = Field(min_length=1, max_length=8000)
     submission_key: str = Field(min_length=8, max_length=200)
     activity: ActivityWork | None = None
+    draft_revision: int | None = Field(default=None, ge=0)
 
 
 def classroom_slug(request, learner_id=None):
@@ -347,6 +349,7 @@ def public_state(record):
         )
     blueprint = Blueprint.model_validate(doc["blueprint"])
     if doc["phase"] == "ready":
+        result["drafts_available"] = True
         result["classroom"] = public_classroom(
             Classroom(blueprint=blueprint, scenes=doc["scenes"]),
             doc.get("source_context", []),
@@ -1438,6 +1441,154 @@ async def prepare_classroom(
         await planning_conn.close()
 
 
+# Drafts are private, ungraded editor state. They are deliberately omitted
+# from public_state, parent previews, model context, evidence and transcripts.
+DraftChannel = Literal["work", "question"]
+
+
+class DraftActivity(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    stage: Literal["prediction", "observation"]
+    prediction: str = Field(max_length=1500)
+    inputs: dict[str, StrictFloat | StrictInt | StrictStr] = Field(default_factory=dict, max_length=6)
+    trials: list[dict[str, StrictFloat | StrictInt | StrictStr]] = Field(default_factory=list, max_length=12)
+
+
+class ClassroomDraftValue(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    submission_key: str = Field(min_length=8, max_length=200)
+    base_submission_key: str | None = Field(default=None, max_length=200)
+    text: str = Field(max_length=8000)
+    activity: DraftActivity | None = None
+
+
+class ClassroomDraftBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    scene_id: str = Field(min_length=1, max_length=200)
+    channel: DraftChannel
+    revision: int = Field(ge=0)
+    value: ClassroomDraftValue | None
+
+
+def draft_slot(doc, scene_id, channel):
+    return doc.get("private_drafts", {}).get(scene_id, {}).get(channel) or {"revision": 0, "value": None}
+
+
+def put_draft_slot(doc, scene_id, channel, slot):
+    doc.setdefault("private_drafts", {}).setdefault(scene_id, {})[channel] = slot
+
+
+def check_draft_submission(doc, scene_id, channel, key, text, activity, revision):
+    slot = draft_slot(doc, scene_id, channel)
+    value = slot["value"]
+    if revision is not None and (
+        revision != slot["revision"] or not value or value["submission_key"] != key
+    ):
+        raise HTTPException(409, "Your draft changed on another device. Reopen the saved classroom before submitting.")
+    # Legacy work writes cannot erase a different device's saved draft.
+    # Standalone conversation hints may coexist with a typed question draft.
+    if channel == "work" and value and value["submission_key"] != key:
+        raise HTTPException(409, "A different draft is saved for this page. Reopen it before submitting.")
+    if value and value["submission_key"] == key and (
+        value["text"] != text or value.get("activity") != activity
+    ):
+        raise HTTPException(409, "This draft key identifies different content.")
+
+
+def clear_submitted_draft(doc, scene_id, channel, key):
+    slot = draft_slot(doc, scene_id, channel)
+    if slot["value"] and slot["value"]["submission_key"] == key:
+        put_draft_slot(doc, scene_id, channel, {"revision": slot["revision"] + 1, "value": None})
+
+
+@router.get("/{student_id}/{plan_item_id}/drafts")
+async def get_classroom_drafts(
+    student_id: str, plan_item_id: str, response: Response,
+    _user=Depends(verify_learner_author),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    doc = document_from(await student_experience_store.get(student_id, plan_key(plan_item_id)))
+    if not doc or doc.get("phase") != "ready":
+        raise HTTPException(409, "Open a complete classroom before recovering drafts.")
+    return doc.get("private_drafts", {})
+
+
+@router.post("/{student_id}/{plan_item_id}/drafts")
+async def save_classroom_draft(
+    student_id: str, plan_item_id: str, body: ClassroomDraftBody, response: Response,
+    _user=Depends(verify_learner_author),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    conn = await get_db_conn()
+    try:
+        async with conn.transaction():
+            row = await conn.fetchrow(
+                'SELECT id,"metadataJson" FROM "StudentExperience" WHERE "studentId"=$1 AND "planItemId"=$2 FOR UPDATE',
+                student_id, plan_key(plan_item_id),
+            )
+            doc = row["metadataJson"] if row else None
+            if isinstance(doc, str):
+                doc = json.loads(doc)
+            if not doc or doc.get("format_version") != CLASSROOM_VERSION or doc.get("phase") != "ready":
+                raise HTTPException(409, "Open a complete classroom before saving a draft.")
+            scene = next((s for s in doc["scenes"] if s["id"] == body.scene_id), None)
+            if not scene:
+                raise HTTPException(404, "Scene not found.")
+            current = draft_slot(doc, body.scene_id, body.channel)
+            value = body.value.model_dump() if body.value else None
+            if value:
+                if body.channel == "question":
+                    if value["activity"] or value["base_submission_key"] or len(value["text"]) > 4000:
+                        raise HTTPException(422, "A question draft can only contain your unsent question.")
+                    if any(t["key"] == value["submission_key"] for t in doc.get("dialogue", {}).get(body.scene_id, [])):
+                        raise HTTPException(409, "This question has already been sent. Reopen your classroom.")
+                else:
+                    official = doc.get("responses", {}).get(body.scene_id, {})
+                    if value["base_submission_key"] != official.get("feedback", {}).get("submission_key"):
+                        raise HTTPException(409, "Submitted work changed on another device. Reopen your classroom.")
+                    if await conn.fetchval(
+                        'SELECT EXISTS(SELECT 1 FROM "EvidenceAttempt" WHERE "studentId"=$1 AND "submissionKey"=$2)',
+                        student_id, value["submission_key"],
+                    ):
+                        raise HTTPException(409, "This work has already been submitted. Reopen your classroom.")
+                    model = value["activity"]
+                    if bool(model) != bool(scene.get("interaction") or scene.get("simulation")):
+                        raise HTTPException(422, "This draft does not match the page activity.")
+                    if model:
+                        previous = official.get("activity")
+                        if model["stage"] != ("observation" if previous else "prediction"):
+                            raise HTTPException(422, "Save your prediction before drafting observations.")
+                        if previous and model["prediction"] != previous["prediction"]:
+                            raise HTTPException(422, "Keep your original submitted prediction.")
+                        if not previous and (model["inputs"] or model["trials"] or value["text"] != model["prediction"]):
+                            raise HTTPException(422, "A prediction draft cannot include trial results.")
+                        for inputs in [model["inputs"], *model["trials"]]:
+                            if len(inputs) > 6 or any(
+                                len(k) > 200 or (len(v) > 1500 if isinstance(v, str) else abs(v) > 1e15 or not isfinite(v))
+                                for k, v in inputs.items()
+                            ):
+                                raise HTTPException(422, "An activity draft contains an invalid input.")
+                if len(json.dumps(value, ensure_ascii=False).encode()) > 40000:
+                    raise HTTPException(422, "This draft is too large to save.")
+            # Same-value retry is harmless; a different stale write is never applied.
+            if current["value"] == value:
+                return current
+            if current["revision"] != body.revision:
+                raise HTTPException(409, "Your draft changed on another device.")
+            if value and current["value"] and current["value"]["submission_key"] == value["submission_key"]:
+                raise HTTPException(409, "Use a new draft key when its content changes.")
+            result = {"revision": current["revision"] + 1, "value": value}
+            put_draft_slot(doc, body.scene_id, body.channel, result)
+            await conn.execute(
+                """UPDATE "StudentExperience" SET "metadataJson" =
+                   jsonb_set("metadataJson", '{private_drafts}', $2::jsonb, true) WHERE id=$1""",
+                row["id"], json.dumps(doc["private_drafts"]),
+            )
+            return result
+    finally:
+        await conn.close()
+
+
 class ClassroomPositionBody(BaseModel):
     scene_id: str = Field(min_length=1, max_length=200)
     revision: int = Field(ge=0)
@@ -1559,6 +1710,8 @@ async def save_response(
                         409, "This submission key already identifies different work."
                     )
                 return prior_content["feedback"]
+            check_draft_submission(doc, scene.id, "work", body.submission_key, body.text,
+                                   body.activity.model_dump() if body.activity else None, body.draft_revision)
             if scene.question and body.text not in {
                 c.id for c in scene.question.choices
             }:
@@ -1679,6 +1832,7 @@ async def save_response(
                     )
                 return prior_content["feedback"]
             doc.setdefault("responses", {})[scene.id] = content
+            clear_submitted_draft(doc, scene.id, "work", body.submission_key)
             await conn.execute(
                 'UPDATE "StudentExperience" SET "metadataJson"=$2::jsonb,"updatedAt"=NOW() WHERE id=$1',
                 row["id"],
@@ -1770,6 +1924,7 @@ class CoachRequest(BaseModel):
     scene_id: str
     message: str = Field(min_length=1, max_length=4000)
     submission_key: str = Field(min_length=8, max_length=200)
+    draft_revision: int | None = Field(default=None, ge=0)
 
 
 class CoachReply(BaseModel):
@@ -1818,6 +1973,7 @@ async def converse(
                         409, "This message key identifies different content."
                     )
                 return prior
+            check_draft_submission(doc, body.scene_id, "question", body.submission_key, body.message, None, body.draft_revision)
             teacher_id = next(role["id"] for role in doc["blueprint"]["roster"] if role["role"] == "teacher")
             context_scene = restore_equine_anatomy(dict(scene), teacher_id)
             if context_scene.get("question"):
@@ -1876,6 +2032,7 @@ Return JSON only.""",
                 "teaching_move": reply.teaching_move,
             }
             dialogue.append(turn)
+            clear_submitted_draft(doc, body.scene_id, "question", body.submission_key)
             await conn.execute(
                 'UPDATE "StudentExperience" SET "metadataJson"=$2::jsonb,"updatedAt"=NOW() WHERE id=$1',
                 row["id"],
