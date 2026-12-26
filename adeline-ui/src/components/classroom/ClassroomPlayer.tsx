@@ -107,6 +107,10 @@ function ClassroomPlayerSession({ state, studentId, itemId, grade, initialDrafts
       },
     );
   }, [studentId, itemId, targetScene, checkpoint, positionError, positionSaving]);
+  // Initialize from the recovered document before the first interactive paint.
+  // Effects still reset the editor when the learner moves to another page.
+  const bootWork = draftSync.value(targetScene, 'work');
+  const bootDraft = bootWork && bootWork.base_submission_key === (state.responses?.[targetScene]?.feedback.submission_key ?? null) ? bootWork : null;
   const [focus, setFocus] = useState<string | null>(null);
   const [narratedNode, setNarratedNode] = useState<string | null>(null);
   const [highlightId, setHighlightId] = useState<string | null>(null);
@@ -116,7 +120,7 @@ function ClassroomPlayerSession({ state, studentId, itemId, grade, initialDrafts
   const [narrationIndex, setNarrationIndex] = useState(0);
   const [speaking, setSpeaking] = useState(false);
   const [paused, setPaused] = useState(false);
-  const [activityDirty, setActivityDirty] = useState(false);
+  const [activityDirty, setActivityDirty] = useState(() => !!bootDraft?.activity);
   const [labReset, setLabReset] = useState(0);
   const [showTranscript, setShowTranscript] = useState(false);
   const narrationToken = useRef(0);
@@ -154,15 +158,15 @@ function ClassroomPlayerSession({ state, studentId, itemId, grade, initialDrafts
   useEffect(() => {
     if (promisesMaterial && !pageMaterials.length && !materialErrors[scene.id]) void loadMaterials(scene.id);
   }, [scene.id, promisesMaterial, pageMaterials.length, loadMaterials, materialErrors]);
-  const [response, setResponse] = useState('');
-  const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const [response, setResponse] = useState(() => bootDraft?.text ?? state.responses?.[targetScene]?.text ?? '');
+  const [feedback, setFeedback] = useState<Feedback | null>(() => bootDraft ? null : state.responses?.[targetScene]?.feedback ?? null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const pending = useRef<{ text: string; key: string } | null>(null);
   const [saved, setSaved] = useState(state.responses ?? {});
   const [speechAvailable, setSpeechAvailable] = useState(false);
   const [dialogue, setDialogue] = useState<Record<string, ClassroomTurn[]>>(state.dialogue ?? {});
-  const [question, setQuestion] = useState('');
+  const [question, setQuestion] = useState(() => draftSync.value(targetScene, 'question')?.text ?? '');
   const [asking, setAsking] = useState(false);
   const questionKey = useRef<{ text: string; key: string } | null>(null);
   const baseKey = saved[scene.id]?.feedback.submission_key ?? null;
