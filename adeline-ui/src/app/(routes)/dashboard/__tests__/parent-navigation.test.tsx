@@ -48,7 +48,7 @@ describe('parent dashboard navigation', () => {
     mocks.list.mockResolvedValue([]);
     mocks.subscribe.mockReturnValue({ data: { subscription: { unsubscribe: mocks.unsubscribe } } });
     mocks.path = '/dashboard/explore';
-    mocks.session.mockResolvedValue({ data: { session: { access_token: 'test-parent' } } });
+    mocks.session.mockResolvedValue({ data: { session: { access_token: 'test-parent', user: { id: 'p1' } } } });
   });
   afterEach(() => { vi.unstubAllGlobals(); });
 

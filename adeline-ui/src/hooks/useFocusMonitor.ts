@@ -1,10 +1,11 @@
 "use client";
 
+import { accountFetch } from '@/lib/account-session';
 import { useEffect, useRef, useState } from "react";
 
 export type FocusGapType = "COGNITIVE_OVERLOAD" | "EXTERNAL_DISTRACTION";
 
-const BRAIN_URL = process.env.NEXT_PUBLIC_BRAIN_URL ?? "";
+const BRAIN_URL = "";
 
 /**
  * Tracks how long a student spends on a given block and reports
@@ -31,7 +32,7 @@ export function useFocusMonitor(
     interactionCountRef.current = 0;
 
     // Signal block entry (fire-and-forget)
-    fetch(`${BRAIN_URL}/brain/focus/block-enter`, {
+    accountFetch(`${BRAIN_URL}/brain/focus/block-enter`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -54,7 +55,7 @@ export function useFocusMonitor(
       const duration = Date.now() - mountTimeRef.current;
 
       // keepalive ensures the request fires even during page navigation
-      fetch(`${BRAIN_URL}/brain/focus/block-exit`, {
+      accountFetch(`${BRAIN_URL}/brain/focus/block-exit`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

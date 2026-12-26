@@ -1,5 +1,6 @@
 'use client';
 
+import { accountFetch } from '@/lib/account-session';
 import { useState, useCallback } from 'react';
 import { Loader2, X } from 'lucide-react';
 
@@ -29,7 +30,7 @@ export function ReflectionModal({
       setError(null);
 
       try {
-        const response = await fetch(`/brain/api/reading-session/${sessionId}`, {
+        const response = await accountFetch(`/brain/api/reading-session/${sessionId}`, {
           method: 'PATCH',
           headers: {
             'Content-Type': 'application/json',
@@ -74,7 +75,7 @@ export function ReflectionModal({
     setError(null);
 
     try {
-      const response = await fetch(`/brain/api/reading-session/${sessionId}`, {
+      const response = await accountFetch(`/brain/api/reading-session/${sessionId}`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',

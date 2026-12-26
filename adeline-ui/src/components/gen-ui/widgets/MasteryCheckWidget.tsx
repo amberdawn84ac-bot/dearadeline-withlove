@@ -1,5 +1,6 @@
 "use client";
 
+import { accountFetch } from '@/lib/account-session';
 /**
  * MasteryCheckWidget
  *
@@ -116,7 +117,7 @@ export function MasteryCheckWidget({
         
         // Submit evidence to OAS standards tracker if applicable
         if (correct && studentId && oasStandardId) {
-          await fetch("/brain/api/standards/evidence", {
+          await accountFetch("/brain/api/standards/evidence", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({

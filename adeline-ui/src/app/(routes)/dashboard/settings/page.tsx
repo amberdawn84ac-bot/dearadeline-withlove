@@ -1,5 +1,6 @@
 'use client';
 
+import { accountFetch } from '@/lib/account-session';
 import { useEffect, useState } from 'react';
 import { Loader2, AlertCircle } from 'lucide-react';
 import { SettingsForm } from '@/components/settings/SettingsForm';
@@ -28,7 +29,7 @@ export default function SettingsPage() {
   useEffect(() => {
     const fetchProfile = async () => {
       try {
-        const response = await fetch('/brain/api/onboarding', {
+        const response = await accountFetch('/brain/api/onboarding', {
           method: 'GET',
           headers: {
             'Content-Type': 'application/json',

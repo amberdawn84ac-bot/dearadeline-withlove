@@ -1,3 +1,5 @@
+import { publishAccountChange, withAuthSessionLock } from './account-session';
+
 /**
  * Cookie-based authentication utilities for production-grade security.
  *
@@ -22,14 +24,15 @@ const AUTH_COOKIE_ENDPOINT = '/api/auth-session'
  * @throws Error if cookie cannot be set
  */
 export async function setAuthCookie(token: string): Promise<void> {
-  const response = await fetch(AUTH_COOKIE_ENDPOINT, {
+  const response = await withAuthSessionLock(() => fetch(AUTH_COOKIE_ENDPOINT, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({ token }),
     credentials: 'include', // Important: sends/receives cookies
-  })
+    cache: 'no-store',
+  }))
 
   if (!response.ok) {
     console.error('[Auth] Failed to set auth cookie', response.status)
@@ -37,16 +40,17 @@ export async function setAuthCookie(token: string): Promise<void> {
       ? 'Account service is temporarily unavailable. Please try again in a moment.'
       : 'Could not start your family session. Please try signing in again.')
   }
+  publishAccountChange();
 }
 
 /**
  * Clear auth cookie on logout.
  */
 export async function clearAuthCookie(): Promise<void> {
-  await fetch(AUTH_COOKIE_ENDPOINT, {
-    method: 'DELETE',
-    credentials: 'include',
-  })
+  const response = await fetch(AUTH_COOKIE_ENDPOINT, {
+    method: 'DELETE', credentials: 'include', cache: 'no-store',
+  });
+  if (!response.ok) throw new Error('Sign-out could not be confirmed. Try again.');
 }
 
 /**
@@ -58,7 +62,7 @@ export async function getSessionStatus(): Promise<string | null> {
   try {
     const response = await fetch(AUTH_COOKIE_ENDPOINT, {
       method: 'GET',
-      credentials: 'include',
+      credentials: 'include', cache: 'no-store',
     })
 
     if (!response.ok) {

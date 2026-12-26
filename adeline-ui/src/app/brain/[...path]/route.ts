@@ -1,5 +1,5 @@
 import { cookies } from 'next/headers';
-import { jwtSubject } from '@/lib/server/session-cookie';
+import { jwtSubject, EXPECTED_ACCOUNT_HEADER, expectedAccountMismatch } from '@/lib/server/session-cookie';
 import { NextRequest } from 'next/server';
 import { resolveBrainBaseUrl } from '@/lib/server/brain-url';
 
@@ -15,11 +15,8 @@ const REQUEST_HEADERS = [
 ] as const;
 
 const RESPONSE_HEADERS = [
-  'cache-control',
   'content-disposition',
   'content-type',
-  'etag',
-  'last-modified',
   'retry-after',
 ] as const;
 
@@ -27,18 +24,19 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   const { path } = await context.params;
   const cookieStore = await cookies();
   const studentToken = cookieStore.get('auth_token')?.value;
-  const familyBoard = (path[0]==='unit-maps'||['api/opportunities/board','study'].includes(path.join('/'))) && request.headers.has('authorization');
-  if (familyBoard && studentToken) {
-    const supplied = request.headers.get('authorization')?.match(/^Bearer (\S+)$/i)?.[1];
-    // A background Supabase session must never open another account's data.
-    // Identity comparison only rejects a mismatch. Brain verifies every token.
-    if (!supplied || (supplied !== studentToken && (!jwtSubject(studentToken) || jwtSubject(supplied) !== jwtSubject(studentToken)))) {
-      return Response.json({ detail: 'Your active account changed. Reopen the dashboard.' }, { status: 403 });
+  const supplied = request.headers.get('authorization');
+  if (expectedAccountMismatch(request.headers.get(EXPECTED_ACCOUNT_HEADER), studentToken)) {
+    return Response.json({ detail: 'Your active account changed. Reopen the dashboard.' },
+      { status: 409, headers: { 'Cache-Control': 'private, no-store' } });
+  }
+  if (supplied && studentToken) {
+    const bearer = supplied.match(/^Bearer (\S+)$/i)?.[1];
+    if (!bearer || (bearer !== studentToken && (!jwtSubject(studentToken) || jwtSubject(bearer) !== jwtSubject(studentToken)))) {
+      return Response.json({ detail: 'Your active account changed. Reopen the dashboard.' },
+        { status: 403, headers: { 'Cache-Control': 'private, no-store' } });
     }
   }
-  const authorization = studentToken && !familyBoard
-    ? `Bearer ${studentToken}`
-    : request.headers.get('authorization');
+  const authorization = supplied || (studentToken ? `Bearer ${studentToken}` : null);
 
   const headers = new Headers();
   for (const name of REQUEST_HEADERS) {
@@ -63,7 +61,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
     redirect: 'manual',
   });
 
-  const responseHeaders = new Headers();
+  const responseHeaders = new Headers({ 'Cache-Control': 'private, no-store' });
   for (const name of RESPONSE_HEADERS) {
     const value = upstream.headers.get(name);
     if (value) responseHeaders.set(name, value);

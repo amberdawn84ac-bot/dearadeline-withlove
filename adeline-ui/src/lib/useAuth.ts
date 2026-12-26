@@ -2,58 +2,33 @@
 
 import { useState, useEffect } from 'react'
 import { supabase } from './supabase'
-import { setAuthCookie, clearAuthCookie, clearLegacyAuthTokens } from './auth-cookies'
+import { getSessionStatus, clearLegacyAuthTokens } from './auth-cookies'
+import { ACCOUNT_CHANGE_KEY } from './account-session'
 
-interface AuthUser {
-  id: string
-  email: string | null
-}
+interface AuthUser { id: string; email: string | null }
 
+// Public pricing only displays a Supabase parent when it matches the active
+// verified Brain cookie. It must never silently replace a PIN learner cookie.
 export function useAuth() {
   const [user, setUser] = useState<AuthUser | null>(null)
   const [loading, setLoading] = useState(true)
-
   useEffect(() => {
-    // Clear legacy localStorage tokens on first load
+    let attempt = 0
+    let closed = false
     clearLegacyAuthTokens()
-
-    // Check current session
-    supabase.auth.getSession().then(async ({ data: { session } }) => {
-      if (session?.user) {
-        setUser({ id: session.user.id, email: session.user.email ?? null })
-        // Set cookie for brain API calls (production-grade auth)
-        try {
-          await setAuthCookie(session.access_token)
-        } catch (e) {
-          console.error('[useAuth] Failed to set auth cookie:', e)
-        }
-      } else {
-        setUser(null)
-      }
+    async function check(session: { user: { id: string; email?: string | null } } | null) {
+      const current = ++attempt
+      const active = session ? await getSessionStatus() : null
+      if (closed || attempt !== current) return
+      setUser(session && active === session.user.id ? { id: session.user.id, email: session.user.email ?? null } : null)
       setLoading(false)
-    })
-
-    // Listen for auth changes
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
-      if (session?.user) {
-        setUser({ id: session.user.id, email: session.user.email ?? null })
-        try {
-          await setAuthCookie(session.access_token)
-        } catch (e) {
-          console.error('[useAuth] Failed to set auth cookie:', e)
-        }
-      } else {
-        setUser(null)
-        // Only wipe the shared auth cookie on an explicit sign-out. A missing
-        // Supabase session is normal for PIN learners and used to log them out.
-        if (event === 'SIGNED_OUT') {
-          await clearAuthCookie()
-        }
-      }
-    })
-
-    return () => subscription.unsubscribe()
+    }
+    const refresh = () => { void supabase.auth.getSession().then(({ data }) => check(data.session)).catch(() => check(null)) }
+    refresh()
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => { void check(session) })
+    const storage = (event: StorageEvent) => { if (event.key === ACCOUNT_CHANGE_KEY) refresh() }
+    window.addEventListener('storage', storage)
+    return () => { closed = true; subscription.unsubscribe(); window.removeEventListener('storage', storage) }
   }, [])
-
   return { user, loading }
 }

@@ -1788,3 +1788,52 @@ async def test_reading_checkpoint_survives_device_switch_and_is_private():
     finally:
         await config.close_db_pool()
         await redis.aclose()
+
+
+@pytest.mark.asyncio
+async def test_monitor_ticket_and_snapshot_enforce_household_and_single_use(monkeypatch):
+    from app.api import realtime
+    redis = disposable_redis()
+    monkeypatch.setattr(realtime, "redis_client", redis)
+    suffix = uuid4().hex
+    parent, learner, outsider = [f"monitor-{role}-{suffix}" for role in ("parent", "child", "outsider")]
+    try:
+        conn = await config.get_db_conn()
+        try:
+            for user_id, role, owner in ((parent, "PARENT", None), (learner, "STUDENT", parent), (outsider, "PARENT", None)):
+                await conn.execute(
+                    'INSERT INTO "User"(id,name,email,role,"parentId") VALUES ($1,$1,$2,$3,$4)',
+                    user_id, f"{user_id}@example.test", role, owner,
+                )
+        finally:
+            await conn.close()
+        path = f"/monitor/{learner}"
+        async with AsyncClient(transport=ASGITransport(app=production_app), base_url="http://test") as anon:
+            assert (await anon.get(path + "/snapshot")).status_code == 401
+            assert (await anon.post(path + "/ticket")).status_code == 401
+        async with AsyncClient(transport=ASGITransport(app=production_app), base_url="http://test",
+                               headers={"Authorization": f"Bearer {token(outsider)}"}) as other:
+            assert (await other.get(path + "/snapshot")).status_code == 403
+            assert (await other.post(path + "/ticket")).status_code == 403
+        async with AsyncClient(transport=ASGITransport(app=production_app), base_url="http://test",
+                               headers={"Authorization": f"Bearer {token(parent)}"}) as owner:
+            receipt = await owner.post(path + "/ticket")
+            issued = checked(receipt)
+            assert receipt.headers["cache-control"] == "private, no-store"
+            assert issued["expires_in"] == 45
+            ws = SimpleNamespace(headers={"sec-websocket-protocol": "adeline-monitor, " + issued["ticket"]})
+            assert await realtime._authorize_monitor(ws, learner) == parent
+            assert await realtime._authorize_monitor(ws, learner) is None
+            wrong = checked(await owner.post(path + "/ticket"))
+            ws2 = SimpleNamespace(headers={"sec-websocket-protocol": "adeline-monitor, " + wrong["ticket"]})
+            assert await realtime._authorize_monitor(ws2, outsider) is None
+            assert await realtime._authorize_monitor(ws2, learner) is None
+        closed = AsyncMock()
+        await realtime.monitor_ws(SimpleNamespace(headers={}, close=closed), learner)
+        closed.assert_awaited_once_with(code=1008)
+        legacy = AsyncMock()
+        await realtime.session_ws(SimpleNamespace(close=legacy), "legacy")
+        legacy.assert_awaited_once_with(code=1008)
+    finally:
+        await config.close_db_pool()
+        await redis.aclose()

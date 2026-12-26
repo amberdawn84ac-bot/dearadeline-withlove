@@ -1,5 +1,6 @@
 "use client";
 
+import { accountFetch } from '@/lib/account-session';
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { ThumbsUp, ThumbsDown } from "lucide-react";
@@ -25,7 +26,7 @@ export function LessonRatingCard({
   async function handleRating(value: 1 | -1) {
     setRating(value);
     try {
-      await fetch(`/api/students/${studentId}/lesson-rating`, {
+      await accountFetch(`/api/students/${studentId}/lesson-rating`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ lessonId, componentType, rating: value, track, topic }),

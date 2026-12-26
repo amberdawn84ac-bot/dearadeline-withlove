@@ -1,7 +1,8 @@
 'use client';
+import { accountFetch } from '@/lib/account-session';
 import Link from 'next/link';
 import {useState,useEffect,useCallback} from 'react';
-import {supabase} from '@/lib/supabase';
+import { scopedBearerToken } from '@/lib/account-auth';
 
 type Group = {id:string;alias:string;child?:string;title:string;item:string;host:boolean;active:boolean;approved:boolean;code?:string;
   posts:{id:string;body:string;alias:string;review:boolean;shared:boolean}[]};
@@ -18,11 +19,11 @@ export default function StudyGroup({family=false,item}:{family?:boolean;item?:st
     try{
       const headers=new Headers({'Content-Type':'application/json'});
       if(family){
-        const token=(await supabase.auth.getSession()).data.session?.access_token;
-        if(!token)throw Error('Sign in as a parent to review invitations.');
-        headers.set('Authorization','Bearer '+token);
+        const token=await scopedBearerToken();
+        if(token) headers.set('Authorization','Bearer '+token);
+        // Cookie-only parents are verified by the study endpoint itself.
       }
-      const response=await fetch('/brain/study',{cache:'no-store',headers,method:action?'POST':'GET',
+      const response=await accountFetch('/brain/study',{cache:'no-store',headers,method:action?'POST':'GET',
         body:action?JSON.stringify({action,room:g?.id,item,member:g?.alias,value}):undefined});
       const body=await response.json();
       if(!response.ok)throw Error(typeof body.detail==='string'?body.detail:'Could not update the study group.');

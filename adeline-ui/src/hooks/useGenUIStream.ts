@@ -1,5 +1,6 @@
 "use client";
 
+import { accountFetch } from '@/lib/account-session';
 /**
  * useGenUIStream — React hook for progressive GenUI rendering via SSE.
  *
@@ -281,7 +282,7 @@ export function useGenUIStream(
       track?: string;
     }) => {
       try {
-        const resp = await fetch(`${brainUrl}/genui/remediate`, {
+        const resp = await accountFetch(`${brainUrl}/genui/remediate`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "include",

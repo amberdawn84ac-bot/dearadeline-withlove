@@ -44,6 +44,10 @@ class _UpstashRedis:
         result = await self._call("GET", key)
         return str(result) if result is not None else None
 
+    async def getdel(self, key: str) -> Optional[str]:
+        result = await self._call("GETDEL", key)
+        return str(result) if result is not None else None
+
     async def set(self, key: str, value: str, ex: Optional[int] = None) -> None:
         if ex is not None:
             await self._call("SET", key, value, "EX", str(ex))

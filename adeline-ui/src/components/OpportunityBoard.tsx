@@ -1,7 +1,8 @@
 'use client';
 
+import { accountFetch } from '@/lib/account-session';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { supabase } from '@/lib/supabase';
+import { scopedBearerToken } from '@/lib/account-auth';
 import { importLegacyOpportunities, type ImportIssue } from '@/lib/opportunity-import';
 
 
@@ -82,10 +83,10 @@ function countdown(plan:Plan) {
 async function request(family:boolean, accountId:string, body?:object, endpoint='/board') {
   const headers = new Headers({'Content-Type':'application/json'});
   if (family) {
-    const token = (await supabase.auth.getSession()).data.session?.access_token;
+    const token = await scopedBearerToken();
     if (token) headers.set('Authorization', 'Bearer ' + token);
   }
-  const res = await fetch(api + endpoint + '?expected_account=' + encodeURIComponent(accountId), {headers, method:body ? 'POST' : 'GET', cache:'no-store', keepalive:endpoint==='/board/draft', body:body ? JSON.stringify(body) : undefined});
+  const res = await accountFetch(api + endpoint + '?expected_account=' + encodeURIComponent(accountId), {headers, method:body ? 'POST' : 'GET', cache:'no-store', keepalive:endpoint==='/board/draft', body:body ? JSON.stringify(body) : undefined});
   if (!res.ok) {
     const info = await res.json().catch(() => ({}));
     throw Error(typeof info.detail === 'string' ? info.detail : 'Could not sync. Check your entries, then refresh.');
@@ -273,7 +274,7 @@ function Travel({venue}:{venue:string}) {
   async function route(){
     setResult('Checking route…');
     try {
-      const res=await fetch(api+'/route?origin='+start+'&destination='+end,{cache:'no-store'});
+      const res=await accountFetch(api+'/route?origin='+start+'&destination='+end,{cache:'no-store'});
       const data=await res.json();
       setResult(res.ok ? data.miles+' driving miles · about '+data.minutes+' minutes one way' : 'Check ZIPs or use directions.');
     } catch {setResult('Unable to calculate. Use directions instead.');}

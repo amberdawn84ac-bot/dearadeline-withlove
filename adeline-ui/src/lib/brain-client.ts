@@ -2,7 +2,8 @@
  * Type-safe REST client for adeline-brain.
  * All types align with @adeline/core Zod schemas.
  */
-import { supabase } from '@/lib/supabase';
+import { scopedBearerToken } from '@/lib/account-auth';
+import { accountFetch } from '@/lib/account-session';
 
 /**
  * All brain calls go through the authenticated Next.js gateway at /brain/*.
@@ -12,6 +13,7 @@ import { supabase } from '@/lib/supabase';
 const BRAIN_URL = "/brain";
 
 type DurableCacheEntry = { value: unknown; updatedAt: number };
+let cacheGeneration = 0;
 const durableReadCache = new Map<string, DurableCacheEntry>();
 const durableReadRequests = new Map<string, Promise<unknown>>();
 const savedExperienceMemory = new Map<string, SavedExperience>();
@@ -26,10 +28,12 @@ async function cachedDurableRead<T>(
   const refresh = () => {
     const existing = durableReadRequests.get(key) as Promise<T> | undefined;
     if (existing) return existing;
+    const started = cacheGeneration;
     const request = loader().then((value) => {
+      if (started !== cacheGeneration) throw new Error('Saved data was invalidated. Reopen the dashboard.');
       durableReadCache.set(key, { value, updatedAt: Date.now() });
       return value;
-    }).finally(() => durableReadRequests.delete(key));
+    }).finally(() => { if (durableReadRequests.get(key) === request) durableReadRequests.delete(key); });
     durableReadRequests.set(key, request);
     return request;
   };
@@ -41,6 +45,7 @@ async function cachedDurableRead<T>(
 }
 
 export function clearStudentDataCaches(studentId?: string): void {
+  cacheGeneration++;
   if (!studentId) {
     durableReadCache.clear();
     durableReadRequests.clear();
@@ -50,6 +55,9 @@ export function clearStudentDataCaches(studentId?: string): void {
     savedExperienceMemory.clear();
     savedExperienceReads.clear();
     return;
+  }
+  for (const key of durableReadRequests.keys()) {
+    if (key.includes(`:${studentId}:`) || key.endsWith(`:${studentId}`)) durableReadRequests.delete(key);
   }
   for (const key of durableReadCache.keys()) {
     if (key.includes(`:${studentId}:`) || key.endsWith(`:${studentId}`)) durableReadCache.delete(key);
@@ -67,14 +75,8 @@ export function clearStudentDataCaches(studentId?: string): void {
  * Falls back to an empty object if no session is available (caller should handle).
  */
 async function getBrainHeaders(): Promise<Record<string, string>> {
-  try {
-    const { data } = await supabase.auth.getSession();
-    const token = data.session?.access_token;
-    if (!token) return {};
-    return { 'Authorization': `Bearer ${token}` };
-  } catch {
-    return {};
-  }
+  const token = await scopedBearerToken();
+  return token ? { 'Authorization': `Bearer ${token}` } : {};
 }
 
 // ── Request / Response Types (mirrors adeline-core) ───────────────────────────
@@ -510,7 +512,7 @@ export type LessonStreamEvent =
 export async function* buildExperience(
   request: LessonRequest,
 ): AsyncGenerator<LessonStreamEvent> {
-  const resp = await fetch(`${BRAIN_URL}/experience/build`, {
+  const resp = await accountFetch(`${BRAIN_URL}/experience/build`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(await getBrainHeaders()) },
     body: JSON.stringify(request),
@@ -620,8 +622,9 @@ export async function getSavedExperience(
   if (known) return known;
   const pending = savedExperienceReads.get(key);
   if (pending) return pending;
+  const started = cacheGeneration;
   const request = (async () => {
-    const res = await fetch(
+    const res = await accountFetch(
       `${BRAIN_URL}/experience/${encodeURIComponent(studentId)}/${encodeURIComponent(planItemId)}`,
       { headers: await getBrainHeaders(), cache: 'no-store' },
     );
@@ -630,15 +633,16 @@ export async function getSavedExperience(
     const saved = await res.json() as SavedExperience;
     // Only immutable, completed experiences are held in memory. Generating and
     // failed records must remain observable so reconnect/retry can see changes.
+    if (started !== cacheGeneration) throw new Error('Saved data was invalidated. Reopen the dashboard.');
     if (saved.status === 'ready') savedExperienceMemory.set(key, saved);
     return saved;
-  })().finally(() => savedExperienceReads.delete(key));
+  })().finally(() => { if (savedExperienceReads.get(key) === request) savedExperienceReads.delete(key); });
   savedExperienceReads.set(key, request);
   return request;
 }
 
 export async function downloadInvestigationPrintable(request: LessonRequest): Promise<void> {
-  const response = await fetch(`${BRAIN_URL}/experience/printable`, {
+  const response = await accountFetch(`${BRAIN_URL}/experience/printable`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(await getBrainHeaders()) },
     body: JSON.stringify(request),
@@ -655,7 +659,7 @@ export async function downloadInvestigationPrintable(request: LessonRequest): Pr
 }
 
 export async function listTracks(): Promise<{ tracks: { id: Track; label: string }[] }> {
-  const res = await fetch(`${BRAIN_URL}/tracks`, { headers: await getBrainHeaders() });
+  const res = await accountFetch(`${BRAIN_URL}/tracks`, { headers: await getBrainHeaders() });
   if (!res.ok) throw new Error(`Failed to fetch tracks: ${res.status}`);
   return res.json();
 }
@@ -690,7 +694,7 @@ export async function sealJournal(
   payload: SealJournalRequest,
   role: "STUDENT" | "ADMIN" = "STUDENT",
 ): Promise<SealJournalResponse> {
-  const res = await fetch(`${BRAIN_URL}/journal/seal`, {
+  const res = await accountFetch(`${BRAIN_URL}/journal/seal`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -710,7 +714,7 @@ export async function fetchTrackProgress(
   role: "STUDENT" | "ADMIN" = "STUDENT",
 ): Promise<Record<string, number>> {
   return cachedDurableRead(`progress:${student_id}`, async () => {
-    const res = await fetch(`${BRAIN_URL}/journal/progress/${encodeURIComponent(student_id)}`, {
+    const res = await accountFetch(`${BRAIN_URL}/journal/progress/${encodeURIComponent(student_id)}`, {
       headers: await getBrainHeaders(), cache: "no-store",
     });
     if (!res.ok) throw new Error(`progress fetch failed: ${res.status}`);
@@ -745,7 +749,7 @@ export async function scaffold(
   request: ScaffoldRequest,
   role: "STUDENT" | "ADMIN" = "STUDENT",
 ): Promise<ScaffoldResponse> {
-  const res = await fetch(`${BRAIN_URL}/lesson/scaffold`, {
+  const res = await accountFetch(`${BRAIN_URL}/lesson/scaffold`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -782,7 +786,7 @@ export interface AskContextResponse {
 export async function askContext(
   request: AskContextRequest,
 ): Promise<AskContextResponse> {
-  const res = await fetch(`${BRAIN_URL}/lesson/ask-context`, {
+  const res = await accountFetch(`${BRAIN_URL}/lesson/ask-context`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -815,7 +819,7 @@ export async function fetchStudentState(
   role: "STUDENT" | "PARENT" | "ADMIN" = "STUDENT",
 ): Promise<StudentState> {
   return cachedDurableRead(`state:${student_id}`, async () => {
-    const res = await fetch(`${BRAIN_URL}/students/${encodeURIComponent(student_id)}/state`, {
+    const res = await accountFetch(`${BRAIN_URL}/students/${encodeURIComponent(student_id)}/state`, {
       headers: await getBrainHeaders(), cache: "no-store",
     });
     if (!res.ok) throw new Error(`student state fetch failed: ${res.status}`);
@@ -856,7 +860,7 @@ export async function registerStudent(profile: {
   grade_level?: string;
   is_homestead?: boolean;
 }): Promise<StudentProfile> {
-  const res = await fetch(`${BRAIN_URL}/students/register`, {
+  const res = await accountFetch(`${BRAIN_URL}/students/register`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(await getBrainHeaders()) },
     body: JSON.stringify(profile),
@@ -889,7 +893,7 @@ export interface JournalEntryResponse {
 export async function postJournalEntry(
   payload: JournalEntryRequest,
 ): Promise<JournalEntryResponse> {
-  const res = await fetch(`${BRAIN_URL}/journal/entries`, {
+  const res = await accountFetch(`${BRAIN_URL}/journal/entries`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(await getBrainHeaders()) },
     body: JSON.stringify(payload),
@@ -914,7 +918,7 @@ export async function fetchOpportunities(role = "ADMIN"): Promise<{
   }>;
   total: number;
 }> {
-  const res = await fetch(`${BRAIN_URL}/api/opportunities`, {
+  const res = await accountFetch(`${BRAIN_URL}/api/opportunities`, {
     headers: await getBrainHeaders(),
     cache: "no-store",
   });
@@ -976,7 +980,7 @@ export async function listProjects(filters: {
 
   const cacheKey = `project-catalog:${params.toString()}`;
   return cachedDurableRead(cacheKey, async () => {
-    const res = await fetch(`${BRAIN_URL}/projects?${params}`, { headers: await getBrainHeaders() });
+    const res = await accountFetch(`${BRAIN_URL}/projects?${params}`, { headers: await getBrainHeaders() });
     if (!res.ok) throw new Error(`listProjects failed: ${res.status}`);
     return res.json();
   }, 5 * 60_000);
@@ -987,7 +991,7 @@ export async function getProject(
   role: "STUDENT" | "ADMIN" = "STUDENT",
 ): Promise<ProjectDetail> {
   return cachedDurableRead(`project:${projectId}`, async () => {
-    const res = await fetch(`${BRAIN_URL}/projects/${encodeURIComponent(projectId)}`, { headers: await getBrainHeaders() });
+    const res = await accountFetch(`${BRAIN_URL}/projects/${encodeURIComponent(projectId)}`, { headers: await getBrainHeaders() });
     if (!res.ok) throw new Error(`getProject failed: ${res.status}`);
     return res.json();
   }, 5 * 60_000);
@@ -999,7 +1003,7 @@ export async function sealProject(
   reflection: string,
   role: "STUDENT" | "ADMIN" = "STUDENT",
 ): Promise<ProjectSealResponse> {
-  const res = await fetch(`${BRAIN_URL}/projects/${encodeURIComponent(projectId)}/seal`, {
+  const res = await accountFetch(`${BRAIN_URL}/projects/${encodeURIComponent(projectId)}/seal`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(await getBrainHeaders()) },
     body: JSON.stringify({ student_id: studentId, project_id: projectId, reflection }),
@@ -1029,7 +1033,7 @@ export async function startProject(
   studentId: string,
   role: "STUDENT" | "ADMIN" = "STUDENT",
 ): Promise<StartProjectResponse> {
-  const res = await fetch(`${BRAIN_URL}/projects/${encodeURIComponent(projectId)}/start`, {
+  const res = await accountFetch(`${BRAIN_URL}/projects/${encodeURIComponent(projectId)}/start`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(await getBrainHeaders()) },
     body: JSON.stringify({ student_id: studentId, project_id: projectId }),
@@ -1093,7 +1097,7 @@ export async function reportActivity(
   payload: ActivityReportRequest,
   role: "STUDENT" | "ADMIN" = "STUDENT",
 ): Promise<ActivityReportResponse> {
-  const res = await fetch(`${BRAIN_URL}/activities/report`, {
+  const res = await accountFetch(`${BRAIN_URL}/activities/report`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(await getBrainHeaders()) },
     body: JSON.stringify(payload),
@@ -1109,7 +1113,7 @@ export async function uploadActivityEvidence(activityId: string, file: File): Pr
   const body = new FormData();
   body.append("file", file);
   body.append("description", `Photo evidence for ${activityId}`);
-  const res = await fetch(`${BRAIN_URL}/activities/${encodeURIComponent(activityId)}/evidence`, {
+  const res = await accountFetch(`${BRAIN_URL}/activities/${encodeURIComponent(activityId)}/evidence`, {
     method: "POST",
     headers: await getBrainHeaders(),
     body,
@@ -1129,7 +1133,7 @@ export async function uploadSpaceProjectPhoto(
   const body = new FormData();
   body.append("file", file);
   body.append("description", description || `Finished project photo for ${planItemId}`);
-  const res = await fetch(
+  const res = await accountFetch(
     `${BRAIN_URL}/brain/spaces/${encodeURIComponent(studentId)}/${encodeURIComponent(planItemId)}/photo`,
     { method: "POST", headers: await getBrainHeaders(), body, cache: "no-store" },
   );
@@ -1146,7 +1150,7 @@ export async function listActivities(
   role: "STUDENT" | "ADMIN" = "STUDENT",
 ): Promise<ActivityListResponse> {
   return cachedDurableRead(`activities:${studentId}`, async () => {
-    const res = await fetch(`${BRAIN_URL}/activities/${encodeURIComponent(studentId)}`, { headers: await getBrainHeaders() });
+    const res = await accountFetch(`${BRAIN_URL}/activities/${encodeURIComponent(studentId)}`, { headers: await getBrainHeaders() });
     if (!res.ok) throw new Error(`listActivities failed: ${res.status}`);
     return res.json();
   });
@@ -1201,7 +1205,7 @@ export interface OklahomaProfile {
 // ── Credit Engine Functions ───────────────────────────────────────────────────
 
 export async function listAvailableProfiles(): Promise<OklahomaProfile[]> {
-  const res = await fetch(`${BRAIN_URL}/credits/available-profiles`, {
+  const res = await accountFetch(`${BRAIN_URL}/credits/available-profiles`, {
     headers: await getBrainHeaders(),
   });
   if (!res.ok) throw new Error(`Failed to fetch profiles: ${res.status}`);
@@ -1212,7 +1216,7 @@ export async function getStudentProfile(
   studentId: string,
 ): Promise<{ studentId: string; profileKey: string; profile: Record<string, unknown> }> {
   return cachedDurableRead(`credit-profile:${studentId}`, async () => {
-    const res = await fetch(`${BRAIN_URL}/credits/${encodeURIComponent(studentId)}/profile`, {
+    const res = await accountFetch(`${BRAIN_URL}/credits/${encodeURIComponent(studentId)}/profile`, {
       headers: await getBrainHeaders(),
     });
     if (!res.ok) throw new Error(`Failed to fetch profile: ${res.status}`);
@@ -1224,7 +1228,7 @@ export async function setStudentProfile(
   studentId: string,
   profileKey: string,
 ): Promise<{ studentId: string; profileKey: string; message: string }> {
-  const res = await fetch(`${BRAIN_URL}/credits/${encodeURIComponent(studentId)}/profile?profile_key=${encodeURIComponent(profileKey)}`, {
+  const res = await accountFetch(`${BRAIN_URL}/credits/${encodeURIComponent(studentId)}/profile?profile_key=${encodeURIComponent(profileKey)}`, {
     method: "PUT",
     headers: await getBrainHeaders(),
   });
@@ -1238,7 +1242,7 @@ export async function getCreditDashboard(
   studentId: string,
 ): Promise<CreditDashboard> {
   return cachedDurableRead(`credits:${studentId}`, async () => {
-    const res = await fetch(`${BRAIN_URL}/credits/${encodeURIComponent(studentId)}`, { headers: await getBrainHeaders() });
+    const res = await accountFetch(`${BRAIN_URL}/credits/${encodeURIComponent(studentId)}`, { headers: await getBrainHeaders() });
     if (!res.ok) throw new Error(`Failed to fetch credit dashboard: ${res.status}`);
     return res.json();
   });
@@ -1248,7 +1252,7 @@ export async function approveCourseProposal(
   studentId: string,
   proposalId: string,
 ): Promise<{ proposalId: string; isApproved: boolean; message: string }> {
-  const res = await fetch(
+  const res = await accountFetch(
     `${BRAIN_URL}/credits/${encodeURIComponent(studentId)}/approve/${encodeURIComponent(proposalId)}`,
     { method: "POST", headers: await getBrainHeaders() },
   );
@@ -1279,7 +1283,7 @@ export interface OSRHEProgress {
 
 export async function getOSRHEProgress(studentId: string): Promise<OSRHEProgress> {
   return cachedDurableRead(`osrhe:${studentId}`, async () => {
-    const res = await fetch(
+    const res = await accountFetch(
       `${BRAIN_URL}/transcripts/${encodeURIComponent(studentId)}/osrhe-progress`,
       { headers: await getBrainHeaders() },
     );
@@ -1289,7 +1293,7 @@ export async function getOSRHEProgress(studentId: string): Promise<OSRHEProgress
 }
 
 export async function downloadOfficialTranscript(studentId: string): Promise<Blob> {
-  const res = await fetch(
+  const res = await accountFetch(
     `${BRAIN_URL}/transcripts/${encodeURIComponent(studentId)}/official/download`,
     { headers: await getBrainHeaders() },
   );
@@ -1298,7 +1302,7 @@ export async function downloadOfficialTranscript(studentId: string): Promise<Blo
 }
 
 export async function downloadMasteryPortfolio(studentId: string): Promise<Blob> {
-  const res = await fetch(
+  const res = await accountFetch(
     `${BRAIN_URL}/transcripts/${encodeURIComponent(studentId)}/portfolio/download`,
     { headers: await getBrainHeaders() },
   );
@@ -1333,13 +1337,13 @@ export interface AddBookResult {
 // ── Bookshelf Functions ───────────────────────────────────────────────────────
 
 export async function listBooks(): Promise<BookSummary[]> {
-  const res = await fetch(`${BRAIN_URL}/bookshelf`, { headers: await getBrainHeaders() });
+  const res = await accountFetch(`${BRAIN_URL}/bookshelf`, { headers: await getBrainHeaders() });
   if (!res.ok) throw new Error(`Failed to list books: ${res.status}`);
   return res.json();
 }
 
 export async function getBook(bookId: string): Promise<BookSummary> {
-  const res = await fetch(`${BRAIN_URL}/bookshelf/${encodeURIComponent(bookId)}`, {
+  const res = await accountFetch(`${BRAIN_URL}/bookshelf/${encodeURIComponent(bookId)}`, {
     headers: await getBrainHeaders(),
   });
   if (!res.ok) throw new Error(`Failed to get book: ${res.status}`);
@@ -1347,7 +1351,7 @@ export async function getBook(bookId: string): Promise<BookSummary> {
 }
 
 export async function addBook(title: string, author: string): Promise<AddBookResult> {
-  const res = await fetch(`${BRAIN_URL}/bookshelf/add`, {
+  const res = await accountFetch(`${BRAIN_URL}/bookshelf/add`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(await getBrainHeaders()) },
     body: JSON.stringify({ title, author }),
@@ -1357,7 +1361,7 @@ export async function addBook(title: string, author: string): Promise<AddBookRes
 }
 
 export async function downloadBook(bookId: string): Promise<Blob> {
-  const res = await fetch(`${BRAIN_URL}/bookshelf/${encodeURIComponent(bookId)}/download`, {
+  const res = await accountFetch(`${BRAIN_URL}/bookshelf/${encodeURIComponent(bookId)}/download`, {
     headers: await getBrainHeaders(),
   });
   if (!res.ok) throw new Error(`Failed to download book: ${res.status}`);
@@ -1526,7 +1530,7 @@ export async function listSpaces(studentId: string): Promise<SpaceListItem[]> {
   // proxy re-adds before forwarding upstream; spaces_router is mounted bare
   // with its own internal "/brain/spaces" prefix, so the browser path here
   // is "/brain" + "/spaces/{id}" = "/brain/spaces/{id}", matching it exactly.
-  const res = await fetch(`${BRAIN_URL}/spaces/${encodeURIComponent(studentId)}`, {
+  const res = await accountFetch(`${BRAIN_URL}/spaces/${encodeURIComponent(studentId)}`, {
     headers: await getBrainHeaders(), cache: 'no-store',
   });
   if (!res.ok) throw new Error(`Failed to fetch Spaces: ${res.status}`);
@@ -1627,14 +1631,16 @@ export async function getSavedTodayPlan(studentId: string): Promise<LearningPlan
   const existingRead = savedPlanReads.get(key);
   if (existingRead) return existingRead;
 
+  const started = cacheGeneration;
   const read = (async () => {
-    const res = await fetch(`${BRAIN_URL}/learning-plan/${encodeURIComponent(studentId)}/today`, {
+    const res = await accountFetch(`${BRAIN_URL}/learning-plan/${encodeURIComponent(studentId)}/today`, {
       headers: await getBrainHeaders(),
       cache: 'no-store',
     });
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(`Failed to fetch today's saved plan: ${res.status}`);
     const plan = await res.json() as LearningPlanResponse;
+    if (started !== cacheGeneration) throw new Error('Saved plan was invalidated. Reopen the dashboard.');
     learningPlanMemory.set(key, plan);
     return plan;
   })();
@@ -1642,7 +1648,7 @@ export async function getSavedTodayPlan(studentId: string): Promise<LearningPlan
   try {
     return await read;
   } finally {
-    savedPlanReads.delete(key);
+    if (savedPlanReads.get(key) === read) savedPlanReads.delete(key);
   }
 }
 
@@ -1653,13 +1659,15 @@ export async function getLearningPlan(
   const key = todayPlanKey(studentId);
   const existingRequest = planGenerationRequests.get(key);
   if (existingRequest) return existingRequest;
+  const started = cacheGeneration;
   const request = (async () => {
-    const res = await fetch(
+    const res = await accountFetch(
       `${BRAIN_URL}/learning-plan/${encodeURIComponent(studentId)}?limit=${limit}&include_all_tracks=true`,
       { headers: await getBrainHeaders(), cache: "no-store" },
     );
     if (!res.ok) throw new Error(`Failed to fetch learning plan: ${res.status}`);
     const plan = await res.json() as LearningPlanResponse;
+    if (started !== cacheGeneration) throw new Error('Saved plan was invalidated. Reopen the dashboard.');
     learningPlanMemory.set(key, plan);
     return plan;
   })();
@@ -1667,7 +1675,7 @@ export async function getLearningPlan(
   try {
     return await request;
   } finally {
-    planGenerationRequests.delete(key);
+    if (planGenerationRequests.get(key) === request) planGenerationRequests.delete(key);
   }
 }
 
@@ -1695,7 +1703,7 @@ export interface LessonPortfolioItem {
 
 export async function getLessonPortfolio(studentId: string): Promise<LessonPortfolioItem[]> {
   return cachedDurableRead(`portfolio:${studentId}`, async () => {
-    const res = await fetch(`${BRAIN_URL}/journal/portfolio/${encodeURIComponent(studentId)}`, {
+    const res = await accountFetch(`${BRAIN_URL}/journal/portfolio/${encodeURIComponent(studentId)}`, {
       headers: await getBrainHeaders(), cache: "no-store",
     });
     if (!res.ok) throw new Error(`Could not load investigation portfolio (${res.status})`);
@@ -1706,7 +1714,7 @@ export async function getLessonPortfolio(studentId: string): Promise<LessonPortf
 
 export async function getRecentTranscript(studentId: string, limit = 4): Promise<TranscriptEntry[]> {
   return cachedDurableRead(`transcript:${studentId}:${limit}`, async () => {
-    const res = await fetch(
+    const res = await accountFetch(
       `${BRAIN_URL}/learning/transcript/${encodeURIComponent(studentId)}?limit=${limit}`,
       { headers: await getBrainHeaders(), cache: "no-store" },
     );
@@ -1737,7 +1745,7 @@ export interface CognitiveTwinSnapshot {
 export async function getCognitiveTwinSnapshot(
   studentId: string,
 ): Promise<CognitiveTwinSnapshot> {
-  const res = await fetch(
+  const res = await accountFetch(
     `${BRAIN_URL}/monitor/${encodeURIComponent(studentId)}/snapshot`,
     { headers: await getBrainHeaders(), cache: "no-store" },
   );
@@ -1796,7 +1804,7 @@ export async function getConversationHistory(studentId: string, before?: string)
   has_more: boolean;
 }> {
   const query = before ? `?before=${encodeURIComponent(before)}` : "";
-  const res = await fetch(`${BRAIN_URL}/conversation/history/${encodeURIComponent(studentId)}${query}`, {
+  const res = await accountFetch(`${BRAIN_URL}/conversation/history/${encodeURIComponent(studentId)}${query}`, {
     headers: await getBrainHeaders(),
     credentials: "include",
     cache: "no-store",
@@ -1827,7 +1835,7 @@ export async function* streamConversation(params: {
   submissionKey?: string;
   signal?: AbortSignal;
 }): AsyncGenerator<ConversationEvent> {
-  const resp = await fetch(`${BRAIN_URL}/conversation/stream`, {
+  const resp = await accountFetch(`${BRAIN_URL}/conversation/stream`, {
     method: "POST",
     signal: params.signal,
     credentials: "include",
@@ -1937,7 +1945,7 @@ export async function fetchLearningPath(
   if (track) url.searchParams.set("track", track);
 
   return cachedDurableRead(`learning-path:${studentId}:${track ?? "all"}`, async () => {
-    const res = await fetch(url.toString(), { headers: await getBrainHeaders() });
+    const res = await accountFetch(url.toString(), { headers: await getBrainHeaders() });
     if (!res.ok) throw new Error(`Learning path fetch failed: ${res.status}`);
     return res.json() as Promise<LearningPathResponse>;
   });
@@ -1945,12 +1953,12 @@ export async function fetchLearningPath(
 
 export type CourseTarget = { id: string; title: string; status: string };
 export async function getCourseTargets(studentId: string, q = ''): Promise<CourseTarget[]> {
-  const res = await fetch(`${BRAIN_URL}/credits/${encodeURIComponent(studentId)}/targets?q=${encodeURIComponent(q)}`, { headers: await getBrainHeaders(), cache: 'no-store' });
+  const res = await accountFetch(`${BRAIN_URL}/credits/${encodeURIComponent(studentId)}/targets?q=${encodeURIComponent(q)}`, { headers: await getBrainHeaders(), cache: 'no-store' });
   if (!res.ok) throw new Error('Could not load reviewed curriculum targets.');
   return res.json();
 }
 export async function defineCourseScope(studentId: string, body: { title: string; track: string; bucket: string; credit_units: number; skill_ids: string[]; rationale: string }): Promise<{id: string}> {
-  const res = await fetch(`${BRAIN_URL}/credits/${encodeURIComponent(studentId)}/courses`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...await getBrainHeaders() }, body: JSON.stringify(body) });
+  const res = await accountFetch(`${BRAIN_URL}/credits/${encodeURIComponent(studentId)}/courses`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...await getBrainHeaders() }, body: JSON.stringify(body) });
   if (!res.ok) throw new Error('Could not save the course scope. Check the targets and try again.');
   clearStudentDataCaches(studentId);
   return res.json();

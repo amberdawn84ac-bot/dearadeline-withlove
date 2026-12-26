@@ -7,7 +7,7 @@ vi.mock('next/headers', () => ({
   }),
 }));
 
-import { POST } from './route';
+import { GET, POST } from './route';
 
 describe('Brain proxy request body', () => {
   afterEach(() => {
@@ -15,7 +15,7 @@ describe('Brain proxy request body', () => {
     vi.restoreAllMocks();
   });
 
-  it.each(['unit-maps/outline', 'api/opportunities/board', 'study'])('rejects a family request with a different browser identity (%s)', async path => {
+  it.each(['unit-maps/outline', 'api/opportunities/board', 'study', 'api/reading-session', 'family/feed', 'api/onboarding', 'learning-plan/child/today'])('rejects a family request with a different browser identity (%s)', async path => {
     const upstream = vi.fn();
     vi.stubGlobal('fetch', upstream);
     const request = new NextRequest('http://localhost/brain/' + path, {
@@ -24,6 +24,28 @@ describe('Brain proxy request body', () => {
     const response = await POST(request, { params: Promise.resolve({ path: path.split('/') }) });
     expect(response.status).toBe(403);
     expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it('rejects a stale dashboard expected identity before sending any upstream request', async () => {
+    const upstream = vi.fn();
+    vi.stubGlobal('fetch', upstream);
+    const request = new NextRequest('http://localhost/brain/api/reading-session', {
+      headers: { 'x-adeline-expected-account': 'previous-child' },
+    });
+    const response = await GET(request, { params: Promise.resolve({ path: ['api', 'reading-session'] }) });
+    expect(response.status).toBe(409);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it('never exposes an upstream public cache policy on authenticated data', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true }, {
+      headers: { 'cache-control': 'public, max-age=3600', etag: 'private-version' },
+    })));
+    const response = await GET(new NextRequest('http://localhost/brain/api/reading-session'),
+      { params: Promise.resolve({ path: ['api', 'reading-session'] }) });
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(response.headers.get('etag')).toBeNull();
   });
 
   it('forwards a buffered JSON body instead of an empty stream', async () => {

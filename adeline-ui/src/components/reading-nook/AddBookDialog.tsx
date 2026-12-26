@@ -1,4 +1,5 @@
 "use client";
+import { accountFetch } from '@/lib/account-session';
 import { useState } from "react";
 import { addBook } from "@/lib/brain-client";
 
@@ -20,7 +21,7 @@ export function AddBookDialog({ onBookAdded }: Props) {
     setResult(null);
     try {
       const res = await addBook(title.trim(), author.trim());
-      const shelfResponse = await fetch('/brain/api/reading-session', {
+      const shelfResponse = await accountFetch('/brain/api/reading-session', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',

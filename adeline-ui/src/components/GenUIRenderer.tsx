@@ -1,5 +1,6 @@
 "use client";
 
+import { accountFetch } from '@/lib/account-session';
 /**
  * GenUIRenderer — Renders structured lesson blocks from adeline-brain.
  *
@@ -1990,7 +1991,7 @@ function GenUIRenderer({
                     }
                     // Send to backend to update BKT/ZPD and check for scaffold triggers
                     try {
-                      const response = await fetch("/api/genui/callback", {
+                      const response = await accountFetch("/api/genui/callback", {
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({

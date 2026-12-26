@@ -9,6 +9,7 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
+import { EXPECTED_ACCOUNT_HEADER, expectedAccountMismatch } from '@/lib/server/session-cookie';
 
 const PUBLIC_PATHS = ['/', '/sample-lesson', '/login', '/signup', '/pricing', '/style-guide', '/privacy', '/coppa-pending', '/coppa-verify'];
 
@@ -39,6 +40,12 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(new URL('/dashboard', request.url));
   }
 
+  // A stale tab must not read or mutate data using a newly switched cookie.
+  if ((pathname.startsWith('/api/') || pathname.startsWith('/brain/')) &&
+      expectedAccountMismatch(request.headers.get(EXPECTED_ACCOUNT_HEADER), request.cookies.get('auth_token')?.value)) {
+    return NextResponse.json({ detail: 'Your active account changed. Reopen the dashboard.' }, { status: 409, headers: { 'Cache-Control': 'private, no-store' } });
+  }
+
   if (
     pathname.startsWith('/_next') ||
     pathname.startsWith('/api') ||
@@ -59,7 +66,7 @@ export async function middleware(request: NextRequest) {
     // Protected data is authorized again by every Brain endpoint. Avoid a
     // Vercel -> Vercel -> Railway round trip on every page navigation merely
     // to render the shell; expired tokens receive 401 from the data boundary.
-    return NextResponse.next();
+    return NextResponse.next({ headers: { 'Cache-Control': 'private, no-store' } });
   }
 
   // Compatibility path for existing parent/admin Supabase accounts.
@@ -91,6 +98,7 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
+  response.headers.set('Cache-Control', 'private, no-store');
   return response;
 }
 

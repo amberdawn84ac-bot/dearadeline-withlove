@@ -1,5 +1,6 @@
 "use client";
 
+import { accountFetch } from '@/lib/account-session';
 import { useState } from "react";
 import { motion } from "framer-motion";
 
@@ -45,7 +46,7 @@ export function LearningStylePicker({ studentId, lessonTopic, onComplete }: Lear
     setSelected(modality);
     setSaving(true);
     try {
-      await fetch(`/api/students/${studentId}/modality-preference`, {
+      await accountFetch(`/api/students/${studentId}/modality-preference`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ modality }),

@@ -1,7 +1,8 @@
 "use client";
 
+import { accountFetch } from '@/lib/account-session';
 import { useCallback, useRef } from "react";
-import { supabase } from "@/lib/supabase";
+import { scopedBearerToken } from '@/lib/account-auth';
 
 /**
  * Fire-and-forget telemetry hook for GenUI component interactions.
@@ -40,13 +41,12 @@ export function useGenUITelemetry({ studentId, lessonId, track }: UseGenUITeleme
   const send = useCallback(
     async (event: Omit<TelemetryEvent, "student_id" | "lesson_id">) => {
       try {
-        const { data } = await supabase.auth.getSession();
-        const token = data.session?.access_token;
+        const token = await scopedBearerToken();
         const headers: Record<string, string> = { "Content-Type": "application/json" };
         if (token) headers["Authorization"] = `Bearer ${token}`;
 
         // Fire-and-forget — don't await response
-        fetch(`${BRAIN_URL}/genui/telemetry`, {
+        accountFetch(`${BRAIN_URL}/genui/telemetry`, {
           method: "POST",
           headers,
           body: JSON.stringify({

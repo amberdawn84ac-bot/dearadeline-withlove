@@ -28,9 +28,15 @@ export function jwtSubject(token: string): string | null {
   if (parts.length < 2) return null;
   try {
     const padded = parts[1].replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(parts[1].length / 4) * 4, '=');
-    const payload = JSON.parse(Buffer.from(padded, 'base64').toString('utf8')) as { sub?: unknown };
+    const payload = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(padded), char => char.charCodeAt(0)))) as { sub?: unknown };
     return typeof payload.sub === 'string' && payload.sub ? payload.sub : null;
   } catch {
     return null;
   }
+}
+
+export const EXPECTED_ACCOUNT_HEADER = 'x-adeline-expected-account';
+/** This only rejects a mismatch; upstream must verify every credential. */
+export function expectedAccountMismatch(expected: string | null, cookie: string | undefined) {
+  return Boolean(expected && (!cookie || jwtSubject(cookie) !== expected));
 }

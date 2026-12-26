@@ -1,5 +1,6 @@
 "use client";
 
+import { accountFetch } from '@/lib/account-session';
 /**
  * LabMissionWidget
  *
@@ -104,7 +105,7 @@ export function LabMissionWidget({
     setCompleted(true);
 
     try {
-      await fetch("/brain/genui/callback", {
+      await accountFetch("/brain/genui/callback", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
