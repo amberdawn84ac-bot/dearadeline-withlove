@@ -159,6 +159,27 @@ async def verify_student_access(
     return await verify_student_access_for_user(user_id, student_id, token_role=role_str)
 
 
+async def verify_learner_author(
+    student_id: str,
+    authorization: Optional[str] = Header(default=None),
+    auth_token: Optional[str] = Cookie(default=None),
+) -> str:
+    """Only the authenticated student may author their own academic evidence."""
+    user_id = _extract_user_id(_decode_jwt(_token_from_sources(authorization, auth_token)))
+    if user_id != student_id:
+        raise HTTPException(status_code=403, detail="Only the learner may submit their own work or classroom question.")
+    from app.config import get_db_conn
+
+    conn = await get_db_conn()
+    try:
+        role = await conn.fetchval('SELECT role FROM "User" WHERE id = $1', user_id)
+    finally:
+        await conn.close()
+    if str(role or "").upper() != UserRole.STUDENT.value:
+        raise HTTPException(status_code=403, detail="A learner account is required to submit student work.")
+    return user_id
+
+
 async def verify_student_access_for_user(
     user_id: str,
     student_id: str,
