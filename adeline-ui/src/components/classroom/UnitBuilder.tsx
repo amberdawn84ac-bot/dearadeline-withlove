@@ -1,5 +1,6 @@
 'use client';
-import {supabase} from '@/lib/supabase';
+import { accountFetch } from '@/lib/account-session';
+import { scopedBearerToken } from '@/lib/account-auth';
 import {TRACKS,type ClassroomTrack} from '@/lib/classroom-client';
 import Link from 'next/link';
 import {useEffect,useState} from 'react';
@@ -21,15 +22,15 @@ const path=(key:string)=>'/dashboard/lesson/'+encodeURIComponent(key);
 export async function unitApi<T>(route:string,body?:unknown,method=body?'POST':'GET',parent=false):Promise<T>{
   const headers=new Headers({'Content-Type':'application/json'});
   if(parent){
-    const token=(await supabase.auth.getSession()).data.session?.access_token;
+    const token=await scopedBearerToken();
     if(token) headers.set('Authorization','Bearer '+token);
     else {
       // The shared HttpOnly cookie can also be the only active parent session.
-      const identity=await fetch('/brain/auth/dashboard',{cache:'no-store',credentials:'same-origin'});
+      const identity=await accountFetch('/brain/auth/dashboard',{cache:'no-store',credentials:'same-origin'});
       if(!identity.ok || (await identity.json()).role!=='PARENT')throw Error('Could not verify the parent account. Please try again.');
     }
   }
-  const response=await fetch('/brain/unit-maps'+route,{method,cache:'no-store',headers,body:body?JSON.stringify(body):undefined});
+  const response=await accountFetch('/brain/unit-maps'+route,{method,cache:'no-store',headers,body:body?JSON.stringify(body):undefined});
   const data=await response.json().catch(()=>null);
   if(!response.ok)throw Error(typeof data?.detail==='string'?data.detail:'Unable to update the unit. Please try again.');
   return data;
