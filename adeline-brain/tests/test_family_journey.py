@@ -1545,3 +1545,70 @@ async def test_opportunity_private_drafts_recover_without_submitting_or_overwrit
     finally:
         await config.close_db_pool()
         await redis.aclose()
+
+
+@pytest.mark.asyncio
+async def test_classroom_position_is_durable_revisioned_and_not_evidence(monkeypatch):
+    """A second signed-in client sees the last acknowledged page, not browser state."""
+    redis = disposable_redis()
+    suffix = uuid4().hex
+    learner, parent, outsider = (f"position-{role}-{suffix}" for role in ("learner", "parent", "outsider"))
+    for module in (canonical_store, rate_limit, redis_client):
+        monkeypatch.setattr(module, "redis_client", redis)
+    try:
+        conn = await config.get_db_conn()
+        try:
+            for user_id, role, owner in ((parent, "PARENT", None), (learner, "STUDENT", parent), (outsider, "STUDENT", None)):
+                await conn.execute(
+                    'INSERT INTO "User"(id,name,email,role,"parentId") VALUES ($1,$1,$2,$3,$4)',
+                    user_id, f"{user_id}@example.test", role, owner,
+                )
+        finally:
+            await conn.close()
+        path = f"/brain/classroom/{learner}/{ESTUARY_ITEM}"
+        auth = {"Authorization": f"Bearer {token(learner)}"}
+        async with AsyncClient(transport=ASGITransport(app=production_app), base_url="http://test", headers=auth) as first:
+            opened = checked(await first.post(path, json={"topic": "Estuaries", "track": "CREATION_SCIENCE", "level": "8"}))
+            assert opened["position"] == {"scene_id": None, "revision": 0}
+            scenes = opened["classroom"]["scenes"]
+            assert scenes[0]["response_required"] and not scenes[1].get("response_required")
+            initial = {"scene_id": scenes[0]["id"], "revision": 0}
+            for actor in (parent, outsider):
+                assert (await first.post(f"{path}/position", headers={"Authorization": f"Bearer {token(actor)}"}, json=initial)).status_code == 403
+            assert (await first.post(f"{path}/position", json={"scene_id": "not-a-page", "revision": 0})).status_code == 422
+            assert (await first.post(f"{path}/position", json={"scene_id": scenes[1]["id"], "revision": 0})).status_code == 422
+            receipt = checked(await first.post(f"{path}/position", json=initial))
+            assert receipt == {**initial, "revision": 1}
+            assert checked(await first.post(f"{path}/position", json=initial)) == receipt
+            assert checked(await first.get(path))["responses"] == {}
+            conn = await config.get_db_conn()
+            try:
+                assert await conn.fetchval('SELECT count(*) FROM "EvidenceAttempt" WHERE "studentId"=$1', learner) == 0
+            finally:
+                await conn.close()
+            answer = {"scene_id": scenes[0]["id"], "text": "I predict the more dense salt water will settle underneath.",
+                      "submission_key": suffix}
+            assert checked(await first.post(f"{path}/responses", json=answer))["saved"]
+            async with AsyncClient(transport=ASGITransport(app=production_app), base_url="http://test", headers=auth) as second:
+                reopened = checked(await second.get(path))
+                assert reopened["position"] == receipt
+                assert reopened["responses"][scenes[0]["id"]]["text"] == answer["text"]
+                next_page = {"scene_id": scenes[1]["id"], "revision": 1}
+                moved = checked(await second.post(f"{path}/position", json=next_page))
+                assert moved == {**next_page, "revision": 2}
+                assert (await first.post(f"{path}/position", json=initial)).status_code == 409
+                assert checked(await first.get(path))["position"] == moved
+                assert checked(await second.post(f"{path}/position", json=next_page)) == moved
+                assert (await second.post(f"{path}/position", json={"scene_id": scenes[-1]["id"], "revision": 2})).status_code == 422
+            final = checked(await first.get(path))
+            assert final["responses"] == reopened["responses"] and final["dialogue"] == {}
+            conn = await config.get_db_conn()
+            try:
+                assert await conn.fetchval('SELECT count(*) FROM "EvidenceAttempt" WHERE "studentId"=$1', learner) == 1
+                assert await conn.fetchval('SELECT count(*) FROM "StudentSkillState" WHERE "studentId"=$1', learner) == 0
+                assert await conn.fetchval('SELECT count(*) FROM "TranscriptEntry" WHERE "studentId"=$1', learner) == 0
+            finally:
+                await conn.close()
+    finally:
+        await config.close_db_pool()
+        await redis.aclose()
