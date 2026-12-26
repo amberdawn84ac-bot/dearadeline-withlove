@@ -1,5 +1,6 @@
 'use client';
 
+import { accountFetch } from '@/lib/account-session';
 import { useState, useEffect } from 'react';
 import { BookOpen, Loader2, RotateCcw, ArrowRight } from 'lucide-react';
 
@@ -39,7 +40,7 @@ export function DailyBreadWidget({ onStudy, gradeLevel = '8' }: DailyBreadWidget
     setError(null);
 
     try {
-      const response = await fetch(`/brain/daily-bread?day=${new Date().toLocaleDateString('en-CA')}`, { cache: 'no-store' });
+      const response = await accountFetch(`/brain/daily-bread?day=${new Date().toLocaleDateString('en-CA')}`, { cache: 'no-store' });
 
       if (!response.ok) {
         throw new Error('Failed to load daily verse');
