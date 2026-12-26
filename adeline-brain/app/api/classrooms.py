@@ -1220,9 +1220,10 @@ async def build_document(student_id, item_id):
 
 @router.get("/{student_id}/{plan_item_id}")
 async def get_classroom(
-    student_id: str, plan_item_id: str, response: Response, _user=Depends(verify_student_access)
+    student_id: str, plan_item_id: str, response: Response = None, _user=Depends(verify_student_access)
 ):
-    response.headers["Cache-Control"] = "private, no-store"
+    if response is not None:
+        response.headers["Cache-Control"] = "private, no-store"
     return public_state(
         await student_experience_store.get(student_id, plan_key(plan_item_id))
     )
