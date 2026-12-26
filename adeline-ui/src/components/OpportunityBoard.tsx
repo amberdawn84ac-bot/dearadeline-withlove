@@ -52,7 +52,7 @@ function restore(initial:Plan, record:DraftRecord|null|undefined, managed:boolea
   const fields=record?.fields;
   if(!fields)return {p:initial,skills:(initial.requirements||[]).join('\n')};
   const {skills, ...editable}=fields;
-  const p={...initial,...editable,revision:record!.base_revision};
+  const p:Plan={...initial,...editable,revision:record!.base_revision};
   if(managed||initial.assessment?.sealed)p.evidence=initial.evidence;
   if(!managed)p.decision=initial.decision;
   return {p,skills};
