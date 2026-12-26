@@ -1,5 +1,6 @@
 'use client';
 
+import { accountFetch } from '@/lib/account-session';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { BookOpen, Loader2 } from 'lucide-react';
@@ -49,12 +50,12 @@ export default function DailyBreadLessonPage() {
     let cancelled = false;
     void (async () => {
       try {
-        const dailyResponse = await fetch('/brain/daily-bread', { cache: 'no-store' });
+        const dailyResponse = await accountFetch('/brain/daily-bread', { cache: 'no-store' });
         if (!dailyResponse.ok) throw new Error('Today’s Daily Bread could not load.');
         const daily: DailyBread = await dailyResponse.json();
         if (cancelled) return;
         setBread(daily);
-        const deepResponse = await fetch('/brain/daily-bread/deep-dive', {
+        const deepResponse = await accountFetch('/brain/daily-bread/deep-dive', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
