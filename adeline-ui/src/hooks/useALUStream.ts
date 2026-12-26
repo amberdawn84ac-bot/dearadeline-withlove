@@ -1,5 +1,6 @@
 "use client";
 
+import { accountFetch } from '@/lib/account-session';
 /**
  * useALUStream — Atomic Learning Unit playlist state manager.
  *
@@ -20,7 +21,7 @@
 
 import { useState, useCallback, useRef, useEffect } from "react";
 import { useGenUIStream, type UseGenUIStreamOptions, type UseGenUIStreamReturn } from "@/hooks/useGenUIStream";
-import { supabase } from "@/lib/supabase";
+import { scopedBearerToken } from '@/lib/account-auth';
 
 // ── ALU Metadata types (mirrors AtomicUnitMetadata in api_models.py) ─────────
 
@@ -112,12 +113,11 @@ export function useALUStream(options: UseALUStreamOptions): UseALUStreamReturn {
 
       // 1. Fire telemetry — returns scaffold recommendation in 202 body
       try {
-        const { data } = await supabase.auth.getSession();
-        const token = data.session?.access_token;
+        const token = await scopedBearerToken();
         const headers: Record<string, string> = { "Content-Type": "application/json" };
         if (token) headers["Authorization"] = `Bearer ${token}`;
 
-        const res = await fetch(`${BRAIN_URL}/genui/telemetry`, {
+        const res = await accountFetch(`${BRAIN_URL}/genui/telemetry`, {
           method: "POST",
           headers,
           body: JSON.stringify({
