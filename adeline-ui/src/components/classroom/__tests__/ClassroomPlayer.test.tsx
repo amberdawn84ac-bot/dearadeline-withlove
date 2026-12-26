@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ClassroomPlayer from '../ClassroomPlayer';
-import type { ClassroomScene, ClassroomState } from '@/lib/classroom-client';
-const mocks = vi.hoisted(() => ({ submit: vi.fn(), review: vi.fn(), talk: vi.fn(), materials: vi.fn() }));
-vi.mock('@/lib/classroom-client', () => ({ submitClassroomResponse: mocks.submit, reviewClassroomResponse: mocks.review, talkToClassroom: mocks.talk, getSceneMaterials: mocks.materials }));
+import { ClassroomRequestError } from '@/lib/classroom-client';
+import type { ClassroomPosition, ClassroomScene, ClassroomState } from '@/lib/classroom-client';
+const mocks = vi.hoisted(() => ({ submit: vi.fn(), review: vi.fn(), talk: vi.fn(), materials: vi.fn(), position: vi.fn() }));
+vi.mock('@/lib/classroom-client', () => ({ submitClassroomResponse: mocks.submit, reviewClassroomResponse: mocks.review, talkToClassroom: mocks.talk, getSceneMaterials: mocks.materials, saveClassroomPosition: mocks.position, ClassroomRequestError: class extends Error { constructor(message: string, readonly retryAt?: number, readonly status?: number) { super(message); } } }));
 const scene: ClassroomScene = {
   id: 'one', title: 'Compare two mixtures', type: 'quiz', content: 'Compare quantities using ratios.',
   key_points: [], actions: [{ role_id: 'adeline', text: 'What relationship do you notice?' }],
@@ -19,7 +20,7 @@ const state: ClassroomState = { phase: 'ready', title: 'Mixtures', classroom: {
   scenes: [scene, { ...scene, id: 'two', title: 'Apply it elsewhere' }],
 } };
 
-beforeEach(() => window.localStorage.clear());
+beforeEach(() => { window.localStorage.clear(); mocks.position.mockReset(); });
 
 it('resumes the remembered page for the same learner and lesson', () => {
   window.localStorage.setItem('adeline:scene:child:unit', 'two');
@@ -245,4 +246,54 @@ it('replaces a failed image with a readable description and finishes teaching wi
   expect(screen.getByText('Teaching steps complete')).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Next part' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled();
+});
+
+
+it('uses the acknowledged server page instead of stale local storage', () => {
+  window.localStorage.setItem('adeline:scene:child:unit', 'one');
+  render(<ClassroomPlayer state={{ ...state, position: { scene_id: 'two', revision: 5 } }} studentId="child" itemId="unit" grade="8" />);
+  expect(screen.getByText('Apply it elsewhere')).toBeInTheDocument();
+  expect(screen.getByText('Place saved to your account.')).toBeInTheDocument();
+  expect(mocks.position).not.toHaveBeenCalled();
+});
+
+it('imports local position once and serializes very rapid page changes', async () => {
+  let deliver!: (value: ClassroomPosition) => void;
+  mocks.position.mockReturnValueOnce(new Promise(resolve => { deliver = resolve; }));
+  mocks.position.mockResolvedValueOnce({ scene_id: 'one', revision: 2 });
+  window.localStorage.setItem('adeline:scene:child:unit', 'two');
+  render(<ClassroomPlayer state={{ ...state, position: { scene_id: null, revision: 0 } }} studentId="child" itemId="unit" grade="8" />);
+  expect(mocks.position).toHaveBeenCalledWith('child', 'unit', 'two', 0);
+  fireEvent.click(screen.getByRole('button', { name: 'Previous' }));
+  expect(mocks.position).toHaveBeenCalledTimes(1);
+  await act(async () => { deliver({ scene_id: 'two', revision: 1 }); });
+  await waitFor(() => expect(mocks.position).toHaveBeenLastCalledWith('child', 'unit', 'one', 1));
+  expect(await screen.findByText('Place saved to your account.')).toBeInTheDocument();
+});
+
+it('exposes failed sync and retries the same revision without awarding evidence', async () => {
+  mocks.position.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ scene_id: 'two', revision: 4 });
+  render(<ClassroomPlayer state={{ ...state, position: { scene_id: 'one', revision: 3 } }} studentId="child" itemId="unit" grade="8" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  expect(await screen.findByText('Your page change has not synced.')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry page sync' }));
+  expect(await screen.findByText('Place saved to your account.')).toBeInTheDocument();
+  expect(mocks.position.mock.calls).toEqual([['child', 'unit', 'two', 3], ['child', 'unit', 'two', 3]]);
+});
+
+it('does not silently overwrite a conflicting checkpoint', async () => {
+  mocks.position.mockRejectedValueOnce(new ClassroomRequestError('conflict', undefined, 409));
+  render(<ClassroomPlayer state={{ ...state, position: { scene_id: 'one', revision: 3 } }} studentId="child" itemId="unit" grade="8" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  expect(await screen.findByText(/Your saved place changed on another device/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Reopen saved classroom' })).toBeEnabled();
+  expect(mocks.position).toHaveBeenCalledTimes(1);
+});
+
+it('does not inherit another learner’s selected page when the account changes', () => {
+  const view = render(<ClassroomPlayer state={{ ...state, position: { scene_id: 'two', revision: 1 } }} studentId="child" itemId="unit" grade="8" />);
+  expect(screen.getByText('Apply it elsewhere')).toBeInTheDocument();
+  view.rerender(<ClassroomPlayer state={{ ...state, position: { scene_id: 'one', revision: 4 } }} studentId="sibling" itemId="unit" grade="8" />);
+  expect(screen.getByText('Compare two mixtures')).toBeInTheDocument();
+  expect(mocks.position).not.toHaveBeenCalled();
 });
