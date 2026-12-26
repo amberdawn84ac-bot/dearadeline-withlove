@@ -1,5 +1,6 @@
 'use client';
 
+import { accountFetch } from '@/lib/account-session';
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import OpportunityBoard from '@/components/OpportunityBoard';
 import { useStudent } from '@/lib/useStudent';
@@ -67,7 +68,7 @@ function Scout({ accountId, storageKey, interests }: { accountId: string; storag
       const params = new URLSearchParams();
       if (focus) params.set("category", focus);
       if (nextLocation.trim()) params.set('location', nextLocation.trim());
-      const response = await fetch(`/brain/api/opportunities${params.size ? `?${params}` : ''}`, { signal: request.signal, credentials: 'include', cache: 'no-store' });
+      const response = await accountFetch(`/brain/api/opportunities${params.size ? `?${params}` : ''}`, { signal: request.signal, credentials: 'include', cache: 'no-store' });
       if (!response.ok) throw new Error(response.status === 401 ? 'Please sign in again.' : 'Opportunities could not be loaded.');
       const data = await response.json();
       if (request.signal.aborted) return;
