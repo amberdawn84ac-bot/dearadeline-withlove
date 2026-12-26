@@ -99,6 +99,11 @@ export function EPUBReader({
         if (mountedRef.current) {
           setReadingSeconds(desired.current.reading_seconds);
           setSaveError(null);
+          if (desired.current.current_location !== snapshot.current_location ||
+              desired.current.bookmarks !== snapshot.bookmarks) {
+            // A navigation/bookmark event arrived while this request was in flight.
+            queueMicrotask(() => { if (mountedRef.current) void saveProgress(); });
+          }
         }
         return true;
       } catch (err) {
@@ -490,6 +495,7 @@ export function EPUBReader({
             </div>
           ) : saving ? 'Saving reading progress…' : 'Reading progress saves automatically'}
         </div>
+        <div className="md:hidden px-4 pb-1 text-xs text-[#2F4731]/70">{readingMinutes} min · {bookmarks.length} bookmarks (open TOC)</div>
         {/* EPUB viewer */}
         <div className="flex-1 overflow-auto relative" aria-busy={loading}>
           <div ref={viewerRef} data-testid="epub-viewer" className="absolute inset-0" />
@@ -637,6 +643,18 @@ export function EPUBReader({
                 <X className="w-5 h-5" />
               </button>
             </div>
+            {bookmarks.length > 0 && (
+              <div className="md:hidden border-b border-[#E7DAC3] p-3">
+                <p className="text-sm font-bold text-[#2F4731] px-3 pb-2">Your bookmarks</p>
+                {bookmarks.map((bookmark, index) => (
+                  <button key={bookmark.cfi} type="button"
+                    className="w-full text-left px-3 py-2 text-sm text-[#BD6809]"
+                    onClick={() => { void handleNavigateToBookmark(bookmark); setShowTOC(false); }}>
+                    Bookmark {index + 1}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="divide-y divide-[#E7DAC3]">
               {bookRef.current.navigation.toc.map((item: any, idx: number) => (
                 <button
