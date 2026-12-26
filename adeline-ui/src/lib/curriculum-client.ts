@@ -1,11 +1,11 @@
+import { accountFetch } from '@/lib/account-session';
 import { clearStudentDataCaches } from '@/lib/brain-client';
-import { supabase } from '@/lib/supabase';
+import { scopedBearerToken } from '@/lib/account-auth';
 const BASE = '/brain/curriculum';
 
 async function request<T>(path: string, body?: unknown, method?: string): Promise<T> {
-  const { data } = await supabase.auth.getSession();
-  const token = data.session?.access_token;
-  const response = await fetch(`${BASE}${path}`, {
+  const token = await scopedBearerToken();
+  const response = await accountFetch(`${BASE}${path}`, {
     method: method ?? (body === undefined ? 'GET' : 'POST'),
     credentials: 'include', cache: 'no-store',
     headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
