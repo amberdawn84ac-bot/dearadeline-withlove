@@ -149,7 +149,7 @@ describe('parent dashboard navigation', () => {
     render(<StudentProvider><AppSidebar><Explore /></AppSidebar></StudentProvider>);
     expect(await screen.findByRole('heading', { name: 'Your explorations' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Today' })).toHaveAttribute('href', '/dashboard');
-    expect(mocks.list).toHaveBeenCalledWith('child');
+    await waitFor(() => expect(mocks.list).toHaveBeenCalledWith('child'));
     expect(screen.queryByText('Family units and assignments')).toBeNull();
     expect(requests.mock.calls.some(([url]) => url.includes('/family/children'))).toBe(false);
   });
