@@ -87,6 +87,11 @@ a practice scene. For independent_evidence select the diagnostic, independent
 check or application scene. For other real defects use the corresponding gap
 type. An independent proposal does not need formative interventions before
 submission: check whether practice elsewhere gives meaningful feedback.
+For a planned visual_kind, inspect the exact values, labels, sequence, caption,
+text alternative and narration. Check fractional partitions, numeric positions,
+chart signs and units, chronology against available source evidence, and whether
+this representation makes the targeted relationship understandable. Flag an
+unrelated or misleading visual as a substantive teaching gap, not decoration.
 A diagram or model embedded in interaction is real even if visual is null;
 look at its actual data, prompts, narration and controls before judging delivery.
 Rubric descriptions are fixed: never revise them to pass the class.

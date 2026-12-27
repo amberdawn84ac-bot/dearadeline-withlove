@@ -11,7 +11,7 @@ import pytest
 
 from app.api import classrooms as api
 from app.curriculum.classroom import (
-    Blueprint, CLASSROOM_AUTHORING_REVISION, RUBRIC_CONTRACT_REVISION,
+    Blueprint, CLASSROOM_AUTHORING_REVISION, RUBRIC_CONTRACT_REVISION, VISUAL_CONTRACT_REVISION,
 )
 from app.curriculum.estuary_classroom import estuary_classroom
 from app.curriculum.runtime_capabilities import authoring_capabilities
@@ -23,6 +23,7 @@ def context():
         "track": "CREATION_SCIENCE",
         "authoring_revision": CLASSROOM_AUTHORING_REVISION,
         "rubric_contract": RUBRIC_CONTRACT_REVISION,
+        "visual_contract": VISUAL_CONTRACT_REVISION,
         "runtime_capabilities": authoring_capabilities(),
     }
 
@@ -31,6 +32,8 @@ def valid_plan():
     plan = estuary_classroom().blueprint.model_dump(mode="json")
     plan["class_quality_rubric"] = rubric()
     plan["mastery_rubric"] = rubric()
+    explanation = next(brief for brief in plan["scenes"] if brief["purpose"] == "explain")
+    explanation.update(visual_kind="layer_stack", visual_reason="The cross-section shows why fresher water and denser salty water can occupy different depths.")
     return plan
 
 

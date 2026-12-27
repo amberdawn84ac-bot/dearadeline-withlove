@@ -330,8 +330,9 @@ function ClassroomPlayerSession({ state, studentId, itemId, grade, initialDrafts
     finally { setSaving(false); }
   }
   const teaching = <div className="space-y-4">
+    {scene.visual && scene.type !== 'quiz' && <div className={focus === 'visual' ? 'rounded-2xl ring-2 ring-[#bba978] ring-offset-4' : ''}><SceneVisual key={scene.id} visual={scene.visual} activeId={highlightId} hiddenIds={hiddenVisualIds} /></div>}
     <p className={`whitespace-pre-line leading-8 ${scene.type === 'slide' ? 'text-lg' : ''} ${focus === 'content' ? 'rounded-xl ring-2 ring-[#bba978] ring-offset-4' : ''}`}>{scene.content}</p>
-    {scene.visual && <div className={focus === 'visual' ? 'rounded-2xl ring-2 ring-[#bba978] ring-offset-4' : ''}><SceneVisual visual={scene.visual} activeId={highlightId} hiddenIds={hiddenVisualIds} /></div>}
+    {scene.visual && scene.type === 'quiz' && <div className={focus === 'visual' ? 'rounded-2xl ring-2 ring-[#bba978] ring-offset-4' : ''}><SceneVisual key={scene.id} visual={scene.visual} activeId={highlightId} hiddenIds={hiddenVisualIds} /></div>}
     {annotation && <p role="status" className="rounded-xl bg-[#f2ead7] p-4">{annotation}</p>}
     {scene.worked_example && <div className="rounded-xl border border-[#d9cfbc] bg-white p-4">
       <h3 className="font-semibold">Worked example</h3>

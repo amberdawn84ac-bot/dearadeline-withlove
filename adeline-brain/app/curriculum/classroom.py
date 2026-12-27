@@ -14,6 +14,12 @@ from app.schemas.api_models import Track
 CLASSROOM_VERSION = "openmaic-classroom-v1"
 CLASSROOM_AUTHORING_REVISION = "rich-lessons-v2"
 RUBRIC_CONTRACT_REVISION = "autonomous-rubrics-v1"
+VISUAL_CONTRACT_REVISION = "visual-first-v1"
+
+TeachingRepresentation = Literal[
+    "image", "chart", "table", "layer_stack", "number_line", "fraction_area",
+    "process", "timeline", "native_activity", "worked_example",
+]
 
 
 class Role(BaseModel):
@@ -40,6 +46,9 @@ class SceneBrief(BaseModel):
         "apply",
         "reflect",
     ] = "explain"
+    # Optional on historical plans; required for new explain scenes by the authoring gate.
+    visual_kind: TeachingRepresentation | None = None
+    visual_reason: str | None = Field(default=None, max_length=280)
     # Planned artifact metadata, not an award or evidence of mastery.
     portfolio_title: str | None = Field(default=None, min_length=5, max_length=150)
 
@@ -175,7 +184,8 @@ class Speech(BaseModel):
 class VisualElement(BaseModel):
     model_config = ConfigDict(allow_inf_nan=False)
     id: str = Field(min_length=1, max_length=40)
-    type: Literal["text", "image", "shape", "line", "table", "formula", "chart", "layer_stack"]
+    type: Literal["text", "image", "shape", "line", "table", "formula", "chart", "layer_stack",
+                  "number_line", "fraction_area", "process", "timeline"]
     text: str = ""
     alt: str = ""
     url: str | None = None
@@ -209,6 +219,34 @@ class VisualElement(BaseModel):
             or any(not label.strip() for label in self.labels)
         ):
             raise ValueError("A cross-section needs two to four distinct layers, in top-to-bottom order")
+        if self.type in {"number_line", "fraction_area", "process", "timeline"}:
+            if not self.text.strip() or not self.alt.strip() or len(self.alt) > 600:
+                raise ValueError("Native teaching representations need a title and a concise text alternative.")
+        if self.type == "number_line" and (
+            not 2 <= len(self.labels) == len(self.values) <= 8
+            or any(not label.strip() for label in self.labels)
+            or any(a >= b for a, b in zip(self.values, self.values[1:]))
+        ):
+            raise ValueError("A number line needs 2–8 named, strictly increasing finite positions.")
+        if self.type == "fraction_area" and (
+            len(self.values) != 2 or any(not value.is_integer() for value in self.values)
+            or not 0 <= self.values[0] <= self.values[1] <= 12
+            or self.values[1] < 1
+        ):
+            raise ValueError("A fraction area needs [numerator, denominator] integers, 0 <= numerator <= denominator <= 12, with nonzero denominator.")
+        if self.type == "process" and (
+            not 2 <= len(self.labels) <= 6 or self.values
+            or any(not label.strip() for label in self.labels)
+            or len({label.strip().casefold() for label in self.labels}) != len(self.labels)
+        ):
+            raise ValueError("A process needs 2–6 distinct ordered stage labels and no numeric values.")
+        if self.type == "timeline" and (
+            not 2 <= len(self.labels) == len(self.values) <= 8
+            or any(not label.strip() for label in self.labels)
+            or any(not year.is_integer() or year == 0 or abs(year) > 100000 for year in self.values)
+            or any(a > b for a, b in zip(self.values, self.values[1:]))
+        ):
+            raise ValueError("A timeline needs 2–8 ordered integer CE/BCE years (no year zero) and labelled events.")
         return self
 
 
@@ -604,4 +642,41 @@ set kind to speak, focus, annotate, pause, or clear. focus and annotate must use
 target_id or node_id that exists on this scene. annotate needs note text. pause
 means stop for the learner; do not continue into the answer. clear removes emphasis.
 Do not put answer keys in visual text, notes, or narration.
+"""
+
+
+PLAN_POLICY += """
+For new visual-first plans, choose one visual_kind on every explain brief and a
+short visual_reason naming the relationship this representation makes visible.
+For math and science, at least one explain scene must teach through a native
+visual or code-owned activity, not solely a worked textual example. Other
+subjects may choose a worked example when that is genuinely the better way to
+teach. Explain before independent transfer, not by revealing the answer.
+Use number_line for positions, order, differences or fractions; fraction_area
+for equal partitions of one whole; process for ordered causal/procedural steps;
+timeline for source-grounded chronological events; chart/table for quantitative
+comparisons; layer_stack for spatial cross-sections; image only if an actual
+supplied cited image makes an important observation possible. native_activity
+requires an installed visual model or diagram in an interactive explain scene.
+No arbitrary decorative graphics. Do not force a simulation onto a topic.
+"""
+
+SCENE_POLICY += """
+Honor the planned visual_kind and visual_reason in each explanation. Teach
+with that concrete representation and connect the narration to what it shows.
+The reader needs a clear title and a concise text alternative, labels and
+units where applicable. A number_line has 2–8 strictly increasing finite
+values and corresponding labels; number positions are proportional to the
+numeric scale. A fraction_area uses values [numerator, denominator] with whole
+numbers, denominator 1–12, numerator 0..denominator; equal shaded areas represent
+the fraction of ONE whole. A process has 2–6 distinct stage labels in order
+and empty values. A timeline has 2–8 named events and nondecreasing integer
+years, negative for BCE, positive for CE (no year zero), and requires an actual
+supplied source for its dates. Its cards show order, not temporal spacing.
+Chart bars preserve negative and zero values and display the exact numbers:
+put measurement units in the title; clearly identify illustrative model data
+rather than asserting it is measured or historical. Do not invent source data.
+Use visual.reading to explain how to interpret the visual, not repeat its title
+or recite all of the prose. Focus narration on a real element when explaining it.
+Do not reveal an independent question's answer in a visual.
 """

@@ -1,0 +1,148 @@
+"""Regression for visual-first authoring, deterministic representations and saved reference lessons."""
+from copy import deepcopy
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from pydantic import ValidationError
+
+from app.api import classrooms as api
+from app.curriculum.classroom import (
+    Blueprint, CLASSROOM_AUTHORING_REVISION, Scene, VisualElement, VISUAL_CONTRACT_REVISION,
+    public_classroom,
+)
+from app.curriculum.classroom_quality import validate_teaching_scene
+from app.curriculum.fraction_classroom import FRACTION_ITEM, FRACTION_TARGET, FRACTION_TITLE, fraction_classroom
+from app.curriculum.runtime_capabilities import authoring_capabilities
+from app.schemas.api_models import Track
+
+
+@pytest.mark.parametrize("kind,values,labels", [
+    ("number_line", [0, .5, 1], ["Zero", "Half", "One"]),
+    ("number_line", [-3, -1, 2], ["Start", "Second", "End"]),
+    ("fraction_area", [0, 4], []),
+    ("fraction_area", [5, 8], []),
+    ("fraction_area", [12, 12], []),
+    ("process", [], ["Observe", "Compare", "Explain"]),
+    ("timeline", [-44, 79, 79], ["First", "Second", "Third"]),
+    ("chart", [-2, 0, 4], ["Loss", "None", "Gain"]),
+])
+def test_valid_native_representation(kind, values, labels):
+    element = VisualElement(id="model", type=kind, text="Compare the values",
+                            alt="A representation with labelled values.", values=values, labels=labels)
+    assert element.values == values
+
+
+@pytest.mark.parametrize("kind,values,labels", [
+    ("fraction_area", [1, 0], []),
+    ("fraction_area", [3, 2], []),
+    ("fraction_area", [1.5, 4], []),
+    ("fraction_area", [2, 13], []),
+    ("number_line", [0, 0, 1], ["First", "Second", "Third"]),
+    ("number_line", [1, 0], ["First", "Second"]),
+    ("number_line", [0, float("inf")], ["First", "Second"]),
+    ("number_line", [0, 1], ["Only one"]),
+    ("process", [], ["Start", " start "]),
+    ("process", [1], ["Start", "End"]),
+    ("timeline", [79, -44], ["First", "Second"]),
+    ("timeline", [-1, 0, 1], ["First", "Second", "Third"]),
+    ("timeline", [2.5, 3], ["First", "Second"]),
+])
+def test_bad_native_visual_data_is_rejected(kind, values, labels):
+    with pytest.raises(ValidationError):
+        VisualElement(id="bad", type=kind, text="Visual", alt="A text alternative.",
+                      values=values, labels=labels)
+
+
+def test_visual_first_plan_and_scene_cannot_silently_fall_back_to_prose():
+    lesson = fraction_classroom()
+    context = {
+        "authoring_revision": CLASSROOM_AUTHORING_REVISION,
+        "visual_contract": VISUAL_CONTRACT_REVISION,
+        "runtime_capabilities": authoring_capabilities(),
+        "track": "APPLIED_MATHEMATICS",
+    }
+    assert api.validate_draft(Blueprint, lesson.blueprint.model_dump_json(), context)
+    draft = lesson.blueprint.model_dump()
+    draft["scenes"][1].update(visual_kind=None, visual_reason=None)
+    with pytest.raises(ValueError, match="teaching representation"):
+        api.validate_draft(Blueprint, Blueprint(**draft).model_dump_json(), context)
+    draft["scenes"][1].update(visual_kind="worked_example", visual_reason="Explain how equal pieces compare in a worked example.")
+    with pytest.raises(ValueError, match="actual visual explanation"):
+        api.validate_draft(Blueprint, Blueprint(**draft).model_dump_json(), context)
+    # Old saved plans are still readable. They are not retroactively rejected.
+    assert api.validate_draft(Blueprint, Blueprint(**draft).model_dump_json(),
+                              {**context, "visual_contract": None})
+    brief = lesson.blueprint.scenes[1].model_dump()
+    explanation = lesson.scenes[1].model_dump()
+    explanation.update(visual=None, actions=[{"role_id": "adeline", "text": "Compare the two fractions."}])
+    with pytest.raises(ValueError, match="planned fraction_area"):
+        validate_teaching_scene(Scene(**explanation), brief, [], [])
+    timeline = {"id": "year", "type": "timeline", "text": "Two events", "alt": "Early and later event",
+                "values": [1900, 1920], "labels": ["Early", "Later"]}
+    explanation["visual"] = {"reading": "The events happened in this order.", "elements": [timeline]}
+    with pytest.raises(ValueError, match="supplied cited source"):
+        validate_teaching_scene(Scene(**explanation), {**brief, "visual_kind": "timeline"}, [], [])
+
+
+@pytest.mark.parametrize("provider", ["openai", "gemini"])
+def test_authoring_schema_exposes_native_visuals_and_requires_planned_visual(provider):
+    lesson = fraction_classroom()
+    context = {
+        "authoring_revision": CLASSROOM_AUTHORING_REVISION,
+        "requested_scene": lesson.blueprint.scenes[1].model_dump(),
+        "blueprint": lesson.blueprint.model_dump(),
+        "runtime_capabilities": authoring_capabilities(),
+        "supplied_resources": [],
+    }
+    contract = api.authoring_response_format(provider, Scene, context)["json_schema"]["schema"]
+    assert contract["properties"]["visual"]["$ref"] == "#/$defs/Visual"
+    types = contract["$defs"]["VisualElement"]["properties"]["type"]["enum"]
+    assert {"number_line", "fraction_area", "process", "timeline"}.issubset(types)
+    assert "image" not in types
+
+
+@pytest.mark.asyncio
+async def test_reference_fractions_opens_without_generation_and_preserves_private_work():
+    conn = AsyncMock()
+    records = {}
+
+    async def get(student_id, item_id):
+        return records.get((student_id, item_id))
+
+    async def save(student_id, item_id, **data):
+        record = {"id": student_id, "title": data["title"], "metadata": deepcopy(data["metadata"])}
+        records[student_id, item_id] = record
+        return record
+
+    skips = AsyncMock()
+    with (
+        patch("app.services.rate_limit.enforce_rate_limit", AsyncMock()),
+        patch("app.services.learning_loop.known_skills", AsyncMock(return_value=[{
+            "id": FRACTION_TARGET, "title": "Compare fractions", "track": "APPLIED_MATHEMATICS",
+            "description": "Compare fractions related to the same whole.",
+        }])) as known,
+        patch.object(api, "get_db_conn", AsyncMock(return_value=conn)),
+        patch.object(api.student_experience_store, "get", side_effect=get),
+        patch.object(api.student_experience_store, "claim", AsyncMock(return_value=SimpleNamespace(claimed=True))),
+        patch.object(api.student_experience_store, "save_ready", side_effect=save),
+        patch.object(api, "generate_json", skips),
+    ):
+        request = api.ClassroomRequest(topic="Ignored forged topic", track=Track.CREATION_SCIENCE)
+        first = await api.prepare_classroom("first", FRACTION_ITEM, request)
+        assert first["phase"] == "ready"
+        assert first["title"] == FRACTION_TITLE
+        assert first["request"]["targets"] == [FRACTION_TARGET]
+        assert first["request"]["track"] == "APPLIED_MATHEMATICS"
+        assert first["classroom"]["scenes"][0]["response_required"]
+        records["first", api.plan_key(FRACTION_ITEM)]["metadata"]["responses"]["first-comparison"] = {"text": "My first answer."}
+        reopened = await api.get_classroom("first", FRACTION_ITEM)
+        second = await api.prepare_classroom("second", FRACTION_ITEM, request)
+        assert known.await_args_list[0].args[1] == [FRACTION_TARGET]
+        assert reopened["responses"]["first-comparison"]["text"] == "My first answer."
+        assert second["responses"] == {}
+        assert first["classroom"] == second["classroom"]
+        skips.assert_not_called()
+    visible = public_classroom(fraction_classroom())
+    assert "answer" not in visible["scenes"][-1]["question"]
+    assert visible["scenes"][1]["visual"]["elements"][0]["values"] == [2, 4]
