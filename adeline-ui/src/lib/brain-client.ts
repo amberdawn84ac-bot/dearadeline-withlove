@@ -1072,6 +1072,8 @@ export interface ActivityReportResponse {
   concepts_demonstrated: string[];
   standards_mastered: string[];
   mastery_question?: string | null;
+  evidence_saved?: boolean;
+  suggested_standard_codes?: string[];
 }
 
 export interface ActivityEntry {
@@ -1083,6 +1085,7 @@ export interface ActivityEntry {
   credit_type: string;
   activity_date: string;
   sealed_at: string;
+  evidence_saved?: boolean;
   evidence_urls: string[];
 }
 

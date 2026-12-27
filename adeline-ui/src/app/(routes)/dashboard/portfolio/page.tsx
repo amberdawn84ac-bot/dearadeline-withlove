@@ -272,10 +272,10 @@ export default function PortfolioPage() {
                           {label}
                         </span>
                         <span className="text-[10px] text-[#2F4731]/40">
-                          {act.credit_hours} credits
+                          {act.evidence_saved ? "Saved for review · credit separate" : `${act.credit_hours} credits`}
                         </span>
                         <span className="text-[10px] text-[#2F4731]/40">
-                          {new Date(act.sealed_at).toLocaleDateString()}
+                          {new Date(act.sealed_at || act.activity_date).toLocaleDateString()}
                         </span>
                       </div>
                       {act.evidence_urls?.length > 0 && (

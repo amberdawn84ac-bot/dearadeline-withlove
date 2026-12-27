@@ -23,7 +23,7 @@ type Plan = {
   min_grade?: number | null; max_grade?: number | null;
   rules?: string; decision?: string; reviewed?: string; venue?: string;
   requirements?: string[]; done?: string[]; project?: boolean; evidence?: string;
-  assessment?: {sealed:boolean; credit_hours:number; course_title:string; standards_mastered:string[]; adeline_note:string; mastery_question?:string};
+  assessment?: {sealed:boolean; evidence_saved?:boolean; suggested_standard_codes?:string[]; credit_hours:number; course_title:string; standards_mastered:string[]; adeline_note:string; mastery_question?:string};
   pending?: number; started?: string; removedOnServer?: boolean;
 };
 type DraftFields = {
@@ -494,9 +494,9 @@ function Editor({initial,person,busy,change,syncDraft,remote}:{initial:Plan;pers
           <li>{work[p.item.category]||'Prepare a practice entry and score it against the official criteria.'}</li>
           <li>Explain your decisions, include evidence and describe how you improved the result.</li></ol>
         <label className="block">Student work and reflection<textarea className={input} rows={5} readOnly={person.managed||assessment?.sealed} value={p.evidence||''} maxLength={1700} onChange={e=>set({...p,evidence:e.target.value})}/></label>
-        {assessment && <div><strong>{assessment.course_title} · {assessment.sealed?assessment.credit_hours+' credits recorded':'Credit not recorded'}</strong>
-          <p>{assessment.standards_mastered.join(', ')}</p><p>{assessment.adeline_note}</p><p>{assessment.mastery_question}</p></div>}
-        {!person.managed && !assessment?.sealed && <button type="button" className={button} disabled={busy||conflict||pending||saving||!!incoming||(p.evidence||'').trim().length<40} onClick={()=>save('assess')}>Submit work for academic assessment</button>}
+        {assessment && <div><strong>{assessment.course_title} · {assessment.sealed?assessment.credit_hours+' credits recorded':assessment.evidence_saved?'Evidence saved for parent review':'Credit not recorded'}</strong>
+          <p>{(assessment.suggested_standard_codes ?? assessment.standards_mastered).join(', ')}</p><p>{assessment.adeline_note}</p><p>{assessment.mastery_question}</p></div>}
+        {!person.managed && !assessment?.sealed && <button type="button" className={button} disabled={busy||conflict||pending||saving||!!incoming||(p.evidence||'').trim().length<40} onClick={()=>save('assess')}>Submit work for parent review</button>}
         <p>Only demonstrated learning can earn credit. Submission can update the transcript.</p>
       </div>}
       <div className="flex flex-wrap gap-3"><button type="button" className={primary} disabled={busy||conflict||pending||saving||!!incoming} onClick={()=>void save()}>Save changes</button>

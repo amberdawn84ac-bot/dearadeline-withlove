@@ -1837,3 +1837,121 @@ async def test_monitor_ticket_and_snapshot_enforce_household_and_single_use(monk
     finally:
         await config.close_db_pool()
         await redis.aclose()
+
+
+
+@pytest.mark.asyncio
+async def test_everyday_activity_and_opportunity_evidence_require_parent_review(monkeypatch):
+    from app.api import activities, opportunities
+    from app.connections.curriculum_graph import curriculum_graph
+    redis = disposable_redis()
+    monkeypatch.setattr(opportunities, "_ready", False)
+    monkeypatch.setattr(rate_limit, "redis_client", redis)
+    monkeypatch.setattr(redis_client, "redis_client", redis)
+    suffix = uuid4().hex
+    parent, learner, outsider = [f"activity-{role}-{suffix}" for role in ("parent", "child", "other")]
+    skill = f"SCI.ACTIVITY.{suffix}"
+    report_text = "I compared dough with and without yeast; yeast releases carbon dioxide during fermentation."
+    monkeypatch.setattr(activities, "_map_activity_with_gemini", AsyncMock(return_value={
+        "categories": ["baking"], "course_title": "Bread fermentation", "primary_track": "CREATION_SCIENCE",
+    }))
+    monkeypatch.setattr(curriculum_graph, "get_grade_standards", AsyncMock(return_value=[
+        {"id": skill, "track": "CREATION_SCIENCE", "subject": "Science", "description": "Explain fermentation", "mastered": False},
+    ]))
+    evaluator = AsyncMock(return_value={"learning_status": "EXTENDING", "standard_codes": [skill, "invented"],
+                                        "concepts_demonstrated": ["fermentation"], "mastery_question": None})
+    monkeypatch.setattr(activities, "_evaluate_concept_mastery", evaluator)
+    from app.services import storage
+    attachment = "https://example.test/synthetic-photo.jpg"
+    monkeypatch.setattr(activities, "upload_mastery_evidence", AsyncMock(return_value="synthetic-private-key"))
+    monkeypatch.setattr(activities, "get_evidence_url", AsyncMock(return_value=attachment))
+    monkeypatch.setattr(storage, "get_evidence_url", AsyncMock(return_value=attachment))
+    try:
+        conn = await config.get_db_conn()
+        try:
+            for user_id, role, owner in ((parent, "PARENT", None), (learner, "STUDENT", parent), (outsider, "STUDENT", None)):
+                await conn.execute(
+                    'INSERT INTO "User"(id,name,email,role,"parentId","gradeLevel",state) VALUES ($1,$1,$2,$3,$4,$5,$6)',
+                    user_id, f"{user_id}@example.test", role, owner, "8" if role == "STUDENT" else None, "Oklahoma",
+                )
+            await conn.execute(
+                'INSERT INTO "OASStandard"(code,subject,grade,"gradeBand",strand,description,track) '
+                "VALUES ($1,'Science',8,'6-8','Synthetic test only','Explain fermentation','CREATION_SCIENCE')",
+                skill,
+            )
+        finally:
+            await conn.close()
+
+        def device(who):
+            return AsyncClient(transport=ASGITransport(app=production_app), base_url="http://test",
+                               headers={"Authorization": f"Bearer {token(who)}"})
+
+        report = {"student_id": learner, "description": report_text, "grade_level": "8", "activity_date": "2026-12-23"}
+        ledger_path = f"/curriculum/students/{learner}/portfolio"
+        async with device(learner) as child:
+            result = checked(await child.post("/activities/report", json=report))
+            assert result["evidence_saved"] and not result["sealed"]
+            assert result["credit_hours"] == 0 and result["standards_mastered"] == []
+            assert result["suggested_standard_codes"] == [skill]
+            changed_owner = await child.post("/activities/report", json=dict(report, student_id=outsider))
+            assert changed_owner.status_code == 403
+            replay = checked(await child.post("/activities/report", json=report))
+            assert replay["activity_id"] == result["activity_id"]
+            evaluator.assert_awaited_once()
+            attached = checked(await child.post(f"/activities/{result['activity_id']}/evidence",
+                                  files={"file": ("photo.jpg", b"synthetic", "image/jpeg")}))
+            assert attached["file_url"] == attachment
+            listing = checked(await child.get(f"/activities/{learner}"))
+            assert listing["total_credits"] == 0 and listing["activities"][0]["evidence_saved"]
+            assert listing["activities"][0]["evidence_urls"] == [attachment]
+            saved = checked(await child.get(ledger_path))
+            assert len(saved["attempts"]) == 1 and saved["evaluations"] == []
+            attempt = saved["attempts"][0]
+            assert attempt["content"]["text"] == report_text
+            review_path = f"/curriculum/students/{learner}/evidence/{attempt['id']}/evaluate"
+            finding = {"skill_id": skill, "result": "demonstrated", "reasoning": "Observed learner explain the controlled comparison."}
+            assert (await child.post(review_path, json=finding)).status_code == 403
+            forged = {"canonical_slug": "everyday-learning", "lesson_id": "activity-forged", "kind": "real_world_action",
+                      "content": {"text": "I did work"}, "submission_key": "activity-report:forged"}
+            assert (await child.post(f"/curriculum/students/{learner}/evidence", json=forged)).status_code == 422
+            # The same activity writer must remain safe when invoked by the account-owned opportunity board.
+            item = opportunities._fallbacks("Oklahoma", 8)[0]
+            project = opportunities.Plan(owner=learner, item=item, project=True,
+                evidence="I independently explained the variables in my yeast experiment and how I controlled them.",
+                action="assess")
+            submission = checked(await child.post("/brain/api/opportunities/board", json=project.model_dump(mode="json")))
+            assessment = submission["plan"]["assessment"]
+            assert assessment["evidence_saved"] and not assessment["sealed"] and assessment["credit_hours"] == 0
+            # Model outage still saves the learner's report without granting credit.
+            evaluator.side_effect = RuntimeError("synthetic provider outage")
+            outage = checked(await child.post("/activities/report", json=dict(report, description="I recorded the temperature every ten minutes.")))
+            assert outage["evidence_saved"] and not outage["sealed"] and not outage["suggested_standard_codes"]
+        async with device(outsider) as other:
+            assert (await other.get(ledger_path)).status_code == 403
+            assert (await other.get(f"/activities/{learner}")).status_code == 403
+            assert (await other.post(f"/activities/{result['activity_id']}/evidence",
+                                     files={"file": ("photo.jpg", b"mock", "image/jpeg")})).status_code == 404
+            assert (await other.post(review_path, json=finding)).status_code == 403
+        conn = await config.get_db_conn()
+        try:
+            for table in ("TranscriptEntry", "StandardMastery", "StudentSkillState"):
+                assert await conn.fetchval(f'SELECT COUNT(*) FROM "{table}" WHERE "studentId"=$1', learner) == 0
+            assert await conn.fetchval("SELECT COUNT(*) FROM student_journal WHERE student_id=$1", learner) == 0
+        finally:
+            await conn.close()
+        async with device(parent) as owner:
+            saved = checked(await owner.get(ledger_path))
+            assert len(saved["attempts"]) == 3
+            assert next(a for a in saved["attempts"] if a["id"] == attempt["id"])["activity_evidence_urls"] == [attachment]
+            checked(await owner.post(review_path, json=finding))
+            reviewed = checked(await owner.get(ledger_path))
+            assert reviewed["evaluations"][0]["evaluatorId"] == parent
+        conn = await config.get_db_conn()
+        try:
+            assert await conn.fetchval('SELECT COUNT(*) FROM "StudentSkillState" WHERE "studentId"=$1', learner) == 1
+            assert await conn.fetchval('SELECT COUNT(*) FROM "TranscriptEntry" WHERE "studentId"=$1', learner) == 0
+        finally:
+            await conn.close()
+    finally:
+        await config.close_db_pool()
+        await redis.aclose()

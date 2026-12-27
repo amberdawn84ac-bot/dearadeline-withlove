@@ -1,10 +1,8 @@
-"""Life activities earn credit for demonstrated concepts, never clock time."""
+"""Everyday learning can suggest concepts without awarding credit."""
 
 from app.api.activities import (
     ActivityReportRequest,
-    CreditedTrack,
-    _build_learning_note,
-    _competency_credit,
+    ActivityReportResponse,
     _map_activity_locally,
 )
 
@@ -19,42 +17,15 @@ def test_activity_time_is_optional():
     assert report.time_minutes is None
 
 
-def test_credit_is_proportional_to_mastered_requirements_not_time():
-    standards = [
-        {"id": "SCI.1", "subject": "Science"},
-        {"id": "SCI.2", "subject": "Science"},
-        {"id": "MATH.1", "subject": "Mathematics"},
-        {"id": "MATH.2", "subject": "Mathematics"},
-        {"id": "MATH.3", "subject": "Mathematics"},
-        {"id": "MATH.4", "subject": "Mathematics"},
-    ]
-    assert _competency_credit([], standards) == 0.0
-    assert _competency_credit(["SCI.1"], standards) == 0.5
-    assert _competency_credit(["SCI.1", "MATH.1"], standards) == 0.75
-
-
-def test_learning_note_centers_bread_science_and_reflection():
-    note = _build_learning_note(
-        "Observed yeast fermentation and adjusted ingredient ratios.",
-        [
-            CreditedTrack(
-                track="CREATION_SCIENCE",
-                subjects=[
-                    "Chemistry: Thermodynamics & Fermentation",
-                    "Math: Ratios & Measurement",
-                ],
-                credit_type="CORE",
-            )
-        ],
-        ["yeast fermentation", "proportional reasoning"],
-        None,
+def test_activity_receipt_defaults_to_unreviewed():
+    receipt = ActivityReportResponse(
+        activity_id="activity-example", course_title="Fermentation",
+        activity_description="I baked bread and observed the dough.", credit_hours=0,
+        credited_tracks=[], sealed=False, adeline_note="Saved for review.",
     )
-
-    assert note.startswith("That demonstrates real learning")
-    assert "Fermentation" in note
-    assert "Ratios & Measurement" in note
-    assert "yeast fermentation" in note
-    assert "minutes" not in note
+    assert receipt.standards_mastered == []
+    assert not receipt.sealed
+    assert receipt.credit_hours == 0
 
 
 def test_bread_maps_without_an_llm_or_duration():

@@ -18,6 +18,7 @@ async function request<T>(path: string, body?: unknown, method?: string): Promis
 export interface EvidenceAttempt {
   id: string; lessonId: string; canonicalSlug: string; canonicalRevision: string;
   kind: string; content: { text?: string; [key: string]: unknown }; parentAttemptId?: string;
+  activity_evidence_urls?: string[];
 }
 export interface CurrentUnit {
   id: string; title: string; unitId: string; experienceId: string | null;

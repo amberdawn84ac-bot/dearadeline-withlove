@@ -1,6 +1,7 @@
 """Curriculum records: explicit progression, append-only evidence and character."""
 
 import json
+import asyncio
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -181,6 +182,12 @@ class AttemptRequest(BaseModel):
 async def submit_evidence(
     student_id: str, body: AttemptRequest, _: str = Depends(verify_student_access)
 ):
+    # Activity reports use a reserved namespace so the generic evidence
+    # endpoint cannot forge the server-owned receipt or attachment target.
+    if (body.canonical_slug == "everyday-learning"
+            or body.submission_key.startswith("activity-report:")
+            or body.lesson_id.startswith("activity-")):
+        raise HTTPException(422, "Use the activity report endpoint for everyday learning.")
     conn = await get_db_conn()
     try:
         async with conn.transaction():
@@ -275,8 +282,23 @@ async def portfolio(student_id: str, _: str = Depends(verify_student_access)):
             '''SELECT e.* FROM "EvidenceEvaluation" e JOIN "EvidenceAttempt" a ON a.id=e."attemptId" WHERE a."studentId"=$1 ORDER BY e."createdAt"''',
             student_id,
         )
+        records = [_record(r) for r in attempts]
+        attachments = await conn.fetch(
+            'SELECT "activityId","fileUrl" FROM "ActivityEvidence" WHERE "studentId"=$1 ORDER BY "createdAt"',
+            student_id,
+        )
+        if attachments:
+            from app.services.storage import get_evidence_url
+            links = await asyncio.gather(*(get_evidence_url(r["fileUrl"]) for r in attachments), return_exceptions=True)
+            urls = {}
+            for row, url in zip(attachments, links):
+                if isinstance(url, str) and url:
+                    urls.setdefault(row["activityId"], []).append(url)
+            for record in records:
+                if record["canonicalSlug"] == "everyday-learning":
+                    record["activity_evidence_urls"] = urls.get(record["lessonId"], [])
         return {
-            "attempts": [_record(r) for r in attempts],
+            "attempts": records,
             "evaluations": [_record(r) for r in evaluations],
             "assessments": [dict(r) | {'review': json.loads(r['review']) if isinstance(r['review'], str) else r['review']} for r in await conn.fetch(
                 'SELECT * FROM "ClassroomAssessment" WHERE "studentId"=$1 ORDER BY "createdAt"', student_id)],

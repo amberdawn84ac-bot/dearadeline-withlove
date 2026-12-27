@@ -1,18 +1,15 @@
 """
 Activities API — /activities/*
 
-Students tell Adeline what they did at home and receive academic credit.
-This is the life_to_credit engine: baking becomes Chemistry, gardening becomes
-Biology, building becomes Engineering, etc.
+Students document real-world learning. Adeline suggests curriculum connections;
+only the existing parent evidence review and course approval may award credit.
 
-No Witness Protocol — these are student-reported real-world activities, not
-lesson content. Adeline trusts the student and records what they did.
-
-POST /activities/report           — submit a home activity, receive credit
-GET  /activities/{student_id}     — list a student's credited activities
+POST /activities/report           — save an activity for review
+GET  /activities/{student_id}     — list saved activities and historical credit
 """
 import asyncio
 import json
+import hashlib
 import logging
 import os
 import uuid
@@ -26,7 +23,6 @@ from pydantic import BaseModel, Field
 from app.config import create_llm, GOOGLE_API_KEY, GEMINI_MODEL
 from app.schemas.api_models import Track
 from app.api.middleware import get_current_user_id, verify_student_access
-from app.connections.journal_store import journal_store
 from app.services.storage import evidence_upload_slot, get_evidence_url, read_upload_limited, upload_mastery_evidence
 from app.services.rate_limit import enforce_rate_limit
 from contextlib import asynccontextmanager
@@ -363,6 +359,8 @@ class ActivityReportResponse(BaseModel):
     concepts_demonstrated: list[str] = Field(default_factory=list)
     standards_mastered:  list[str] = Field(default_factory=list)
     mastery_question:    Optional[str] = None
+    evidence_saved:      bool = False
+    suggested_standard_codes: list[str] = Field(default_factory=list)
 
 
 class ActivityEntry(BaseModel):
@@ -374,6 +372,7 @@ class ActivityEntry(BaseModel):
     credit_type:         str
     activity_date:       str
     sealed_at:           str
+    evidence_saved:      bool = False
     evidence_urls:       list[str] = Field(default_factory=list)
 
 
@@ -382,28 +381,6 @@ class ActivityListResponse(BaseModel):
     activities:    list[ActivityEntry]
     total:         int
     total_credits: float
-
-
-def _build_learning_note(
-    activity_description: str,
-    credited_tracks: list[CreditedTrack],
-    concepts_demonstrated: list[str],
-    mastery_question: Optional[str],
-) -> str:
-    """Lead with demonstrated learning instead of clock time."""
-    learning_subjects = list(dict.fromkeys(
-        subject
-        for credited_track in credited_tracks
-        for subject in credited_track.subjects
-    ))
-    subjects_display = "; ".join(learning_subjects[:4]) or "Independent Study"
-    if concepts_demonstrated:
-        concepts = "; ".join(concepts_demonstrated[:4])
-        return f"That demonstrates real learning in {subjects_display}: {concepts}."
-    return (
-        f"That activity connects to {subjects_display}, but doing it alone does not prove what you understand. "
-        + (mastery_question or "What did you notice, figure out, change, or learn while doing it?")
-    )
 
 
 def _grade_number(grade_level: str) -> int:
@@ -479,86 +456,6 @@ clear evidence of the standard. Return JSON only:
         }
 
 
-def _competency_credit(mastered_codes: list[str], candidate_standards: list[dict]) -> float:
-    """Give each mastered requirement its proportional share of a subject credit."""
-    if not mastered_codes:
-        return 0.0
-    subject_by_code = {
-        str(row.get("id") or row.get("code")): str(row.get("subject") or "General")
-        for row in candidate_standards
-    }
-    counts: dict[str, int] = {}
-    for subject in subject_by_code.values():
-        counts[subject] = counts.get(subject, 0) + 1
-    value = sum(1.0 / max(1, counts.get(subject_by_code.get(code, "General"), 1)) for code in set(mastered_codes))
-    return round(min(value, 1.0), 3)
-
-
-async def _seal_activity_transcript(
-    *,
-    transcript_entry_id: str,
-    student_id: str,
-    activity_id: str,
-    course_title: str,
-    primary_track: str,
-    oas_standards: list[str],
-    activity_description: str,
-    credit_hours: float,
-    credit_type: str,
-    is_homestead_credit: bool,
-    completed_at: date,
-    sealed_at: datetime,
-    percent_score: Optional[float] = None,
-) -> bool:
-    """Write a portfolio/transcript record with asyncpg-native date values."""
-    try:
-        async with _get_conn() as conn:
-            await conn.execute(
-                """
-                INSERT INTO "TranscriptEntry" (
-                    id, "studentId", "lessonId", "courseTitle", track,
-                    "oasStandards", "activityDescription",
-                    "creditHours", "creditType",
-                    "gradeLetter", "percentScore",
-                    "isHomesteadCredit", "agentName", "researcherActivated",
-                    "completedAt", "sealedAt", "xapiStatementId"
-                ) VALUES (
-                    $1, $2, $3, $4, $5::"Track",
-                    $6, $7,
-                    $8, $9::"CreditType",
-                    NULL, $10,
-                    $11, 'RegistrarAgent'::"AgentName", false,
-                    $12::date, $13::timestamptz, NULL
-                )
-                ON CONFLICT ("studentId", "lessonId") DO UPDATE SET
-                    "courseTitle"         = EXCLUDED."courseTitle",
-                    "oasStandards"        = EXCLUDED."oasStandards",
-                    "creditHours"         = EXCLUDED."creditHours",
-                    "creditType"          = EXCLUDED."creditType",
-                    "percentScore"        = EXCLUDED."percentScore",
-                    "activityDescription" = EXCLUDED."activityDescription",
-                    "sealedAt"            = EXCLUDED."sealedAt"
-                """,
-                transcript_entry_id,
-                student_id,
-                activity_id,
-                course_title,
-                primary_track,
-                oas_standards,
-                activity_description,
-                credit_hours,
-                credit_type,
-                percent_score,
-                is_homestead_credit,
-                completed_at,
-                sealed_at,
-            )
-        return True
-    except Exception:
-        logger.exception("[activities] TranscriptEntry write failed; returning learning reflection")
-        return False
-
-
 # ── POST /activities/report ───────────────────────────────────────────────────
 
 @router.post("/report", response_model=ActivityReportResponse)
@@ -566,29 +463,39 @@ async def report_activity(
     body: ActivityReportRequest,
     student_id: str = Depends(get_current_user_id),
 ):
-    """
-    Student tells Adeline what they did. Adeline maps it to academic credit
-    and seals a TranscriptEntry.
-
-    No Witness Protocol — this is student-reported real-world activity.
-    Adeline trusts it and records it.
-    """
+    """Persist an unreviewed report; AI suggestions cannot change academic records."""
+    if body.student_id != student_id:
+        raise HTTPException(403, "Report work for your active account only.")
     await enforce_rate_limit("activity-report", student_id, limit=12)
-    logger.info(
-        f"[/activities/report] student={student_id} "
-        f"grade={body.grade_level} time={body.time_minutes or 'unspecified'}min"
-    )
+    activity_date = body.activity_date or datetime.now(timezone.utc).date()
+    # Exact replays on the same activity date are the same report, even if
+    # the client lost the response or the model returns different suggestions.
+    submission_key = "activity-report:" + hashlib.sha256(
+        json.dumps([activity_date.isoformat(), body.description.strip()], ensure_ascii=False).encode()
+    ).hexdigest()
+    async with _get_conn() as conn:
+        existing = await conn.fetchval(
+            'SELECT content FROM "EvidenceAttempt" WHERE "studentId"=$1 AND "submissionKey"=$2 AND "canonicalSlug"=\'everyday-learning\'',
+            student_id, submission_key,
+        )
+    if existing:
+        return _saved_activity_response(existing)
 
     # ── 1. Map the activity's learning value via Gemini ────────────────────────
-    mapped = await _map_activity_with_gemini(body.description, body.grade_level)
+    try:
+        mapped = await asyncio.wait_for(_map_activity_with_gemini(body.description, body.grade_level), timeout=15)
+        if not isinstance(mapped, dict):
+            raise ValueError("Invalid activity mapping")
+    except Exception:
+        logger.warning("[activities] Activity mapping unavailable; saving reflection", exc_info=True)
+        mapped = _map_activity_locally(body.description, allow_generic=True) or {}
 
-    categories    = mapped.get("categories", [])
-    course_title  = mapped.get("course_title", "Independent Study")
-    activity_desc = mapped.get("activity_description", body.description[:200])
-    primary_track = mapped.get("primary_track", "DISCIPLESHIP")
+    categories    = [c for c in (mapped.get("categories") or []) if isinstance(c, str)] if isinstance(mapped.get("categories"), list) else []
+    course_title  = str(mapped.get("course_title") or "Independent Study")[:200]
+    activity_desc = body.description.strip()
+    primary_track = str(mapped.get("primary_track") or "DISCIPLESHIP")
 
     # Validate primary_track against enum
-    sealed = True
     try:
         Track(primary_track)
     except ValueError:
@@ -641,95 +548,63 @@ async def report_activity(
         if str(row.get("track")) in relevant_tracks
     ]
     candidates = [row for row in relevant_standards if not bool(row.get("mastered"))]
-    evaluation = await _evaluate_concept_mastery(body.description, body.grade_level, candidates)
-    learning_status = evaluation["learning_status"]
-    mastered_codes = evaluation["standard_codes"] if learning_status in {"UNDERSTANDING", "EXTENDING"} else []
-    credit_hours = _competency_credit(mastered_codes, relevant_standards)
-
-    # ── 4. Generate activity ID and date ──────────────────────────────────────
-    activity_id   = f"activity-{uuid.uuid4()}"
-    activity_date = body.activity_date or datetime.now(timezone.utc).date()
-    sealed_at     = datetime.now(timezone.utc)
-
-    # ── 5. Record only demonstrated concepts as mastery and transcript credit ─
-    sealed = False
-    if mastered_codes:
-        matched_standards = [
-            {
-                "standard_id": str(row.get("id")),
-                "text": str(row.get("description") or ""),
-                "grade": int(row.get("grade") or _grade_number(body.grade_level)),
-                "subject": str(row.get("subject") or "General"),
-                "source_type": "everyday_activity",
-            }
-            for row in candidates if str(row.get("id")) in mastered_codes
-        ]
-        try:
-            await curriculum_graph.record_standard_mastery(
-                student_id, primary_track, matched_standards, proficiency=learning_status,
-            )
-            await journal_store.seal(
-                student_id=student_id,
-                lesson_id=activity_id,
-                track=primary_track,
-                completed_blocks=max(1, len(mastered_codes)),
-                sources=[{
-                    "type": "everyday_learning",
-                    "content": body.description,
-                    "concepts": evaluation["concepts_demonstrated"],
-                    "standard_codes": mastered_codes,
-                    "time_minutes": body.time_minutes,  # metadata only
-                }],
-            )
-            sealed = await _seal_activity_transcript(
-                transcript_entry_id=str(uuid.uuid4()),
-                student_id=student_id,
-                activity_id=activity_id,
-                course_title=course_title,
-                primary_track=primary_track,
-                oas_standards=mastered_codes,
-                activity_description=activity_desc,
-                credit_hours=credit_hours,
-                credit_type=dominant_credit_type,
-                is_homestead_credit=dominant_credit_type == "HOMESTEAD",
-                completed_at=activity_date,
-                sealed_at=sealed_at,
-                percent_score=95.0 if learning_status == "EXTENDING" else 85.0,
-            )
-            from app.models.student import invalidate_student_state_cache
-            await invalidate_student_state_cache(student_id)
-            try:
-                from app.api.learning_plan import pop_completed_lesson
-                await pop_completed_lesson(student_id, course_title)
-            except Exception as plan_exc:
-                logger.warning("[activities] learning-plan refresh failed: %s", plan_exc)
-        except Exception as exc:
-            logger.exception("[activities] competency record failed: %s", exc)
-
-    logger.info(
-        "[/activities/report] %s — status=%s standards=%s competency_credit=%s student=%s",
-        course_title, learning_status, mastered_codes, credit_hours, student_id,
+    try:
+        evaluation = await asyncio.wait_for(
+            _evaluate_concept_mastery(body.description, body.grade_level, candidates), timeout=20,
+        )
+    except Exception:
+        logger.warning("[activities] Review suggestions unavailable; saving reflection", exc_info=True)
+        evaluation = {"learning_status": "NOT_YET_DEMONSTRATED", "standard_codes": [],
+                      "mastery_question": "What did you figure out, and how do you know?"}
+    if not isinstance(evaluation, dict):
+        evaluation = {}
+    allowed = {str(row.get("id") or row.get("code")) for row in candidates if row.get("id") or row.get("code")}
+    codes = evaluation.get("standard_codes")
+    suggested = list(dict.fromkeys(str(code) for code in codes if str(code) in allowed))[:5] if isinstance(codes, list) else []
+    question = evaluation.get("mastery_question")
+    if not isinstance(question, str) or not question.strip():
+        question = None
+    if not suggested and not question:
+        question = "What did you figure out, and how do you know?"
+    subjects = "; ".join(dict.fromkeys(subject for item in credited_tracks for subject in item.subjects))
+    note = f"Your work connects to {subjects or 'Independent Study'}. I have saved your report for review."
+    if question:
+        note += " " + question
+    note += " A parent can review your evidence; course credit is decided separately."
+    response = ActivityReportResponse(
+        activity_id=f"activity-{uuid.uuid4()}", course_title=course_title,
+        activity_description=activity_desc, credit_hours=0.0,
+        credited_tracks=credited_tracks, sealed=False, adeline_note=note,
+        evidence_saved=True, suggested_standard_codes=suggested,
+        mastery_question=question,
     )
+    # The raw learner-authored report is the evidence. AI suggestions are
+    # separate metadata, never EvidenceEvaluation, mastery, a grade or credit.
+    content = {"text": activity_desc, "title": course_title, "track": primary_track,
+               "credit_type": dominant_credit_type, "activity_date": activity_date.isoformat(),
+               "time_minutes": body.time_minutes, "suggested_standard_codes": suggested,
+               "activity_response": response.model_dump(mode="json")}
+    async with _get_conn() as conn:
+        stored = await conn.fetchval(
+            """INSERT INTO "EvidenceAttempt"("studentId","canonicalSlug","lessonId",kind,content,"submissionKey")
+               VALUES ($1,'everyday-learning',$2,'real_world_action',$3::jsonb,$4)
+               ON CONFLICT ("studentId","submissionKey") DO NOTHING RETURNING content""",
+            student_id, response.activity_id, json.dumps(content), submission_key,
+        )
+        if stored is None:
+            stored = await conn.fetchval(
+                'SELECT content FROM "EvidenceAttempt" WHERE "studentId"=$1 AND "submissionKey"=$2 AND "canonicalSlug"=\'everyday-learning\'',
+                student_id, submission_key,
+            )
+        if stored is None:
+            raise HTTPException(409, "Report could not be recovered. Please retry.")
+    return _saved_activity_response(stored)
 
-    # ── 7. Build Adeline's response note ──────────────────────────────────────
-    adeline_note = _build_learning_note(
-        activity_desc, credited_tracks, evaluation["concepts_demonstrated"], evaluation.get("mastery_question"),
-    )
 
-    return ActivityReportResponse(
-        activity_id=activity_id,
-        course_title=course_title,
-        activity_description=activity_desc,
-        credit_hours=credit_hours,
-        credited_tracks=credited_tracks,
-        sealed=sealed,
-        adeline_note=adeline_note,
-        evidence_urls=[],
-        learning_status=learning_status,
-        concepts_demonstrated=evaluation["concepts_demonstrated"],
-        standards_mastered=mastered_codes,
-        mastery_question=evaluation.get("mastery_question"),
-    )
+def _saved_activity_response(content) -> ActivityReportResponse:
+    if isinstance(content, str):
+        content = json.loads(content)
+    return ActivityReportResponse.model_validate(content["activity_response"])
 
 
 @router.post("/{activity_id}/evidence")
@@ -739,7 +614,7 @@ async def upload_activity_evidence(
     file: UploadFile = File(...),
     student_id: str = Depends(get_current_user_id),
 ):
-    """Attach authenticated photo/video evidence to a credited life activity."""
+    """Attach authenticated photo/video evidence to a saved or historical activity."""
     allowed = {"image/jpeg", "image/jpg", "image/png", "image/gif", "video/mp4", "video/webm", "video/quicktime"}
     content_type = file.content_type or "application/octet-stream"
     if content_type not in allowed:
@@ -747,7 +622,9 @@ async def upload_activity_evidence(
 
     async with _get_conn() as conn:
         owns_activity = await conn.fetchval(
-            'SELECT EXISTS(SELECT 1 FROM "TranscriptEntry" WHERE "studentId"=$1 AND "lessonId"=$2)',
+            """SELECT EXISTS(SELECT 1 FROM "TranscriptEntry" WHERE "studentId"=$1 AND "lessonId"=$2)
+                OR EXISTS(SELECT 1 FROM "EvidenceAttempt" WHERE "studentId"=$1 AND "lessonId"=$2
+                          AND "canonicalSlug"='everyday-learning' AND kind='real_world_action')""",
             student_id, activity_id,
         )
         if not owns_activity:
@@ -788,22 +665,29 @@ async def list_activities(
     _user_id: str = Depends(verify_student_access),
 ):
     """
-    List all activity-based transcript entries for a student.
-    These are entries where lessonId starts with 'activity-'.
+    List evidence-only reports plus historical activity transcript entries.
     """
     async with _get_conn() as conn:
         rows = await conn.fetch(
             """
-            SELECT id, "lessonId", "courseTitle", track,
-                   "creditHours", "creditType",
-                   "activityDescription",
-                   "completedAt", "sealedAt",
-                   COALESCE((SELECT array_agg(e."fileUrl" ORDER BY e."createdAt")
-                     FROM "ActivityEvidence" e WHERE e."activityId" = "TranscriptEntry"."lessonId"), ARRAY[]::text[]) AS "evidenceUrls"
-            FROM "TranscriptEntry"
-            WHERE "studentId" = $1
-              AND "lessonId" LIKE 'activity-%'
-            ORDER BY "completedAt" DESC
+            SELECT work.*, COALESCE((SELECT array_agg(e."fileUrl" ORDER BY e."createdAt")
+                    FROM "ActivityEvidence" e WHERE e."activityId"=work."lessonId"
+                      AND e."studentId"=$1), ARRAY[]::text[]) AS "evidenceUrls"
+            FROM (
+              SELECT "lessonId", "courseTitle", track::text, "creditHours",
+                     "creditType"::text, "activityDescription", "completedAt", "sealedAt",
+                     FALSE AS evidence_saved
+              FROM "TranscriptEntry"
+              WHERE "studentId"=$1 AND "lessonId" LIKE 'activity-%'
+              UNION ALL
+              SELECT "lessonId", content->>'title', content->>'track', 0::float,
+                     content->>'credit_type', content->>'text',
+                     (content->>'activity_date')::date, NULL, TRUE
+              FROM "EvidenceAttempt"
+              WHERE "studentId"=$1 AND "canonicalSlug"='everyday-learning'
+                AND kind='real_world_action'
+            ) work
+            ORDER BY "completedAt" DESC, "lessonId"
             LIMIT $2
             """,
             student_id, limit,
@@ -824,6 +708,7 @@ async def list_activities(
             credit_type=str(r["creditType"]),
             activity_date=r["completedAt"].isoformat() if r["completedAt"] else "",
             sealed_at=r["sealedAt"].isoformat() if r["sealedAt"] else "",
+            evidence_saved=r["evidence_saved"],
             evidence_urls=[value for value in signed_evidence if isinstance(value, str) and value],
         ))
 
