@@ -4,6 +4,10 @@ import re
 
 from app.curriculum.classroom import Blueprint, Scene
 
+VISUAL_KINDS = {"image", "chart", "table", "layer_stack", "number_line", "fraction_area", "process", "timeline"}
+VISUAL_MODELS = {"proportional", "rectangle_area", "mixture_fraction", "water_heating",
+                 "mass_balance", "diagram", "molecule_builder", "air_volume", "graph_compare", "matter_properties"}
+
 
 def normalized(text: str) -> str:
     return " ".join(re.findall(r"\w+", text.casefold()))
@@ -22,7 +26,7 @@ def portfolio_requested(context: dict) -> bool:
 
 
 def validate_teaching_plan(blueprint: Blueprint, capabilities: dict, *, require_rubrics=False,
-                           require_portfolio=False) -> None:
+                           require_portfolio=False, require_visual_plan=False, track=None) -> None:
     if blueprint.teaching_design is None:
         raise ValueError("Give the lesson an explicit teaching design.")
     if require_rubrics and (
@@ -66,6 +70,19 @@ def validate_teaching_plan(blueprint: Blueprint, capabilities: dict, *, require_
         errors.append(
             "A workshop needs an interactive investigation or a hands-on project before the check."
         )
+    if require_visual_plan:
+        explanations = [brief for brief in instruction if brief.purpose == "explain"]
+        for brief in explanations:
+            if not brief.visual_kind or len(normalized(brief.visual_reason or "")) < 15:
+                errors.append(f"{brief.id}: choose a teaching representation and name the concept it makes visible.")
+            if brief.visual_kind == "native_activity" and (
+                brief.type != "interactive" or brief.mechanism not in VISUAL_MODELS
+            ):
+                errors.append(f"{brief.id}: native_activity requires a supported visual model or diagram.")
+        if track in {"APPLIED_MATHEMATICS", "CREATION_SCIENCE"} and not any(
+            brief.visual_kind in VISUAL_KINDS | {"native_activity"} for brief in explanations
+        ):
+            errors.append("Math and science instruction needs at least one actual visual explanation or visual model.")
     if errors:
         raise ValueError("\n".join(errors))
 
@@ -98,10 +115,22 @@ def validate_teaching_scene(
     if brief["purpose"] == "explain":
         example = normalized(scene.worked_example or "")
         visual_teaches = any(
-            element.type in {"image", "chart", "table", "layer_stack"}
+            element.type in VISUAL_KINDS
             for element in elements
         )
-        if not visual_teaches and (not example or example in body or example == task):
+        planned = brief.get("visual_kind")
+        if planned in VISUAL_KINDS and not any(element.type == planned for element in elements):
+            raise ValueError(f"Render the planned {planned} representation; prose or an unrelated visual is not a substitute.")
+        if planned == "timeline" and not cited:
+            raise ValueError("Use a supplied cited source for the timeline's dates.")
+        if planned == "native_activity" and (
+            not scene.interaction and not scene.simulation
+            or brief.get("mechanism") not in VISUAL_MODELS
+        ):
+            raise ValueError("Render the planned visual model or diagram.")
+        if planned == "worked_example" and (not example or example in body or example == task):
+            raise ValueError("Render a distinct worked example as planned.")
+        if not visual_teaches and planned != "native_activity" and (not example or example in body or example == task):
             raise ValueError(
                 "Teach the idea with a visual explanation or a distinct, worked-through example."
             )

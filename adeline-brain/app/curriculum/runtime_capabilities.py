@@ -12,7 +12,7 @@ from typing import get_args
 from app.curriculum.classroom import Scene, Simulation, Speech
 from app.curriculum.interactive_models import Interaction
 
-CAPABILITY_REVISION = "native-teaching-v2"
+CAPABILITY_REVISION = "native-teaching-v3"
 
 _MECHANISMS = {
     "proportional": ("simulation", "Two nonnegative inputs; output is x*y."),
@@ -80,7 +80,17 @@ def authoring_capabilities() -> dict:
             for name, (field, behavior) in _MECHANISMS.items()
         ],
         "delivery": {
-            "slide": "Responsive prose and key points, plus an optional responsive visual reading view. No fixed visual canvas or arbitrary HTML.",
+            "slide": "Responsive prose and key points with a visual-first reading view when a representation is present. No fixed visual canvas or arbitrary HTML.",
+            "representations": {
+                "chart": "Signed bars with exact values, full labels, zero baseline and caption units.",
+                "table": "Labelled rows and columns with numeric or source comparisons.",
+                "layer_stack": "Ordered spatial cross-section layers.",
+                "number_line": "2–8 named strictly increasing numeric positions, proportionally located; learner can select a marked position.",
+                "fraction_area": "Equal-area strip, numerator and denominator 0–12 (denominator >= 1).",
+                "process": "2–6 named ordered stages with directional connectors.",
+                "timeline": "2–8 chronological source-cited events using integer BCE/CE years; spacing not to scale.",
+                "image": "Supplied cited image and meaningful alternative text only.",
+            },
             "project": "Materials, ordered steps and saved text work; no file/audio upload is provided by this player.",
             "quiz": "One single-choice question per scene, with server-side answer and explanation.",
             "sources": "Attached text, source links and images; do not promise an attachment unless actually provided.",

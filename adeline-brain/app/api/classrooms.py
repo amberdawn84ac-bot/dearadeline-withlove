@@ -29,6 +29,7 @@ from app.connections.student_experience_store import student_experience_store
 from app.curriculum.classroom import (
     CLASSROOM_AUTHORING_REVISION,
     RUBRIC_CONTRACT_REVISION,
+    VISUAL_CONTRACT_REVISION,
     CLASSROOM_VERSION,
     PLAN_POLICY,
     SCENE_POLICY,
@@ -53,6 +54,7 @@ from app.curriculum.estuary_classroom import (
     ESTUARY_TITLE,
     estuary_classroom,
 )
+from app.curriculum.fraction_classroom import FRACTION_ITEM, FRACTION_TITLE, FRACTION_TARGET, fraction_classroom
 from app.curriculum.interactive_models import ActivityWork, checked_work
 from app.curriculum.learner_context import (
     LearnerContext,
@@ -177,6 +179,8 @@ def validate_draft(schema, content, context):
                 draft, context["runtime_capabilities"],
                 require_rubrics=context.get("rubric_contract") == RUBRIC_CONTRACT_REVISION,
                 require_portfolio=portfolio_requested(context),
+                require_visual_plan=context.get("visual_contract") == VISUAL_CONTRACT_REVISION,
+                track=context["track"],
             )
     if schema is QualityReview:
         checked_review_ids(
@@ -610,7 +614,8 @@ def authoring_contract(schema, context):
             native = deepcopy(original)
             native["properties"]["type"] = {
                 "type": "string",
-                "enum": ["text", "shape", "line", "table", "formula", "chart", "layer_stack"],
+                "enum": ["text", "shape", "line", "table", "formula", "chart", "layer_stack",
+                         "number_line", "fraction_area", "process", "timeline"],
             }
             native["properties"]["url"] = {"type": "null"}
             definitions["VisualElement"] = native
@@ -627,6 +632,10 @@ def authoring_contract(schema, context):
                         {"$ref": "#/$defs/SourcedVisualElement"},
                     ],
                 }
+            if brief.get("visual_kind") in {
+                "image", "chart", "table", "layer_stack", "number_line", "fraction_area", "process", "timeline"
+            }:
+                properties["visual"] = {"$ref": "#/$defs/Visual"}
             if brief.get("purpose") == "explain":
                 # Explicit worked examples prevent thin exposition and provide
                 # an accessible option even when a supplied image cannot load.
@@ -1245,13 +1254,16 @@ async def prepare_classroom(
     record = await student_experience_store.get(student_id, plan_key(plan_item_id))
     doc = document_from(record)
     is_estuary = plan_item_id == ESTUARY_ITEM
-    if is_estuary:
+    is_fraction = plan_item_id == FRACTION_ITEM
+    is_reference = is_estuary or is_fraction
+    if is_reference:
         if doc:
             return public_state(record)
         body = ClassroomRequest(
-            topic=ESTUARY_TITLE,
-            track=Track.CREATION_SCIENCE,
-            level="family",
+            topic=ESTUARY_TITLE if is_estuary else FRACTION_TITLE,
+            track=Track.CREATION_SCIENCE if is_estuary else Track.APPLIED_MATHEMATICS,
+            level="family" if is_estuary else "3",
+            targets=[] if is_estuary else [FRACTION_TARGET],
         )
     if plan_item_id.startswith("library-") and body.action == "plan" and not doc:
         from app.services.curriculum_library import library_item_id, library_target
@@ -1306,12 +1318,12 @@ async def prepare_classroom(
         ):
             raise HTTPException(409, "Use a new exploration id for a different topic.")
         return public_state(record)
-    slug = ESTUARY_ITEM if is_estuary else classroom_slug(body, student_id)
+    slug = plan_item_id if is_reference else classroom_slug(body, student_id)
     claim = await student_experience_store.claim(
         student_id, plan_key(plan_item_id), slug
     )
     if not claim.claimed:
-        if is_estuary and document_from(claim.record):
+        if is_reference and document_from(claim.record):
             return public_state(claim.record)
         raise HTTPException(
             409, "This exploration is being planned. Try opening it shortly."
@@ -1325,14 +1337,14 @@ async def prepare_classroom(
         from app.services.learning_loop import known_skills
 
         curriculum_targets = await known_skills(planning_conn, body.targets)
-        canonical = await canonical_store.get(slug) if not is_estuary else None
+        canonical = await canonical_store.get(slug) if not is_reference else None
         canonical_metadata = ((canonical or {}).get("blocks") or [{}])[0].get(
             "metadata"
         ) or {}
         shared = canonical_metadata.get("classroom")
-        if shared or is_estuary:
+        if shared or is_reference:
             classroom = (
-                estuary_classroom() if is_estuary else Classroom.model_validate(shared)
+                estuary_classroom() if is_estuary else fraction_classroom() if is_fraction else Classroom.model_validate(shared)
             )
             doc = {
                 **classroom.model_dump(),
@@ -1344,7 +1356,7 @@ async def prepare_classroom(
                 "responses": {},
                 "source_context": [ESTUARY_SOURCE]
                 if is_estuary
-                else canonical_metadata.get("source_context", []),
+                else [] if is_fraction else canonical_metadata.get("source_context", []),
                 "curriculum_targets": curriculum_targets,
             }
         else:
@@ -1381,6 +1393,7 @@ async def prepare_classroom(
                         "runtime_capabilities": authoring_capabilities(),
                         "authoring_revision": CLASSROOM_AUTHORING_REVISION,
                         "rubric_contract": RUBRIC_CONTRACT_REVISION,
+                        "visual_contract": VISUAL_CONTRACT_REVISION,
                     },
                 )
             )
@@ -1394,6 +1407,7 @@ async def prepare_classroom(
                 "format_version": CLASSROOM_VERSION,
                 "authoring_revision": CLASSROOM_AUTHORING_REVISION,
                 "rubric_contract": RUBRIC_CONTRACT_REVISION,
+                "visual_contract": VISUAL_CONTRACT_REVISION,
                 "phase": "planned",
                 "blueprint": blueprint.model_dump(),
                 "scenes": [],

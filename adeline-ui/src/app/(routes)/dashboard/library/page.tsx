@@ -107,6 +107,7 @@ export function CurriculumLibrary({studentId}:{studentId?:string}) {
       <p className="mt-3 max-w-2xl leading-7">Browse subjects, chapters and learning objectives. Open a saved exploration or plan a new one when you find something you want to learn.</p>
       {data&&<p className="mt-3 text-sm text-[#e9d7a8]">{data.catalog_count.toLocaleString()} available curriculum objectives and concepts</p>}
       <Link href="/dashboard/explore" className="mt-3 inline-block min-h-11 py-2 text-sm font-semibold underline underline-offset-4">My explorations & family units</Link>
+      {studentId&&<Link href="/dashboard/lesson/reference-visual-fractions" className="ml-0 mt-3 inline-flex min-h-11 items-center rounded-lg bg-[#d8b976] px-4 py-2 text-sm font-semibold text-[#183d32] sm:ml-4">Try a visual fractions lesson</Link>}
     </header>
     <section aria-label="Find curriculum" className="mt-5 grid min-w-0 gap-3 rounded-2xl border border-[#dfd4bd] bg-[#fffdf7] p-4 sm:grid-cols-[minmax(0,1fr)_12rem]">
       <label className="grid min-w-0 gap-1 text-sm font-semibold">Search subjects and topics
