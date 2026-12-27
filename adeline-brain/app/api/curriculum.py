@@ -4,10 +4,10 @@ import json
 import asyncio
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
-from app.api.middleware import verify_household_access, verify_student_access
+from app.api.middleware import get_current_user_id, verify_household_access, verify_student_access
 from app.config import get_db_conn
 from app.connections.family_unit_store import family_unit_store
 from app.schemas.api_models import Track
@@ -399,5 +399,70 @@ async def family_timeline(household_id: str, _: str = Depends(verify_household_a
             household_id,
         )
         return [_record(row) for row in rows]
+    finally:
+        await conn.close()
+
+
+
+async def _library_page(grade, q, track, chapter, page, student_id=None):
+    from app.services.curriculum_library import TRACK_NAMES, annotate_progress, catalog_page, catalog_rows
+
+    if track and track not in TRACK_NAMES:
+        raise HTTPException(422, "Choose an existing curriculum track.")
+    conn = await get_db_conn()
+    try:
+        result = catalog_page(await catalog_rows(conn), grade, q, track, chapter, page, 24)
+        if student_id is not None:
+            await annotate_progress(conn, student_id, result["items"])
+        return result
+    finally:
+        await conn.close()
+
+
+@router.get("/library")
+async def browse_library(
+    response: Response, grade: int | None = Query(None, ge=-1, le=12),
+    q: str = Query("", max_length=120), track: str = Query("", max_length=80),
+    chapter: str = Query("", max_length=200), page: int = Query(1, ge=1, le=10000),
+    _: str = Depends(get_current_user_id),
+):
+    """Authenticated general catalog: never includes learner work or progress."""
+    response.headers["Cache-Control"] = "private, no-store"
+    return await _library_page(grade, q, track, chapter, page)
+
+
+@router.get("/students/{student_id}/library")
+async def browse_learner_library(
+    student_id: str, response: Response, grade: int | None = Query(None, ge=-1, le=12),
+    q: str = Query("", max_length=120), track: str = Query("", max_length=80),
+    chapter: str = Query("", max_length=200), page: int = Query(1, ge=1, le=10000),
+    _: str = Depends(verify_student_access),
+):
+    """Same shared catalog plus authorized learner-specific progress."""
+    response.headers["Cache-Control"] = "private, no-store"
+    return await _library_page(grade, q, track, chapter, page, student_id)
+
+
+@router.get("/students/{student_id}/library/target")
+async def open_library_target(
+    student_id: str, response: Response, target: str = Query(min_length=1, max_length=200),
+    _: str = Depends(verify_student_access),
+):
+    """Resolve an actual catalog identity without invoking an authoring provider."""
+    from app.services.curriculum_library import library_target
+
+    response.headers["Cache-Control"] = "private, no-store"
+    conn = await get_db_conn()
+    try:
+        entry = await library_target(conn, target)
+        if entry is None:
+            raise HTTPException(404, "This curriculum objective is not available in the library.")
+        grade = entry["grade"]
+        if grade is None:
+            level = str(await conn.fetchval('SELECT "gradeLevel" FROM "User" WHERE id=$1', student_id) or "")
+        else:
+            level = "Pre-K" if grade == -1 else "K" if grade == 0 else str(grade)
+        return {"item_id": entry["item_id"], "request": {"topic": entry["title"], "track": entry["track"],
+                "level": level, "targets": [entry["id"]], "materials": "", "action": "plan"}}
     finally:
         await conn.close()

@@ -13,6 +13,7 @@ import styles from './sites-dashboard.module.css';
 const NAV_ITEMS = [
   ['☀', 'Today', '/dashboard'],
   ['▥', 'Explore', '/dashboard/explore'],
+  ['☷', 'Curriculum Library', '/dashboard/library'],
   ['☕', 'Family Room', '/dashboard/family'],
   ['⚒', 'Project Workshop', '/dashboard/projects'],
   ['▧', 'Portfolio', '/dashboard/portfolio'],
