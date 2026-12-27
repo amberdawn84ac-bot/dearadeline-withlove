@@ -23,6 +23,7 @@ export default function ClassroomsPage() {
   if (parent) return <div className="mx-auto max-w-5xl space-y-6 text-[#183d32]">
     <header className="flex flex-wrap items-center justify-between gap-4">
       <h1 className="text-4xl font-bold">Explore as a family</h1>
+      <Link href="/dashboard/library" className="inline-flex min-h-11 items-center rounded-xl bg-[#183d32] px-4 text-sm font-semibold text-white">Browse curriculum</Link>
       <Link href="/dashboard/parent/resources" className="inline-flex min-h-11 items-center rounded-xl border border-[#b8c9b9] bg-[#fffdf7] px-4 text-sm font-semibold">Browse the Resource Vault</Link>
     </header>
     <ParentUnits key={parent.id} expanded />
@@ -32,6 +33,7 @@ export default function ClassroomsPage() {
   return <main className="mx-auto max-w-5xl space-y-7 text-[#183d32]">
     <header className="rounded-3xl bg-[#183d32] p-8 text-[#fff9ec]">
       <h1 className="text-4xl">Your explorations</h1>
+      <Link href="/dashboard/library" className="mt-6 inline-block rounded-xl border border-[#d8b976] px-5 py-3 font-semibold">Browse curriculum</Link>
       {newId && <Link href={`/dashboard/lesson/${newId}`} className="mt-6 inline-block rounded-xl bg-[#d8b976] px-5 py-3 font-semibold text-[#183d32]">Start exploring</Link>}
       <Link href={`/dashboard/lesson/${ESTUARY_ITEM}`} className="mt-6 inline-block px-5 py-3 font-semibold underline underline-offset-4">Open the marine biology family lab</Link>
     </header>

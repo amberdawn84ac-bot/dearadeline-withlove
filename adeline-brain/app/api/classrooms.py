@@ -1253,6 +1253,21 @@ async def prepare_classroom(
             track=Track.CREATION_SCIENCE,
             level="family",
         )
+    if plan_item_id.startswith("library-") and body.action == "plan" and not doc:
+        from app.services.curriculum_library import library_item_id, library_target
+
+        if len(body.targets) != 1 or library_item_id(body.targets[0]) != plan_item_id:
+            raise HTTPException(422, "Choose a curriculum objective from the library.")
+        conn = await get_db_conn()
+        try:
+            target = await library_target(conn, body.targets[0])
+        finally:
+            await conn.close()
+        if not target:
+            raise HTTPException(404, "This curriculum objective is no longer available.")
+        # A linked book page may adapt level and materials, but cannot silently
+        # turn a different topic or track into the selected curriculum objective.
+        body = body.model_copy(update={"topic": target["title"], "track": Track(target["track"])})
     if body.action == "build":
         if not doc:
             raise HTTPException(409, "Plan this exploration first.")

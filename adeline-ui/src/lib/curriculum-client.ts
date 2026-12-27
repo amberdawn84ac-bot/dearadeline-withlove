@@ -50,3 +50,31 @@ export const evaluateEvidence = async (student:string,attempt:string,skillId:str
 export interface TimelineCard {id:string;dateStart:string;dateEnd?:string;claim:string;studentName:string;uncertainty:string;sources:Array<{url?:string}>;omittedPerspectives:string[]}
 export const getFamilyTimeline = (household:string) => request<TimelineCard[]>(`/households/${encodeURIComponent(household)}/timeline`);
 export const saveTimelineCard = (student:string,attempt:EvidenceAttempt,card:{date_start:string;date_end?:string;claim:string;sources:Array<{url:string}>;omitted_perspectives:string[];uncertainty:string}) => request(`/students/${encodeURIComponent(student)}/evidence`, {canonical_slug:attempt.canonicalSlug,canonical_revision:attempt.canonicalRevision,lesson_id:attempt.lessonId,parent_attempt_id:attempt.id,kind:'timeline',content:card,submission_key:crypto.randomUUID()});
+
+
+
+export type LibraryEntry = {
+  id: string; title: string; description: string; kind: 'standard' | 'concept';
+  track: import('./classroom-client').ClassroomTrack; subject: string; chapter: string;
+  grade: number | null; grade_label: string; review_status: string;
+  source_title: string; source_url: string; source_version: string; item_id: string;
+  progress?: string; missing_foundations?: number;
+  saved_lesson?: {item_id: string; phase: 'ready' | 'planned' | 'building' | 'failed'} | null;
+};
+export type LibraryTrack = {id:string;title:string;count:number;chapters:{title:string;count:number}[]};
+export type LibraryPage = {tracks:LibraryTrack[];catalog_count:number;match_count:number;page:number;page_size:number;items:LibraryEntry[]};
+export type LibraryFilters = {grade:string;q:string;track:string;chapter:string;page:number};
+export function browseCurriculumLibrary(filters:LibraryFilters, student?:string) {
+  const query = new URLSearchParams();
+  if (filters.grade !== '') query.set('grade', filters.grade);
+  if (filters.q.trim()) query.set('q', filters.q.trim());
+  if (filters.track) query.set('track', filters.track);
+  if (filters.chapter) query.set('chapter', filters.chapter);
+  query.set('page', String(filters.page));
+  const path = student ? `/students/${encodeURIComponent(student)}/library` : '/library';
+  return request<LibraryPage>(path + '?' + query.toString());
+}
+export const resolveLibraryTarget = (student:string,target:string) =>
+  request<{item_id:string;request:import('./classroom-client').ClassroomRequest}>(
+    `/students/${encodeURIComponent(student)}/library/target?target=${encodeURIComponent(target)}`
+  );

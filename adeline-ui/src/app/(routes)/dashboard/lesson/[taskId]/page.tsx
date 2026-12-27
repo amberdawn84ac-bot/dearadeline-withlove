@@ -9,6 +9,7 @@ import LearnerPreferences from '@/components/classroom/LearnerPreferences';
 import { getSavedTodayPlan, getLearningPlan } from '@/lib/brain-client';
 import { ClassroomRequestError, ESTUARY_ITEM, ESTUARY_TITLE, getClassroom, prepareClassroom, TRACKS, ClassroomRequest, ClassroomState, ClassroomTrack } from '@/lib/classroom-client';
 import { useStudent } from '@/lib/useStudent';
+import { resolveLibraryTarget } from '@/lib/curriculum-client';
 import { selectPlannedTask } from './select-planned-task';
 
 export function CanonicalExperiencePage({ view: _view = 'lesson' }: { view?: 'lesson' | 'space' }) {
@@ -31,6 +32,7 @@ function StudentExperience({ student, itemId }: { student: NonNullable<ReturnTyp
   const [clock, setClock] = useState(() => Date.now());
   const waitingToRetry = retryTime > clock;
   const isEstuary = itemId === ESTUARY_ITEM;
+  const isLibrary = itemId.startsWith('library-');
   useEffect(() => {
     if (!waitingToRetry) return;
     const timer = setTimeout(() => setClock(Date.now()), Math.max(0, retryTime - Date.now()) + 50);
@@ -47,6 +49,15 @@ function StudentExperience({ student, itemId }: { student: NonNullable<ReturnTyp
         if (saved) { setState(saved); if (saved.request) setRequest(saved.request); return; }
         if (isEstuary) {
           setRequest({ topic: ESTUARY_TITLE, track: 'CREATION_SCIENCE', level: 'family', targets: [], materials: '', action: 'plan' });
+          return;
+        }
+        if (isLibrary) {
+          const target = new URLSearchParams(window.location.search).get('target');
+          if (!target) throw new Error('Open an objective from the curriculum library.');
+          const selected = await resolveLibraryTarget(student.id, target);
+          if (!active) return;
+          if (selected.item_id !== itemId) throw new Error('This curriculum link does not match the selected objective.');
+          setRequest(selected.request);
           return;
         }
         setRequest(current => ({ ...current, level: student.gradeLevel ?? '' }));
@@ -66,7 +77,7 @@ function StudentExperience({ student, itemId }: { student: NonNullable<ReturnTyp
       finally { if (active) setOpening(false); }
     })();
     return () => { active = false; };
-  }, [student?.id, student?.gradeLevel, itemId, isEstuary]);
+  }, [student?.id, student?.gradeLevel, itemId, isEstuary, isLibrary]);
   useEffect(() => {
     if (state?.phase !== 'building' || !student?.id) return;
     let active = true;
@@ -110,24 +121,25 @@ function StudentExperience({ student, itemId }: { student: NonNullable<ReturnTyp
     <Link className="ml-5 inline-block min-h-11 underline" href="/dashboard">Today</Link>
   </section>;
   return <div className="min-w-0 max-w-full [overflow-wrap:anywhere] pb-12 text-[#183d32]">
-    <Link href="/dashboard" className="mb-6 inline-block font-semibold">← Today</Link>
+    <Link href={isLibrary ? '/dashboard/library' : '/dashboard'} className="mb-6 inline-block font-semibold">{isLibrary ? '← Curriculum Library' : '← Today'}</Link>
     {resume&&/^[a-zA-Z0-9_-]+$/.test(resume)&&<Link className="ml-5 underline" href={'/dashboard/lesson/'+encodeURIComponent(resume)}>Return to original lesson</Link>}
     {back && /^new-[a-zA-Z0-9-]+$/.test(back)&&<Link className="ml-5 underline" href={'/dashboard/lesson/'+back}>Back to unit</Link>}
     {error && <p role="alert" className="mb-5 rounded-xl bg-red-50 p-4 text-red-800">{error}</p>}
     {waitingToRetry && <p role="status" className="mb-5">You can try again after {new Date(retryTime).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.</p>}
     {state?.phase === 'ready' && state.classroom ? <ClassroomPlayer key={`${student.id}:${itemId}`} state={state} studentId={student.id} itemId={itemId} grade={student.gradeLevel ?? '8'} /> : <section className="mx-auto max-w-3xl rounded-3xl border border-[#d9cfbc] bg-[#fffdf7] min-w-0 w-full p-4 sm:p-7 md:p-10">
-      <p className="text-xs uppercase tracking-[.2em]">Dear Adeline</p><h1 className="mt-3 text-4xl">{isEstuary ? ESTUARY_TITLE : 'What do you want to explore or learn about?'}</h1>
+      <p className="text-xs uppercase tracking-[.2em]">Dear Adeline</p><h1 className="mt-3 text-4xl">{isEstuary ? ESTUARY_TITLE : isLibrary ? request.topic || 'Curriculum lesson' : 'What do you want to explore or learn about?'}</h1>
       {!state && isEstuary && <div className="mt-7 space-y-4">
         <p>Investigate why water can settle into layers, then use what you find to plan an estuary field measurement.</p>
         <button disabled={busy || waitingToRetry} onClick={() => void act('plan')} className="min-h-12 rounded-xl bg-[#183d32] px-5 py-3 font-semibold text-white disabled:opacity-50">{busy ? 'Opening…' : 'Open the family lab'}</button>
       </div>}
-      {!state && !isEstuary && <form onSubmit={e => { e.preventDefault(); if(custom)void mapUnit();else void act('plan'); }} className="mt-7 grid grid-cols-[minmax(0,1fr)] [&_input]:min-w-0 [&_select]:min-w-0 [&_textarea]:min-w-0 gap-5">
-        <label className="grid gap-2 font-semibold">What are we exploring?<input required minLength={3} maxLength={500} value={request.topic} onChange={e => setRequest(r => ({ ...r, topic: e.target.value }))} className="rounded-xl border border-[#c9bfa9] bg-white p-4 font-normal" placeholder="A question, a phenomenon, a skill, a career…" /></label>
-        <label className="grid gap-2 font-semibold">Starting track<select value={request.track} onChange={e => setRequest(r => ({ ...r, track: e.target.value as ClassroomTrack }))} className="rounded-xl border border-[#c9bfa9] bg-white p-4 font-normal">{Object.entries(TRACKS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+      {!state && isLibrary && !request.targets.length && <p role="alert">Return to the Curriculum Library to choose an available topic.</p>}
+      {!state && !isEstuary && (!isLibrary || request.targets.length > 0) && <form onSubmit={e => { e.preventDefault(); if(custom)void mapUnit();else void act('plan'); }} className="mt-7 grid grid-cols-[minmax(0,1fr)] [&_input]:min-w-0 [&_select]:min-w-0 [&_textarea]:min-w-0 gap-5">
+        <label className="grid gap-2 font-semibold">What are we exploring?<input required readOnly={isLibrary} minLength={3} maxLength={500} value={request.topic} onChange={e => setRequest(r => ({ ...r, topic: e.target.value }))} className="rounded-xl border border-[#c9bfa9] bg-white p-4 font-normal" placeholder="A question, a phenomenon, a skill, a career…" /></label>
+        <label className="grid gap-2 font-semibold">Starting track<select disabled={isLibrary} value={request.track} onChange={e => setRequest(r => ({ ...r, track: e.target.value as ClassroomTrack }))} className="rounded-xl border border-[#c9bfa9] bg-white p-4 font-normal">{Object.entries(TRACKS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
         <label className="grid gap-2 font-semibold">Learners (for example, grades 1, 6, 11)<input value={request.level} maxLength={100} onChange={e => setRequest(r => ({ ...r, level: e.target.value, learner_context: undefined }))} className="rounded-xl border border-[#c9bfa9] bg-white p-4 font-normal" /></label>
         <LearnerPreferences value={request.learner_context ?? undefined} onChange={context => setRequest(current => ({ ...current, learner_context: context }))} />
         <label className="grid gap-2 font-semibold">Materials we have<textarea rows={3} maxLength={2000} value={request.materials} onChange={e => setRequest(r => ({ ...r, materials: e.target.value }))} className="rounded-xl border border-[#c9bfa9] bg-white p-4 font-normal" placeholder="Optional: kitchen supplies, microscope, outdoor space…" /></label>
-        <button disabled={busy || waitingToRetry} className="min-h-12 rounded-xl bg-[#183d32] p-4 font-semibold text-white disabled:opacity-50">{busy ? 'Adeline is planning…' : custom?'Map the full unit':'Plan our exploration'}</button>
+        <button disabled={busy || waitingToRetry} className="min-h-12 rounded-xl bg-[#183d32] p-4 font-semibold text-white disabled:opacity-50">{busy ? 'Adeline is planning…' : custom?'Map the full unit':isLibrary?'Plan this lesson':'Plan our exploration'}</button>
         {custom&&<button type="button" className="underline min-h-11" disabled={busy||waitingToRetry||request.topic.trim().length<3} onClick={()=>void act('plan')}>Plan just one lesson</button>}
       </form>}
       {state?.plan && <div className="mt-7 space-y-5"><h2 className="text-2xl">{state.plan.title}</h2><p className="text-lg">{state.plan.essential_question}</p><p>{state.plan.understanding}</p><ol className="list-decimal space-y-3 pl-5">{state.plan.scenes?.map(scene => <li key={scene.id}><b>{scene.title}</b><p className="mt-1 text-sm leading-6">{scene.objective}</p></li>)}</ol><p><b>What they’ll show:</b> {state.plan.demonstration}</p></div>}

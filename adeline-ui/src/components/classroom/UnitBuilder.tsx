@@ -267,6 +267,15 @@ export function ParentUnits({expanded=false}:{expanded?:boolean}={}){
   const [shelfError,setShelfError]=useState('');
   const [loadingShelf,setLoadingShelf]=useState(expanded);
   useEffect(()=>{
+    if(!expanded)return;
+    const query=new URLSearchParams(window.location.search);
+    if(query.get('from_library')!=='1')return;
+    const title=query.get('topic');
+    const selected=query.get('track');
+    if(title)edit(previous=>previous || title.slice(0,500));
+    if(selected&&selected in TRACKS)pick(selected as ClassroomTrack);
+  },[expanded]);
+  useEffect(()=>{
     if(!reload)return;
     let current=true;
     setLoadingShelf(true);

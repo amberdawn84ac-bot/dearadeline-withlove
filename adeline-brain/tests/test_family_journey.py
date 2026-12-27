@@ -1955,3 +1955,89 @@ async def test_everyday_activity_and_opportunity_evidence_require_parent_review(
     finally:
         await config.close_db_pool()
         await redis.aclose()
+
+
+@pytest.mark.asyncio
+async def test_curriculum_library_is_read_only_and_learner_scoped(monkeypatch):
+    from app.services.curriculum_library import library_item_id
+    redis = disposable_redis()
+    monkeypatch.setattr(rate_limit, "redis_client", redis)
+    monkeypatch.setattr(redis_client, "redis_client", redis)
+    suffix = uuid4().hex
+    parent, learner, sibling, outsider = [f"library-{role}-{suffix}" for role in ("parent", "child", "sibling", "other")]
+    skill, historical = f"SCI.LIBRARY.{suffix}", f"SCI.ARCHIVE.{suffix}"
+    try:
+        conn = await config.get_db_conn()
+        try:
+            for user_id, role, owner in ((parent, "PARENT", None), (learner, "STUDENT", parent),
+                                         (sibling, "STUDENT", parent), (outsider, "PARENT", None)):
+                await conn.execute(
+                    'INSERT INTO "User"(id,name,email,role,"parentId","gradeLevel") VALUES ($1,$1,$2,$3,$4,$5)',
+                    user_id, f"{user_id}@example.test", role, owner, "5" if role == "STUDENT" else None,
+                )
+            for identifier, status in ((skill, "VERIFIED_IDENTITY"), (historical, "LEGACY")):
+                await conn.execute(
+                    """INSERT INTO "OASStandard"(code,subject,grade,"gradeBand",strand,description,track,
+                        "progressionLane","progressionReviewStatus","progressionIsTerminal",
+                        "progressionSourceTitle","progressionSourceUrl","progressionSourceVersion")
+                        VALUES ($1,'Science',5,'3-5','PS3',$2,'CREATION_SCIENCE',
+                        'science:5:PS3',$3,true,'Synthetic curriculum source','https://example.test/standards','2020')""",
+                    identifier, "Explain energy transfer " + suffix, status,
+                )
+        finally:
+            await conn.close()
+
+        def device(who=None):
+            return AsyncClient(transport=ASGITransport(app=production_app), base_url="http://test",
+                headers={"Authorization": f"Bearer {token(who)}"} if who else {})
+
+        catalog = "/curriculum/library"
+        scoped = f"/curriculum/students/{learner}/library"
+        async with device() as anon:
+            assert (await anon.get(catalog)).status_code == 401
+        async with device(parent) as owner:
+            result = await owner.get(catalog, params={"q": suffix})
+            assert result.headers["cache-control"] == "private, no-store"
+            public = checked(result)
+            assert len(public["tracks"]) == 10 and public["match_count"] == 1
+            entry = public["items"][0]
+            assert entry["id"] == skill and entry["item_id"] == library_item_id(skill)
+            assert "progress" not in entry and "saved_lesson" not in entry
+            private = checked(await owner.get(scoped, params={"q": suffix, "grade": 5}))
+            assert private["items"][0]["progress"] == "not_started"
+            assert private["items"][0]["saved_lesson"] is None
+            assert checked(await owner.get(scoped, params={"q": suffix, "grade": 4}))["items"] == []
+            resolved = checked(await owner.get(scoped + "/target", params={"target": skill}))
+            assert resolved["request"]["targets"] == [skill] and resolved["request"]["level"] == "5"
+            assert resolved["item_id"] == entry["item_id"]
+            assert (await owner.get(scoped + "/target", params={"target": historical})).status_code == 404
+        async with device(learner) as child:
+            assert checked(await child.get(scoped, params={"q": suffix}))["items"][0]["id"] == skill
+            forged = dict(resolved["request"], targets=[historical])
+            assert (await child.post(f"/classroom/{learner}/{resolved['item_id']}", json=forged)).status_code == 422
+            assert (await child.get(f"/curriculum/students/{sibling}/library", params={"q": suffix})).status_code == 403
+        async with device(outsider) as other:
+            assert (await other.get(scoped)).status_code == 403
+            assert (await other.get(scoped + "/target", params={"target": skill})).status_code == 403
+        conn = await config.get_db_conn()
+        try:
+            assert await conn.fetchval('SELECT COUNT(*) FROM "StudentExperience" WHERE "studentId"=$1', learner) == 0
+            assert await conn.fetchval('SELECT COUNT(*) FROM "StudentSkillState" WHERE "studentId"=$1', learner) == 0
+        finally:
+            await conn.close()
+        from app.connections.student_experience_store import student_experience_store
+        from app.curriculum.classroom import CLASSROOM_VERSION
+        key = classrooms.plan_key("saved-library-" + suffix)
+        await student_experience_store.claim(learner, key, "synthetic-library-" + suffix)
+        await student_experience_store.save_ready(learner, key, title="Synthetic saved lesson",
+            track="CREATION_SCIENCE", blocks=[], metadata={"format_version": CLASSROOM_VERSION,
+                "phase": "ready", "request": resolved["request"]})
+        async with device(learner) as child:
+            item = checked(await child.get(scoped, params={"q": suffix}))["items"][0]
+            assert item["saved_lesson"] == {"item_id": "saved-library-" + suffix, "phase": "ready"}
+        async with device(sibling) as other_child:
+            item = checked(await other_child.get(f"/curriculum/students/{sibling}/library", params={"q": suffix}))["items"][0]
+            assert item["saved_lesson"] is None
+    finally:
+        await config.close_db_pool()
+        await redis.aclose()
