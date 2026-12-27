@@ -163,14 +163,14 @@ function ActivityCreditCard({ result }: { result: ActivityReportResponse }) {
         style={{ background: "#F0FDF4", border: "1.5px solid #2F4731" }}
       >
         <p className="text-xs font-bold text-[#2F4731] uppercase tracking-wider">
-          {result.sealed ? "Learning recorded" : "Learning explored"}
+          {result.sealed ? "Learning recorded" : result.evidence_saved ? "Evidence saved for review" : "Learning explored"}
         </p>
         <p className="text-sm font-bold text-[#2F4731]">{result.course_title}</p>
         <p className="text-xs text-[#2F4731]/70">{result.activity_description}</p>
         <div className="flex flex-wrap gap-2 pt-1 border-t border-[#2F4731]/20">
           <span className="text-xs font-bold text-[#BD6809]">
             {!result.sealed
-              ? "Tell Adeline what you learned"
+              ? result.evidence_saved ? "Parent review · no credit awarded" : "Tell Adeline what you learned"
               : result.credit_hours > 0
               ? `${result.credit_hours} competency credit`
               : "Concept evidence saved"}
@@ -186,8 +186,8 @@ function ActivityCreditCard({ result }: { result: ActivityReportResponse }) {
           ))}
         </div>
         <div className="pt-2">
-          {!result.sealed ? (
-            <p className="text-xs font-bold text-[#92400E]">The reflection is safe here; the permanent record can be retried later.</p>
+          {!result.sealed && !result.evidence_saved ? (
+            <p className="text-xs font-bold text-[#92400E]">Tell Adeline more about what you learned.</p>
           ) : evidenceUrl ? (
             <p className="text-xs font-bold text-[#166534]">✓ Photo evidence attached to your portfolio</p>
           ) : (
@@ -716,8 +716,8 @@ function AdelineChatPanelInner({
             },
             "STUDENT",
           );
-          setPendingActivity(result.sealed ? null : (pendingActivity || text));
-          addMessage({ role: "adeline", content: `${result.adeline_note}${result.sealed ? " If you have a photo, add it below as portfolio evidence." : ""}`, rich: { type: "activityCredit", result } });
+          setPendingActivity(result.sealed || (result.evidence_saved && !result.mastery_question) ? null : (pendingActivity || text));
+          addMessage({ role: "adeline", content: `${result.adeline_note}${result.sealed || result.evidence_saved ? " If you have a photo, add it below as portfolio evidence." : ""}`, rich: { type: "activityCredit", result } });
         } catch {
           addMessage({
             role: "adeline",

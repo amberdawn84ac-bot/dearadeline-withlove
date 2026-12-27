@@ -33,6 +33,13 @@ one child's work.
 
 ## Academic credit
 
+Everyday learning reports and opportunity project submissions now save the original
+learner text as a `real_world_action` EvidenceAttempt. AI-suggested standards are
+unreviewed metadata; these submissions award no mastery, grade or transcript
+credit. Exact same-day retries return the existing report. Parents can review it
+in the evidence ledger and use reviewed objectives in the existing course approval
+workflow. Photos remain attachable; historic activity transcript entries are retained.
+
 The credit API now uses persistent profiles, parent-defined CourseScope records
 and transactional CourseAward records. The parent defines course objectives,
 primary track, one graduation bucket, proposed course units and a rationale for

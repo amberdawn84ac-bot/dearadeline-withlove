@@ -37,13 +37,18 @@ export function EvidenceLedger({ studentId }: { studentId: string }) {
     <p className="mt-2 text-sm">Earlier attempts stay in the record as thinking changes.</p>
     {!attempts.length && !error && <p className="mt-3 text-sm">Saved notes, observations and reviewed work will appear here.</p>}
     <ol className="mt-3 space-y-3">{attempts.map(attempt => <li key={attempt.id} className="rounded-xl border p-3">
-      <p className="text-xs font-bold capitalize">{attempt.kind.replaceAll('_',' ')} · {attempt.lessonId}{attempt.parentAttemptId ? ' · revised attempt' : ''}</p>
+      <p className="text-xs font-bold capitalize">{attempt.kind.replaceAll('_',' ')} · {attempt.canonicalSlug === 'everyday-learning' && typeof attempt.content.title === 'string' ? attempt.content.title : attempt.lessonId}{attempt.parentAttemptId ? ' · revised attempt' : ''}</p>
       {typeof attempt.content.text === 'string' && <p className="mt-2 whitespace-pre-wrap text-sm">{attempt.content.text}</p>}
+      {attempt.canonicalSlug === 'everyday-learning' && <div className="mt-2 space-y-1 text-sm">
+        <p>{evaluations.some(e=>e.attemptId===attempt.id) ? 'Evidence reviewed; course credit is separate.' : 'Saved for parent review; no credit awarded.'}</p>
+        {Array.isArray(attempt.content.suggested_standard_codes) && attempt.content.suggested_standard_codes.length > 0 && <p>Suggested standards: {attempt.content.suggested_standard_codes.join(', ')}</p>}
+        {attempt.activity_evidence_urls?.map((url,i)=><a key={url} href={url} target="_blank" rel="noopener noreferrer" className="block underline">Open attachment {i+1}</a>)}
+      </div>}
       {typeof attempt.content.proficiency === 'string' && <p className="mt-2 text-sm">Review: {attempt.content.proficiency.toLowerCase()}</p>}
       {typeof attempt.content.claim === 'string' && <p className="mt-2 text-sm">{attempt.content.claim}</p>}
       {evaluations.filter(e => e.attemptId === attempt.id).map(e => <p key={e.id} className="mt-2 text-sm"><strong>{e.skillId} · {e.result}</strong>: {e.reasoning}</p>)}
       {assessments?.filter(a => a.attemptId === attempt.id).flatMap(a => a.review.findings).map(f => <p key={f.skill_id} className="mt-2 text-sm">Adeline’s review · {f.skill_id}: {f.reasoning} Next: {f.next_step}</p>)}
-      <EvidenceReview studentId={studentId} attempt={attempt} suggestedSkill={assessments?.find(a=>a.attemptId===attempt.id)?.review.findings[0]?.skill_id} onReviewed={()=>setRevision(n=>n+1)} />
+      <EvidenceReview studentId={studentId} attempt={attempt} suggestedSkill={assessments?.find(a=>a.attemptId===attempt.id)?.review.findings[0]?.skill_id ?? (Array.isArray(attempt.content.suggested_standard_codes) && typeof attempt.content.suggested_standard_codes[0] === 'string' ? attempt.content.suggested_standard_codes[0] : undefined)} onReviewed={()=>setRevision(n=>n+1)} />
     </li>)}</ol>
     <TimelineCardEditor studentId={studentId} attempts={attempts} />
     {error && <p role="alert" className="mt-2 text-sm">{error}</p>}
