@@ -947,3 +947,14 @@ model ParentAdelineChatTurn {
   @@index([parentId, id(sort: Desc)], map: "parent_adeline_turns_parent_id_idx")
   @@map("parent_adeline_turns")
 }
+
+
+/// Curated archive links with the historical record's provenance and claim boundaries.
+/// Link-only records are not vector chunks and do not require embedding credentials.
+model HistorySourceCatalog {
+  id        String @id
+  topicPack String
+  resource  Json
+
+  @@index([topicPack])
+}

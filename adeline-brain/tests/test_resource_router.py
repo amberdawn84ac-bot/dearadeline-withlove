@@ -190,7 +190,7 @@ async def test_healthy_primary_source_packet_keeps_the_full_hour_ttl(monkeypatch
     ))
 
     assert fake.set_calls and fake.set_calls[-1]["ex"] == 3600
-    assert fake.set_calls[-1]["key"].startswith("resource-router:v7:")
+    assert fake.set_calls[-1]["key"].startswith("resource-router:v8:")
 
 
 @pytest.mark.asyncio
@@ -302,3 +302,71 @@ async def test_router_does_not_duplicate_youtube_when_curated_already_includes_t
     ids = [item["id"] for item in packet["resources"]]
     assert len(ids) == len(set(ids))
     assert any(item["resource_type"] == "VIDEO" for item in packet["resources"])
+
+
+@pytest.mark.parametrize("topic,pack", [
+    ("dakota war", "dakota"),
+    ("trail of tears", "cherokee"),
+    ("osage reign of terror", "osage"),
+    ("tulsa race massacre", "tulsa"),
+    ("sand creek massacre", "sand_creek"),
+    ("indigenous boarding schools", "boarding_schools"),
+    ("japanese american internment", "japanese_american"),
+    ("blair mountain", "blair_mountain"),
+    ("tuskegee syphilis", "tuskegee"),
+    ("forced sterilization", "sterilization"),
+    ("wilmington coup", "wilmington"),
+    ("indian citizenship act", "citizenship"),
+])
+def test_history_catalog_matches_reviewed_topic_packs(topic, pack):
+    from app.services.resource_router import _history_packs
+    assert _history_packs(ResourceQuery(topic=topic, track="TRUTH_HISTORY")) == [pack]
+    assert _history_packs(ResourceQuery(topic=topic, track="CREATION_SCIENCE")) == []
+
+
+def test_history_catalog_normalizes_dakota_38_plus_2_and_does_not_overmatch():
+    from app.services.resource_router import _history_packs
+    assert _history_packs(ResourceQuery(topic="Dakota 38+2", track="JUSTICE_CHANGEMAKING")) == ["dakota"]
+    assert _history_packs(ResourceQuery(topic="The Boston Tea Party", track="TRUTH_HISTORY")) == []
+
+
+@pytest.mark.asyncio
+async def test_history_catalog_loads_persisted_resources_and_preserves_provenance(monkeypatch):
+    import json
+    from app.services.resource_router import _history_catalog
+    record = {"id":"history:treaty-traverse-des-sioux-1851","title":"Treaty with the Sisseton and Wahpeton Dakota (Traverse des Sioux, 1851)","provider":"Oklahoma State University — Treaties explorer","resource_type":"PRIMARY_SOURCE","source_url":"https://treaties.okstate.edu/treaties/treaty-with-the-sioux-sisseton-and-wahpeton-bands-1851-0588","description":"Ratified treaty text concerning land cession and obligations.","creator_or_issuer":"United States and Sisseton and Wahpeton Dakota signatories","source_date":"1851-07-23","holding_institution":"Oklahoma State University — Treaties explorer","source_identifier":"10 Stat. 949; NAI 176216231","source_item_id":"treaty-traverse-des-sioux-1851","evidence_scope":"Shows written treaty terms, not whether compensation or obligations were fulfilled or how consent was obtained.","availability":"VERIFIED_ARCHIVE_ITEM","verified_at":"2026-12-26","license":"PUBLIC_DOMAIN_US_GOVERNMENT","commercial_use":"CHECK_ITEM","use_mode":"LINK","age_range":"All ages with guidance; younger learners can compare promises and obligations.","skills_practiced":["source analysis","corroboration","claim boundaries"],"discovery_prompt":"Make a two-column list of the parties’ obligations and questions about fulfillment.","mastery_prompt":"Explain what this record establishes, whose perspective is represented, and what should be corroborated independently.","portfolio_output":"Save a cited claim-and-evidence card with the record identifier, date, evidence, and limitations."}
+    class Conn:
+        closed = False
+        async def fetch(self, sql, packs):
+            assert '"HistorySourceCatalog"' in sql
+            assert packs == ["dakota"]
+            return [{"resource": json.dumps(record)}]
+        async def close(self):
+            self.closed = True
+    conn = Conn()
+    async def get_conn():
+        return conn
+    monkeypatch.setattr("app.config.get_db_conn", get_conn)
+    results = await _history_catalog(ResourceQuery(topic="Dakota 38+2", track="TRUTH_HISTORY"), DummyClient())
+    assert conn.closed
+    assert len(results) == 1
+    assert results[0].availability == "VERIFIED_ARCHIVE_ITEM"
+    assert results[0].use_mode == "LINK"
+    assert results[0].evidence_scope and results[0].source_identifier
+    assert results[0].creator_or_issuer and results[0].source_date
+
+
+@pytest.mark.asyncio
+async def test_history_catalog_failure_is_isolated_and_not_cached_for_an_hour(monkeypatch):
+    fake = _RecordingRedis()
+    monkeypatch.setattr(redis_client_module, "redis_client", fake)
+    async def broken(*_args, **_kwargs):
+        raise RuntimeError("catalog unavailable")
+    async def empty(*_args, **_kwargs):
+        return []
+    for provider in ("_loc", "_smithsonian", "_nasa", "_inaturalist", "_curated"):
+        monkeypatch.setattr(f"app.services.resource_router.{provider}", empty)
+    monkeypatch.setattr("app.services.resource_router._history_catalog", broken)
+    packet = await ResourceRouter().search(ResourceQuery(topic="Dakota 38+2", track="TRUTH_HISTORY", resource_types=("PRIMARY_SOURCE",)))
+    assert "history_catalog" in packet["provider_failures"]
+    assert fake.set_calls[-1]["ex"] == 120

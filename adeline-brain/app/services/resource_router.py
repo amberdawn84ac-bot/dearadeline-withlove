@@ -10,6 +10,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 from datetime import datetime, timezone
 from dataclasses import asdict, dataclass, field
 from typing import Any
@@ -674,6 +675,58 @@ def _curated_archive_evidence(query: ResourceQuery) -> list[RoutedResource]:
     ]
 
 
+# The History Between the Lines. Narrow topic aliases select a reviewed pack;
+# its actual catalog rows are stored in Postgres by a tracked Prisma migration.
+_HISTORY_PACK_ALIASES = {
+    "dakota": ("dakota war", "dakota 38", "dakota 38 2", "us dakota war", "u s dakota war", "dakota conflict", "dakota treaties", "traverse des sioux", "mendota treaty", "little six", "medicine bottle", "dakota prisoner", "dakota prisoners", "dakota executions",),
+    "cherokee": ("trail of tears", "cherokee removal", "treaty of new echota", "john ross", "indian removal",),
+    "osage": ("osage reign of terror", "reign of terror", "osage murders", "osage headrights", "osage allotment", "killers of the flower moon",),
+    "tulsa": ("tulsa race massacre", "tulsa race riot", "black wall street", "greenwood massacre",),
+    "sand_creek": ("sand creek massacre", "sand creek", "cheyenne massacre",),
+    "boarding_schools": ("indigenous boarding schools", "indigenous boarding school", "indian boarding schools", "native american boarding school", "native american boarding schools", "indian boarding school", "carlisle indian school", "carlisle boarding school", "luther standing bear",),
+    "japanese_american": ("japanese american internment", "japanese american incarceration", "japanese american internment camps", "japanese internment", "executive order 9066", "japanese american exclusion", "japanese american relocation",),
+    "blair_mountain": ("blair mountain", "west virginia mine wars", "west virginia coal wars", "mine wars", "coal miners strike",),
+    "tuskegee": ("tuskegee syphilis", "tuskegee study", "untreated syphilis study", "tuskegee experiment",),
+    "sterilization": ("forced sterilization", "eugenics", "buck v bell",),
+    "wilmington": ("wilmington coup", "wilmington massacre", "wilmington 1898", "1898 wilmington",),
+    "citizenship": ("indian citizenship act", "native american citizenship", "snyder act", "tribal citizenship and sovereignty",),
+}
+
+
+def _history_packs(query: ResourceQuery) -> list[str]:
+    if query.track not in {"TRUTH_HISTORY", "JUSTICE_CHANGEMAKING", "GOVERNMENT_ECONOMICS"}:
+        return []
+    # Normalize hyphens, plus signs and punctuation without substring matches.
+    topic = " " + " ".join(re.findall(r"[a-z0-9]+", query.topic.lower())) + " "
+    return [
+        pack for pack, aliases in _HISTORY_PACK_ALIASES.items()
+        if any(f" {alias} " in topic for alias in aliases)
+    ]
+
+
+async def _history_catalog(query: ResourceQuery, _client: httpx.AsyncClient) -> list[RoutedResource]:
+    packs = _history_packs(query)
+    if not packs:
+        return []
+    from app.config import get_db_conn
+    conn = await get_db_conn()
+    try:
+        rows = await conn.fetch(
+            'SELECT "resource" FROM "HistorySourceCatalog" WHERE "topicPack" = ANY($1::text[]) ORDER BY "id"',
+            packs,
+        )
+        resources = []
+        for row in rows:
+            raw = row["resource"]
+            item = json.loads(raw) if isinstance(raw, str) else dict(raw)
+            resources.append(RoutedResource(**item))
+        if not resources:
+            raise RuntimeError("Requested reviewed history pack is missing from the catalog")
+        return resources
+    finally:
+        await conn.close()
+
+
 class ResourceRouter:
     rules = [
         "Adeline teaches; outside resources provide evidence, experience, simulation, creation, or practice.",
@@ -687,7 +740,7 @@ class ResourceRouter:
         # hardcoded archive-evidence packs count. A stale v6 entry written
         # before the Poison Squad pack existed was still being served the
         # fixed code its empty result for the rest of its hour.
-        cache_key = "resource-router:v7:" + hashlib.sha256(
+        cache_key = "resource-router:v8:" + hashlib.sha256(
             json.dumps(asdict(query), sort_keys=True, separators=(",", ":")).encode("utf-8")
         ).hexdigest()
         try:
@@ -700,10 +753,11 @@ class ResourceRouter:
 
         async with httpx.AsyncClient(timeout=httpx.Timeout(6, connect=3), follow_redirects=True, headers={"User-Agent": "DearAdelineResourceRouter/1.0"}) as client:
             calls = [fn(query, client) for fn in (_loc, _smithsonian, _nasa, _inaturalist, _curated)]
+            calls.append(asyncio.wait_for(_history_catalog(query, client), timeout=3.0))
             settled = await asyncio.gather(*calls, return_exceptions=True)
         resources: list[RoutedResource] = []
         failures = []
-        for name, result in zip(("loc", "smithsonian", "nasa", "inaturalist", "curated"), settled):
+        for name, result in zip(("loc", "smithsonian", "nasa", "inaturalist", "curated", "history_catalog"), settled):
             if isinstance(result, Exception):
                 failures.append(name)
                 continue
@@ -722,6 +776,13 @@ class ResourceRouter:
             if query.commercial_context and item.license == "CC BY-NC 4.0":
                 item.use_mode = "LINK"
             item.score = _score(item, query)
+            if item.id.startswith("history:") and item.availability == "VERIFIED_ARCHIVE_ITEM":
+                item.score += 30  # narrowly matched, reviewed evidence
+                # Keep distinct voices in the bounded Dakota packet; the four
+                # treaties must not crowd out firsthand correspondence or the
+                # executive branch account.
+                if item.id in {"history:mowis-riggs-letter-1865", "history:lincoln-senate-message-1862"}:
+                    item.score += 30
         resources.sort(key=lambda item: (
             item.availability not in {"VERIFIED_API_ITEM", "VERIFIED_ARCHIVE_ITEM"},
             -item.score,
@@ -741,7 +802,7 @@ class ResourceRouter:
         has_verified = any(
             item.availability in {"VERIFIED_API_ITEM", "VERIFIED_ARCHIVE_ITEM"} for item in kept
         )
-        degraded = (wants_primary and not has_verified) or (bool(failures) and not kept)
+        degraded = (wants_primary and not has_verified) or (bool(failures) and not kept) or "history_catalog" in failures
         try:
             from app.connections.redis_client import redis_client
             await redis_client.set(cache_key, json.dumps(packet), ex=120 if degraded else 3600)
