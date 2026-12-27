@@ -26,6 +26,7 @@ psql -v ON_ERROR_STOP=1 -f prisma/migrations/apply_all.sql
 psql -v ON_ERROR_STOP=1 -f supabase_migration.sql
 for migration in \
     20260602_add_coppa_verification \
+    20260813_add_activity_evidence \
     20260817_consolidate_curriculum_graph_in_postgres \
     20260823_parent_privacy_and_scale \
     20260826_add_curriculum_relation_provenance \

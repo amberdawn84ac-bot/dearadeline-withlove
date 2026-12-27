@@ -1861,6 +1861,11 @@ async def test_everyday_activity_and_opportunity_evidence_require_parent_review(
     evaluator = AsyncMock(return_value={"learning_status": "EXTENDING", "standard_codes": [skill, "invented"],
                                         "concepts_demonstrated": ["fermentation"], "mastery_question": None})
     monkeypatch.setattr(activities, "_evaluate_concept_mastery", evaluator)
+    from app.services import storage
+    attachment = "https://example.test/synthetic-photo.jpg"
+    monkeypatch.setattr(activities, "upload_mastery_evidence", AsyncMock(return_value="synthetic-private-key"))
+    monkeypatch.setattr(activities, "get_evidence_url", AsyncMock(return_value=attachment))
+    monkeypatch.setattr(storage, "get_evidence_url", AsyncMock(return_value=attachment))
     try:
         conn = await config.get_db_conn()
         try:
@@ -1893,8 +1898,12 @@ async def test_everyday_activity_and_opportunity_evidence_require_parent_review(
             replay = checked(await child.post("/activities/report", json=report))
             assert replay["activity_id"] == result["activity_id"]
             evaluator.assert_awaited_once()
+            attached = checked(await child.post(f"/activities/{result['activity_id']}/evidence",
+                                  files={"file": ("photo.jpg", b"synthetic", "image/jpeg")}))
+            assert attached["file_url"] == attachment
             listing = checked(await child.get(f"/activities/{learner}"))
             assert listing["total_credits"] == 0 and listing["activities"][0]["evidence_saved"]
+            assert listing["activities"][0]["evidence_urls"] == [attachment]
             saved = checked(await child.get(ledger_path))
             assert len(saved["attempts"]) == 1 and saved["evaluations"] == []
             attempt = saved["attempts"][0]
@@ -1933,6 +1942,7 @@ async def test_everyday_activity_and_opportunity_evidence_require_parent_review(
         async with device(parent) as owner:
             saved = checked(await owner.get(ledger_path))
             assert len(saved["attempts"]) == 3
+            assert next(a for a in saved["attempts"] if a["id"] == attempt["id"])["activity_evidence_urls"] == [attachment]
             checked(await owner.post(review_path, json=finding))
             reviewed = checked(await owner.get(ledger_path))
             assert reviewed["evaluations"][0]["evaluatorId"] == parent
