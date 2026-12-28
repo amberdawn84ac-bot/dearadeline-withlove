@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { airVolume, massBalance, waterHeating } from '../classroom-models';
+import { airVolume, energyRamp, massBalance, waterHeating } from '../classroom-models';
 
 describe('Classroom model invariants', () => {
   it('has ice warming, melting, liquid warming, boiling and vapor warming', () => {
@@ -35,5 +35,19 @@ describe('Classroom model invariants', () => {
     for (const volume of [20, 50, 75, 100]) expect(airVolume(volume).product).toBeCloseTo(5066.25);
     expect(airVolume(50).pressure).toBeCloseTo(101.325);
     expect(airVolume(25).pressure).toBeCloseTo(202.65);
+  });
+});
+
+
+describe('Energy ramp', () => {
+  it('accounts for potential, kinetic, and thermal energy across the supported model', () => {
+    for (const mass_kg of [0.5, 2, 10]) for (const height_m of [0.5, 2, 5]) for (const descent_pct of [0, 25, 50, 100]) for (const thermal_pct of [0, 20, 80]) {
+      const m = energyRamp({ mass_kg, height_m, descent_pct, thermal_pct });
+      expect(m.potential + m.kinetic + m.thermal).toBeCloseTo(m.initial);
+      expect(m.potential).toBeCloseTo(m.initial * (1 - descent_pct / 100));
+      expect(m.thermal).toBeCloseTo(m.initial * descent_pct / 100 * thermal_pct / 100);
+      expect(m.kinetic).toBeCloseTo(mass_kg * m.speed ** 2 / 2);
+    }
+    expect(energyRamp({ mass_kg: 2, height_m: 2, descent_pct: 100, thermal_pct: 50 }).kinetic).toBeCloseTo(19.6);
   });
 });

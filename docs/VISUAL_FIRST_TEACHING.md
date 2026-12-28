@@ -6,4 +6,11 @@ New authoring selects a representation and explains its pedagogical reason on ex
 
 The reference lesson `/dashboard/lesson/reference-visual-fractions` is an original, hand-authored four-scene lesson on the actual grade-three Oklahoma objective MATHEM_G3_3.N.3.4. It opens through the normal saved classroom route without authoring calls, keeps independent-check answers private, and stores attempts separately per learner. It is available from the learner Curriculum Library. Tutor and evidence assessment are still existing services and may call a model.
 
-Next: code-owned manipulatives and physical simulations with verified inputs and outcomes (including energy), richer source-based diagrams, and curriculum-specific visual authoring acceptance with actual provider outputs. Optional narrated animation and games remain later work, not implied by this release.
+Next after the energy lab below: additional code-owned manipulatives, richer source-based diagrams, and curriculum-specific visual authoring acceptance with actual provider outputs. Optional narrated animation and games remain later work, not implied by this release.
+
+
+## Slice 3 — Mechanical energy family lab
+
+The code-owned `energy_ramp` mechanism is available to the existing authoring and classroom player across all ten tracks. It models a sled released from rest from 0.5–5 m, with mass 0.5–10 kg, descent 0–100% and a prescribed thermal share of 0–80% of the released gravitational energy. The learner can measure the change in potential, kinetic and thermal energy, speed, and the total accounted energy. Both the UI and server use g = 9.8 m/s². The server accepts only bounded numeric inputs and recomputes saved trials; predictions, observations, and learner identity use the existing evidence workflow. This is an illustrative energy-accounting model, not a coefficient-of-friction, collision, timing or force simulator.
+
+The original family reference lab `/dashboard/lesson/reference-energy-ramp` is linked from the learner Curriculum Library. It uses a first attempt, visual energy accounts, controlled trials and a fresh independent comparison. It opens without authoring model calls and integrates Creation Science and Applied Mathematics. It is a concept exploration without an asserted official standard ID or automatic credit. The new capability fingerprint prevents incompatible canonical reuse; no migrations or resets are needed.

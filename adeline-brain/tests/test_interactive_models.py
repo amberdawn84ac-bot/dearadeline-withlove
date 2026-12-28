@@ -266,3 +266,43 @@ def test_client_cannot_submit_boolean_measurement_or_invented_outputs():
             inputs={"energy_kj": True},
             trials=[],
         )
+
+
+@pytest.mark.parametrize("mass", [0.5, 2, 10])
+@pytest.mark.parametrize("height", [0.5, 2, 5])
+@pytest.mark.parametrize("descent", [0, 25, 50, 100])
+@pytest.mark.parametrize("thermal", [0, 20, 80])
+def test_energy_ramp_conserves_and_accounts_for_energy(mass, height, descent, thermal):
+    result = evaluate_interaction(spec("energy_ramp"), {
+        "mass_kg": mass, "height_m": height, "descent_pct": descent, "thermal_pct": thermal,
+    })
+    initial = mass * 9.8 * height
+    assert result["initial_j"] == pytest.approx(initial)
+    assert result["total_j"] == pytest.approx(
+        result["potential_j"] + result["kinetic_j"] + result["thermal_j"]
+    )
+    assert result["potential_j"] == pytest.approx(initial * (1 - descent / 100))
+    assert result["thermal_j"] == pytest.approx(initial * descent / 100 * thermal / 100)
+    assert result["kinetic_j"] == pytest.approx(mass * result["speed_m_s"] ** 2 / 2)
+    assert all(result[key] >= 0 for key in ("potential_j", "kinetic_j", "thermal_j"))
+
+
+@pytest.mark.parametrize("key,bad", [
+    ("mass_kg", 0), ("height_m", 6), ("descent_pct", -1), ("thermal_pct", 81),
+    ("mass_kg", True), ("height_m", float("nan")), ("descent_pct", "50"),
+])
+def test_energy_ramp_rejects_invalid_inputs(key, bad):
+    inputs = {"mass_kg": 2, "height_m": 2, "descent_pct": 50, "thermal_pct": 20, key: bad}
+    with pytest.raises(ValueError):
+        evaluate_interaction(spec("energy_ramp"), inputs)
+
+
+def test_energy_ramp_server_recomputes_trials_and_rejects_forgery():
+    expected = {"mass_kg": 2, "height_m": 2, "descent_pct": 100, "thermal_pct": 50}
+    prediction = "Some energy becomes thermal."
+    work = ActivityWork(stage="observation", prediction=prediction, inputs=expected, trials=[expected])
+    result = checked_work(model_scene("energy_ramp"), work, {"stage": "prediction", "prediction": prediction})
+    assert result["output"]["kinetic_j"] == pytest.approx(19.6)
+    assert result["results"][0]["output"]["thermal_j"] == pytest.approx(19.6)
+    with pytest.raises(ValueError):
+        evaluate_interaction(spec("energy_ramp"), {**expected, "total_j": 100})

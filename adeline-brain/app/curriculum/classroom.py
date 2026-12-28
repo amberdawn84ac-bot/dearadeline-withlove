@@ -517,6 +517,9 @@ proportional (x*y), rectangle_area (x*y), mixture_fraction (x/(x+y)) simulations
 Other supported interactions (set interaction.kind, leave simulation/sorting null):
 water_heating: 100 g pure water heated from ice at -20 C at 1 atm, energy control,
 0 C melting plateau, 100 C boiling plateau, constant mass, particle representation.
+energy_ramp: sled released from rest, mass 0.5–10 kg, height 0.5–5 m, descent 0–100%,
+thermal share 0–80% of released gravitational energy. Code-owned energy accounting and speed;
+thermal share is not a friction coefficient. No timing, forces, rolling, or collision model.
 mass_balance: baking soda + 5%-by-mass vinegar, adjustable amounts and reaction
 progress, open or flexible gas collector, stoichiometric CO2 and full mass accounting.
 diagram: 2–10 linked nodes with short labels, detailed explanations and relationships;
@@ -610,7 +613,7 @@ while speaking. Use activity only when this scene has a simulation or sorting ta
 """
 
 SCENE_POLICY += """
-For interaction.kind water_heating or mass_balance, use the fixed supported model
+For interaction.kind water_heating, energy_ramp or mass_balance, use the fixed supported model
 and state its conditions and limitations; do not supply generated constants.
 A model illustrates its assumptions; never say running it proves a physical law.
 Water vapor is invisible; visible mist is condensed droplets. Wind is moving air;

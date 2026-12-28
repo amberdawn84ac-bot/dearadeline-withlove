@@ -215,6 +215,7 @@ async def test_full_launch_probe_generates_all_scenes_and_reviews_without_studen
     ("molecule_builder", {"formula"}),
     ("matter_properties", {"sample"}),
     ("water_heating", set()),
+    ("energy_ramp", set()),
     ("mass_balance", set()),
     ("air_volume", set()),
 ])

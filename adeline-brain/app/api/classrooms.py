@@ -54,6 +54,7 @@ from app.curriculum.estuary_classroom import (
     ESTUARY_TITLE,
     estuary_classroom,
 )
+from app.curriculum.energy_classroom import ENERGY_ITEM, ENERGY_TITLE, energy_classroom
 from app.curriculum.fraction_classroom import FRACTION_ITEM, FRACTION_TITLE, FRACTION_TARGET, fraction_classroom
 from app.curriculum.interactive_models import ActivityWork, checked_work
 from app.curriculum.learner_context import (
@@ -211,6 +212,7 @@ INTERACTION_AUTHORING_FIELDS = {
     "molecule_builder": ("formula",),
     "matter_properties": ("sample",),
     "water_heating": (),
+    "energy_ramp": (),
     "mass_balance": (),
     "air_volume": (),
 }
@@ -1255,15 +1257,16 @@ async def prepare_classroom(
     doc = document_from(record)
     is_estuary = plan_item_id == ESTUARY_ITEM
     is_fraction = plan_item_id == FRACTION_ITEM
-    is_reference = is_estuary or is_fraction
+    is_energy = plan_item_id == ENERGY_ITEM
+    is_reference = is_estuary or is_fraction or is_energy
     if is_reference:
         if doc:
             return public_state(record)
         body = ClassroomRequest(
-            topic=ESTUARY_TITLE if is_estuary else FRACTION_TITLE,
-            track=Track.CREATION_SCIENCE if is_estuary else Track.APPLIED_MATHEMATICS,
-            level="family" if is_estuary else "3",
-            targets=[] if is_estuary else [FRACTION_TARGET],
+            topic=ESTUARY_TITLE if is_estuary else ENERGY_TITLE if is_energy else FRACTION_TITLE,
+            track=Track.CREATION_SCIENCE if is_estuary or is_energy else Track.APPLIED_MATHEMATICS,
+            level="family" if is_estuary or is_energy else "3",
+            targets=[] if is_estuary or is_energy else [FRACTION_TARGET],
         )
     if plan_item_id.startswith("library-") and body.action == "plan" and not doc:
         from app.services.curriculum_library import library_item_id, library_target
@@ -1344,7 +1347,7 @@ async def prepare_classroom(
         shared = canonical_metadata.get("classroom")
         if shared or is_reference:
             classroom = (
-                estuary_classroom() if is_estuary else fraction_classroom() if is_fraction else Classroom.model_validate(shared)
+                estuary_classroom() if is_estuary else fraction_classroom() if is_fraction else energy_classroom() if is_energy else Classroom.model_validate(shared)
             )
             doc = {
                 **classroom.model_dump(),
@@ -1356,7 +1359,7 @@ async def prepare_classroom(
                 "responses": {},
                 "source_context": [ESTUARY_SOURCE]
                 if is_estuary
-                else [] if is_fraction else canonical_metadata.get("source_context", []),
+                else [] if is_fraction or is_energy else canonical_metadata.get("source_context", []),
                 "curriculum_targets": curriculum_targets,
             }
         else:

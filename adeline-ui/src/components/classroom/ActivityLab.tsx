@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import type { ActivityInputs, ActivityWork, ClassroomDraftValue, ClassroomScene, SavedActivity } from '@/lib/classroom-client';
-import { initialInputs, airVolume, massBalance, matterMenu, matterSamples, moleculeTargets, waterHeating } from '@/lib/classroom-models';
+import { initialInputs, airVolume, energyRamp, massBalance, matterMenu, matterSamples, moleculeTargets, waterHeating } from '@/lib/classroom-models';
 
 const button = 'min-h-11 rounded-xl border border-[#bba978] px-4 py-2 disabled:opacity-50';
 const primary = 'min-h-11 rounded-xl bg-[#183d32] px-5 py-3 text-white disabled:opacity-50';
@@ -32,6 +32,46 @@ function WaterView({ energy, change }: { energy: number; change: (n: number) => 
     <p aria-live="polite">Ice {number(model.solid * 100)}% · Liquid {number(model.liquid * 100)}% · Vapor {number(model.gas * 100)}%</p>
     <p className="text-sm">The sketch follows the same sample, including vapor; it does not model a container or volume. Dots represent particles, not visible water vapor. This simplified model uses approximate heat capacities and latent heats, with no heat loss. Melting and boiling use energy while temperature stays level.</p>
     <details><summary className="cursor-pointer font-semibold">See the energy and temperature graph</summary><svg viewBox="0 0 400 230" role="img" aria-label="Heating curve with plateaus at zero and one hundred degrees Celsius" className="mt-3 w-full rounded-xl bg-white"><path d="M35 15V175H385" fill="none" stroke="#183d32" /><polyline points="35,170 39.2,150 72.6,150 114.44,50 340.04,50 365,25" fill="none" stroke="#a27e32" strokeWidth="3" /><circle cx={35 + energy} cy={150 - model.temperature} r="5" fill="#183d32" /><text x="2" y="155" fontSize="12">0°C</text><text x="0" y="55" fontSize="12">100°C</text>{[0, 100, 200, 300].map(tick => <g key={tick}><line x1={35 + tick} y1="175" x2={35 + tick} y2="180" stroke="#183d32" /><text x={35 + tick} y="195" textAnchor="middle" fontSize="12">{tick}</text></g>)}<text x="160" y="220" fontSize="14">Energy added (kJ)</text></svg></details>
+  </div>;
+}
+
+function EnergyRampView({ inputs, change }: { inputs: ActivityInputs; change: (key: string, value: number) => void }) {
+  const model = energyRamp(inputs);
+  const height = Number(inputs.height_m), fraction = Number(inputs.descent_pct) / 100;
+  const startY = 155 - height * 25, x = 35 + 275 * fraction, y = startY + (155 - startY) * fraction;
+  const energies = [
+    { label: 'Gravitational potential', value: model.potential, color: '#37654b' },
+    { label: 'Kinetic (motion)', value: model.kinetic, color: '#427c9a' },
+    { label: 'Thermal (sled and track)', value: model.thermal, color: '#a96b32' },
+  ];
+  return <div className="space-y-4">
+    <p>A sled starts at rest. Move it down an idealized track and compare where its energy is stored. Change only one setting at a time to test a prediction.</p>
+    <div className="grid gap-3 sm:grid-cols-2">
+      <Slider label="Sled mass" value={Number(inputs.mass_kg)} min={0.5} max={10} step={0.5} unit="kg" change={v => change('mass_kg', v)} />
+      <Slider label="Release height" value={height} min={0.5} max={5} step={0.5} unit="m" change={v => change('height_m', v)} />
+      <Slider label="Descent" value={Number(inputs.descent_pct)} min={0} max={100} step={5} unit="%" change={v => change('descent_pct', v)} />
+      <Slider label="Released energy transferred to thermal" value={Number(inputs.thermal_pct)} min={0} max={80} step={5} unit="%" change={v => change('thermal_pct', v)} />
+    </div>
+    <svg viewBox="0 0 360 190" role="img" aria-label={'Sled at ' + number(model.remainingHeight) + ' meters above the track bottom. ' + number(Number(inputs.descent_pct)) + ' percent descended.'} className="w-full rounded-xl bg-[#fff9ec]">
+      <path d={'M35 ' + startY + 'L310 155H340'} fill="none" stroke="#37654b" strokeWidth="5" strokeLinecap="round" />
+      <path d={'M25 ' + startY + 'V155H35'} fill="none" stroke="#bba978" strokeWidth="2" strokeDasharray="4 4" />
+      <rect x={x - 12} y={y - 19} width="24" height="17" rx="4" fill="#b78535" stroke="#183d32" strokeWidth="2" />
+      <text x="35" y="177" fontSize="12" fill="#183d32">Bottom is height zero · schematic</text>
+    </svg>
+    <div className="rounded-xl bg-white p-4" aria-live="polite" aria-label="Energy accounting">
+      <div className="flex flex-wrap items-baseline justify-between gap-2"><span className="font-semibold">Total accounted energy</span><b className="text-2xl tabular-nums">{number(model.total)} J</b></div>
+      <div className="mt-3 flex h-9 overflow-hidden rounded-md bg-[#f2ead7]" aria-hidden="true">
+        {energies.map(e => <div key={e.label} data-energy-bar={e.label} style={{ width: (e.value / model.initial * 100) + '%', backgroundColor: e.color }} />)}
+      </div>
+      <ul className="mt-3 space-y-2">{energies.map(e => <li key={e.label} className="flex items-center justify-between gap-3">
+        <span className="flex items-center gap-2"><span aria-hidden="true" className="h-3 w-3 shrink-0 rounded-sm" style={{ backgroundColor: e.color }} />{e.label}</span>
+        <b className="shrink-0 tabular-nums">{number(e.value)} J</b></li>)}</ul>
+    </div>
+    <div className="grid gap-3 sm:grid-cols-2" aria-live="polite">
+      <p className="rounded-xl bg-white p-3"><span className="block text-sm">Speed</span><b className="text-2xl tabular-nums">{number(model.speed)} m/s</b></p>
+      <p className="rounded-xl bg-white p-3"><span className="block text-sm">Remaining height</span><b className="text-2xl tabular-nums">{number(model.remainingHeight)} m</b></p>
+    </div>
+    <p className="text-sm">Gravity is fixed at 9.8 m/s². We include the sled, Earth and track in the energy account. The thermal setting is a prescribed share of released energy, not a measured coefficient of friction. The model omits rolling, air resistance, time and collisions; it illustrates conservation under these assumptions.</p>
   </div>;
 }
 
@@ -163,6 +203,10 @@ function NumericView({ scene, inputs, change }: { scene: ClassroomScene; inputs:
 
 function describeTrial(scene: ClassroomScene, trial: ActivityInputs) {
   if (scene.interaction?.kind === 'water_heating') { const m = waterHeating(Number(trial.energy_kj)); return `${number(Number(trial.energy_kj))} kJ → ${number(m.temperature)}°C; ice ${number(m.solid * 100)}%, liquid ${number(m.liquid * 100)}%, vapor ${number(m.gas * 100)}%`; }
+  if (scene.interaction?.kind === 'energy_ramp') {
+    const m = energyRamp(trial);
+    return `${trial.mass_kg} kg, ${trial.height_m} m, ${trial.descent_pct}% descended, ${trial.thermal_pct}% thermal share → potential ${number(m.potential)} J; kinetic ${number(m.kinetic)} J; thermal ${number(m.thermal)} J; total ${number(m.total)} J; speed ${number(m.speed)} m/s`;
+  }
   if (scene.interaction?.kind === 'mass_balance') { const m = massBalance(trial); return `${trial.system === 'open' ? 'Open' : 'Closed'}; soda ${trial.soda_g} g, vinegar ${trial.vinegar_g} g, reaction ${number(Number(trial.progress) * 100)}% → scale ${number(m.scale)} g, escaped gas ${number(m.escaped)} g`; }
   if (scene.interaction?.kind === 'diagram') return `Inspected: ${scene.interaction.nodes.find(n => n.id === trial.node_id)?.label ?? ''}`;
   if (scene.interaction?.kind === 'molecule_builder') return `Hydrogen ${trial.H}; oxygen ${trial.O}; carbon ${trial.C}`;
@@ -208,6 +252,7 @@ export default function ActivityLab({ scene, saved, saving, onSave, onDirty, dra
       <fieldset disabled={saving} className="min-w-0 space-y-4">
         {scene.simulation && <NumericView scene={scene} inputs={inputs} change={change} />}
         {scene.interaction?.kind === 'water_heating' && <WaterView energy={Number(inputs.energy_kj)} change={v => change('energy_kj', v)} />}
+        {scene.interaction?.kind === 'energy_ramp' && <EnergyRampView inputs={inputs} change={change} />}
         {scene.interaction?.kind === 'mass_balance' && <MassView inputs={inputs} change={change} />}
         {scene.interaction?.kind === 'diagram' && <DiagramView scene={scene} inputs={inputs} change={change} narratedNode={narratedNode} />}
         {scene.interaction?.kind === 'molecule_builder' && <MoleculeView scene={scene} inputs={inputs} change={change} />}

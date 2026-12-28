@@ -11,6 +11,8 @@ export const TRACKS = {
 export type ClassroomTrack = keyof typeof TRACKS;
 export const ESTUARY_ITEM = 'reference-estuary-salinity';
 export const ESTUARY_TITLE = 'When the River Meets the Sea';
+export const ENERGY_ITEM = 'reference-energy-ramp';
+export const ENERGY_TITLE = 'Energy lab: where does the energy go?';
 export const FRACTION_ITEM = 'reference-visual-fractions';
 export const FRACTION_TITLE = 'Fractions: compare parts of the same whole';
 export type LearnerContext = {
@@ -30,7 +32,7 @@ export type VisualElement = {
 };
 export type SceneVisual = { reading: string; elements: VisualElement[] };
 export type Interaction = {
-  kind: 'water_heating' | 'mass_balance' | 'diagram' | 'molecule_builder' | 'air_volume' | 'graph_compare' | 'sequence' | 'matching' | 'matter_properties';
+  kind: 'water_heating' | 'energy_ramp' | 'mass_balance' | 'diagram' | 'molecule_builder' | 'air_volume' | 'graph_compare' | 'sequence' | 'matching' | 'matter_properties';
   prediction_prompt: string; observation_prompt: string;
   nodes: { id: string; label: string; detail: string }[];
   edges: { source: string; target: string; label: string }[];
