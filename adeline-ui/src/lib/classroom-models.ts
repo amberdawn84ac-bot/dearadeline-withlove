@@ -8,6 +8,16 @@ export function waterHeating(energyKj: number) {
   if (q < 3050.4) { const f = (q - 794.4) / 2256; return { temperature: 100, solid: 0, liquid: 1 - f, gas: f }; }
   return { temperature: 100 + (q - 3050.4) / 2, solid: 0, liquid: 0, gas: 1 };
 }
+export function energyRamp(inputs: ActivityInputs) {
+  const mass = Number(inputs.mass_kg), height = Number(inputs.height_m);
+  const descent = Number(inputs.descent_pct), thermalShare = Number(inputs.thermal_pct);
+  const initial = mass * 9.8 * height;
+  const released = initial * descent / 100;
+  const thermal = released * thermalShare / 100;
+  const kinetic = released - thermal;
+  return { initial, potential: initial - released, kinetic, thermal, total: initial,
+    speed: Math.sqrt(2 * kinetic / mass), remainingHeight: height * (1 - descent / 100) };
+}
 export function massBalance(inputs: ActivityInputs) {
   const soda = Number(inputs.soda_g), vinegar = Number(inputs.vinegar_g), progress = Number(inputs.progress);
   const gas = Math.min(soda / 84.0066, vinegar * 0.05 / 60.052) * 44.0095 * progress;
@@ -34,6 +44,7 @@ export const matterSamples = {
 export function initialInputs(scene: ClassroomScene): ActivityInputs {
   if (scene.simulation) return { x: scene.simulation.x.initial, y: scene.simulation.y.initial };
   switch (scene.interaction?.kind) {
+    case 'energy_ramp': return { mass_kg: 2, height_m: 2, descent_pct: 0, thermal_pct: 0 };
     case 'water_heating': return { energy_kj: 0 };
     case 'mass_balance': return { soda_g: 5, vinegar_g: 50, progress: 0, system: 'open' };
     case 'diagram': return { node_id: scene.interaction.nodes[0].id };

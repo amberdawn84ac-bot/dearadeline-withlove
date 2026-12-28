@@ -6,7 +6,7 @@ from app.curriculum.classroom import Blueprint, Scene
 
 VISUAL_KINDS = {"image", "chart", "table", "layer_stack", "number_line", "fraction_area", "process", "timeline"}
 VISUAL_MODELS = {"proportional", "rectangle_area", "mixture_fraction", "water_heating",
-                 "mass_balance", "diagram", "molecule_builder", "air_volume", "graph_compare", "matter_properties"}
+                 "energy_ramp", "mass_balance", "diagram", "molecule_builder", "air_volume", "graph_compare", "matter_properties"}
 
 
 def normalized(text: str) -> str:

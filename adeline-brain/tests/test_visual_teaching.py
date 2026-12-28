@@ -12,6 +12,7 @@ from app.curriculum.classroom import (
     public_classroom,
 )
 from app.curriculum.classroom_quality import validate_teaching_scene
+from app.curriculum.energy_classroom import ENERGY_ITEM, ENERGY_TITLE, energy_classroom
 from app.curriculum.fraction_classroom import FRACTION_ITEM, FRACTION_TARGET, FRACTION_TITLE, fraction_classroom
 from app.curriculum.runtime_capabilities import authoring_capabilities
 from app.schemas.api_models import Track
@@ -146,3 +147,42 @@ async def test_reference_fractions_opens_without_generation_and_preserves_privat
     visible = public_classroom(fraction_classroom())
     assert "answer" not in visible["scenes"][-1]["question"]
     assert visible["scenes"][1]["visual"]["elements"][0]["values"] == [2, 4]
+
+
+@pytest.mark.asyncio
+async def test_reference_energy_opens_without_generation_for_each_learner():
+    conn = AsyncMock()
+    records = {}
+
+    async def get(student_id, item_id):
+        return records.get((student_id, item_id))
+
+    async def save(student_id, item_id, **data):
+        record = {"id": student_id, "title": data["title"], "metadata": deepcopy(data["metadata"])}
+        records[student_id, item_id] = record
+        return record
+
+    skips = AsyncMock()
+    with (
+        patch("app.services.rate_limit.enforce_rate_limit", AsyncMock()),
+        patch("app.services.learning_loop.known_skills", AsyncMock(return_value=[])),
+        patch.object(api, "get_db_conn", AsyncMock(return_value=conn)),
+        patch.object(api.student_experience_store, "get", side_effect=get),
+        patch.object(api.student_experience_store, "claim", AsyncMock(return_value=SimpleNamespace(claimed=True))),
+        patch.object(api.student_experience_store, "save_ready", side_effect=save),
+        patch.object(api, "generate_json", skips),
+    ):
+        request = api.ClassroomRequest(topic="Forged topic", track=Track.APPLIED_MATHEMATICS)
+        first = await api.prepare_classroom("first", ENERGY_ITEM, request)
+        assert first["phase"] == "ready"
+        assert first["title"] == ENERGY_TITLE
+        assert first["request"]["track"] == "CREATION_SCIENCE"
+        assert first["request"]["targets"] == []
+        assert first["classroom"]["scenes"][2]["interaction"]["kind"] == "energy_ramp"
+        records["first", api.plan_key(ENERGY_ITEM)]["metadata"]["responses"]["predict-energy"] = {"text": "My own prediction."}
+        opened = await api.get_classroom("first", ENERGY_ITEM)
+        second = await api.prepare_classroom("second", ENERGY_ITEM, request)
+        assert opened["responses"]["predict-energy"]["text"] == "My own prediction."
+        assert second["responses"] == {}
+        skips.assert_not_called()
+    assert "answer" not in public_classroom(energy_classroom())["scenes"][-1]["question"]

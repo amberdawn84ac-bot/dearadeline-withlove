@@ -12,7 +12,7 @@ from typing import get_args
 from app.curriculum.classroom import Scene, Simulation, Speech
 from app.curriculum.interactive_models import Interaction
 
-CAPABILITY_REVISION = "native-teaching-v3"
+CAPABILITY_REVISION = "native-teaching-v4"
 
 _MECHANISMS = {
     "proportional": ("simulation", "Two nonnegative inputs; output is x*y."),
@@ -28,6 +28,10 @@ _MECHANISMS = {
     "water_heating": (
         "interaction",
         "100 g pure water, ice initially at -20 C at 1 atm; added energy 0–330 kJ, phase fractions and conserved mass. No pressure or substance control.",
+    ),
+    "energy_ramp": (
+        "interaction",
+        "Sled released from rest; mass 0.5–10 kg, height 0.5–5 m, descent 0–100%, and 0–80% of released gravitational energy transferred to thermal energy. Shows potential, kinetic, thermal, total energy (J) and speed (m/s). Fixed g=9.8 m/s²; prescribed thermal share, not a friction coefficient or time simulation.",
     ),
     "mass_balance": (
         "interaction",

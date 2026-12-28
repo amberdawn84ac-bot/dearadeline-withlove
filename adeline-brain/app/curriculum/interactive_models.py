@@ -87,6 +87,7 @@ class Interaction(BaseModel):
     model_config = ConfigDict(allow_inf_nan=False)
     kind: Literal[
         "water_heating",
+        "energy_ramp",
         "mass_balance",
         "diagram",
         "molecule_builder",
@@ -236,6 +237,23 @@ def water_heating(energy_kj):
     }
 
 
+def energy_ramp(mass_kg, height_m, descent_pct, thermal_pct):
+    """Idealized sliding sled, released from rest. Sled + Earth + track system."""
+    initial = mass_kg * 9.8 * height_m
+    released = initial * descent_pct / 100
+    thermal = released * thermal_pct / 100
+    kinetic = released - thermal
+    return {
+        "initial_j": initial,
+        "potential_j": initial - released,
+        "kinetic_j": kinetic,
+        "thermal_j": thermal,
+        "total_j": initial,
+        "speed_m_s": math.sqrt(2 * kinetic / mass_kg),
+        "remaining_height_m": height_m * (1 - descent_pct / 100),
+    }
+
+
 def mass_balance(soda_g, vinegar_g, progress, system):
     # 5% acetic acid by mass; NaHCO3 + CH3COOH -> CH3COONa + H2O + CO2.
     gas = min(soda_g / 84.0066, vinegar_g * 0.05 / 60.052) * 44.0095 * progress
@@ -275,6 +293,15 @@ def evaluate_interaction(spec: Interaction, inputs: dict) -> dict:
         if set(inputs) != {"energy_kj"}:
             raise ValueError("Water heating needs energy_kj only")
         return water_heating(bounded(inputs, "energy_kj", 0, 330))
+    if spec.kind == "energy_ramp":
+        if set(inputs) != {"mass_kg", "height_m", "descent_pct", "thermal_pct"}:
+            raise ValueError("Energy ramp needs mass_kg, height_m, descent_pct and thermal_pct only")
+        return energy_ramp(
+            bounded(inputs, "mass_kg", 0.5, 10),
+            bounded(inputs, "height_m", 0.5, 5),
+            bounded(inputs, "descent_pct", 0, 100),
+            bounded(inputs, "thermal_pct", 0, 80),
+        )
     if spec.kind == "mass_balance":
         if set(inputs) != {"soda_g", "vinegar_g", "progress", "system"} or inputs.get(
             "system"

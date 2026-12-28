@@ -76,3 +76,25 @@ describe('Investigation activities', () => {
     expect(screen.getByText(/Extra atoms remain extra/)).toBeInTheDocument();
   });
 });
+
+
+it('records and restores an energy ramp trial with the original prediction', async () => {
+  const lab: ClassroomScene = { ...scene, interaction: { ...scene.interaction!, kind: 'energy_ramp' } };
+  const saved = { text: prediction, activity: { stage: 'prediction' as const, prediction, inputs: {}, trials: [] } };
+  const save = vi.fn().mockResolvedValue(undefined);
+  const { unmount } = render(<ActivityLab scene={lab} saved={saved} saving={false} onSave={save} onDirty={vi.fn()} />);
+  fireEvent.change(screen.getByLabelText('Descent'), { target: { value: '100' } });
+  fireEvent.change(screen.getByLabelText('Released energy transferred to thermal'), { target: { value: '50' } });
+  fireEvent.click(screen.getByText('Record this result'));
+  expect(screen.getByRole('list', { name: 'Recorded trials' })).toHaveTextContent('kinetic 19.6 J; thermal 19.6 J; total 39.2 J');
+  fireEvent.change(screen.getByLabelText('Your observations'), { target: { value: 'The two stores share the energy.' } });
+  fireEvent.click(screen.getByText('Save observations and results'));
+  const inputs = { mass_kg: 2, height_m: 2, descent_pct: 100, thermal_pct: 50 };
+  const activity = { stage: 'observation' as const, prediction, inputs, trials: [inputs] };
+  await waitFor(() => expect(save).toHaveBeenCalledWith('The two stores share the energy.', activity));
+  unmount();
+  render(<ActivityLab scene={lab} saved={{ text: 'The two stores share the energy.', activity }} saving={false} onSave={vi.fn()} onDirty={vi.fn()} />);
+  expect(screen.getByLabelText('Descent')).toHaveValue('100');
+  expect(screen.getByLabelText('Released energy transferred to thermal')).toHaveValue('50');
+  expect(screen.getByLabelText('Your observations')).toHaveValue('The two stores share the energy.');
+});

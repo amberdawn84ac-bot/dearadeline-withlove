@@ -30,6 +30,7 @@ afterEach(cleanup);
 describe('curriculum library',()=>{
   it('browses chapter and links saved and new lessons for the selected learner',async()=>{
     render(<CurriculumLibrary studentId="learner-one"/>);
+    expect(screen.getByRole('link',{name:'Try the energy investigation'})).toHaveAttribute('href','/dashboard/lesson/reference-energy-ramp');
     const subject=await screen.findByRole('button',{name:/Science & Creation/});
     expect(screen.queryByText('Energy transfer')).toBeNull();
     fireEvent.click(subject);
