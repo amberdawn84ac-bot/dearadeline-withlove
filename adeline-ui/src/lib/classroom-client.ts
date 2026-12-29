@@ -19,7 +19,7 @@ export type LearnerContext = {
 export type ClassroomRequest = { topic: string; track: ClassroomTrack; level: string; targets: string[]; materials: string; learning_need?: string; learner_context?: LearnerContext | null; action: 'plan' | 'build' };
 export type SceneType = 'slide' | 'interactive' | 'quiz' | 'pbl';
 type Variable = { label: string; unit: string; minimum: number; maximum: number; initial: number; step: number };
-export type SceneMaterial = { id: string; kind: 'text' | 'link' | 'image'; evidence_scope?: 'link_metadata' | 'image_description' | 'illustrative_example'; title: string; content?: string; url?: string; image_url?: string; attribution?: string; license_url?: string; supports?: string };
+export type SceneMaterial = { id: string; kind: 'text' | 'link' | 'image'; evidence_scope?: 'link_metadata' | 'image_description' | 'illustrative_example'; evidence_purpose?: 'inspect_source' | 'metadata_evidence'; metadata_excerpt?: string | null; title: string; content?: string; url?: string; image_url?: string; attribution?: string; license_url?: string; supports?: string };
 export type VisualElement = {
   id: string; type: 'text' | 'image' | 'shape' | 'line' | 'table' | 'formula' | 'chart' | 'layer_stack' | 'number_line' | 'fraction_area' | 'process' | 'timeline';
   text?: string; alt?: string; url?: string | null; labels?: string[]; values?: number[];

@@ -271,7 +271,10 @@ def scene_delivery_rules(context):
     rules += ("A source with evidence_scope=link_metadata supplies a link and description, not the original text. "
               "Cite only what its actual supplied metadata establishes. Do not invent exact quotations, "
               "statistics or dates; if the task needs the original, direct the learner to inspect it and "
-              "provide an explicitly illustrative practice case if it cannot be opened. ")
+              "provide an explicitly illustrative practice case if it cannot be opened. "
+              "For each source_use distinguish inspect_source (an invitation to inspect the original; "
+              "metadata_excerpt must be null) from metadata_evidence (quote an exact short substring of "
+              "the supplied title or content establishing a specific claim; this is metadata, not the full source). ")
     if brief.get("purpose") == "explain":
         rules += "Include a separate worked-through example (conceptual or numerical) distinct from the main explanation and learner task. "
     if mechanism in INTERACTION_AUTHORING_FIELDS:

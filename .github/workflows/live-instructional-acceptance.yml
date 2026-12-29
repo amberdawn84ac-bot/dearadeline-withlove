@@ -1,0 +1,62 @@
+name: Live instructional acceptance (paid, synthetic)
+on:
+  workflow_dispatch:
+    inputs:
+      track:
+        description: 'One track to calibrate (one plan and two sample scenes)'
+        required: true
+        type: choice
+        options:
+          - APPLIED_MATHEMATICS
+          - CREATION_SCIENCE
+          - HEALTH_NATUROPATHY
+          - HOMESTEADING
+          - GOVERNMENT_ECONOMICS
+          - JUSTICE_CHANGEMAKING
+          - DISCIPLESHIP
+          - TRUTH_HISTORY
+          - ENGLISH_LITERATURE
+          - CREATIVE_ECONOMY
+      provider:
+        description: 'Explicitly configured provider; never uses production database credentials'
+        required: true
+        type: choice
+        options:
+          - openai
+          - gemini
+permissions:
+  contents: read
+concurrency:
+  group: live-instructional-acceptance
+  cancel-in-progress: false
+jobs:
+  calibrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      ADELINE_ENV: test
+      RUN_LIVE_TRACK_AUTHORING: "1"
+      TRACK: ${{ inputs.track }}
+      PROVIDER: ${{ inputs.provider }}
+      POSTGRES_DSN: postgresql://localhost:5432/adeline_test
+      OPENAI_API_KEY: ${{ inputs.provider == 'openai' && secrets.OPENAI_API_KEY || '' }}
+      GEMINI_API_KEY: ${{ inputs.provider == 'gemini' && secrets.GEMINI_API_KEY || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify selected test credential exists (do not print it)
+        run: |
+          if [ "$PROVIDER" = openai ]; then
+            test -n "$OPENAI_API_KEY" || { echo 'Configure the OPENAI_API_KEY repository secret for this isolated paid test.'; exit 1; }
+          else
+            test -n "$GEMINI_API_KEY" || { echo 'Configure the GEMINI_API_KEY repository secret for this isolated paid test.'; exit 1; }
+          fi
+      - name: Install dependencies
+        working-directory: adeline-brain
+        run: pip install -r requirements.lock
+      - name: Generate and structurally validate one synthetic track sample
+        working-directory: adeline-brain
+        run: |
+          python -m pytest tests/test_live_track_authoring.py -k "$TRACK" -s -q

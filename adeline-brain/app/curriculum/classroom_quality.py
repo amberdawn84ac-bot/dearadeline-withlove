@@ -102,6 +102,14 @@ def validate_teaching_scene(
         )
     source_ids = {source["id"] for source in sources}
     cited = {use.source_id for use in scene.source_uses}
+    by_source = {source["id"]: source for source in sources}
+    for use in scene.source_uses:
+        if use.evidence_purpose == "metadata_evidence":
+            source = by_source.get(use.source_id, {})
+            excerpt = " ".join((use.metadata_excerpt or "").split())
+            if not any(excerpt in " ".join(str(source.get(field) or "").split())
+                       for field in ("title", "content")):
+                raise ValueError("A metadata evidence excerpt must occur exactly in the supplied source title or description, not an invented quotation.")
     approved_images = {
         source["image_url"]
         for source in sources

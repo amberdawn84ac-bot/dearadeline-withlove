@@ -391,6 +391,7 @@ function ClassroomPlayerSession({ state, studentId, itemId, grade, initialDrafts
             {material.evidence_scope === 'link_metadata' && <p className="text-xs font-semibold">Source description · open the original to examine its evidence.</p>}
             {material.evidence_scope === 'image_description' && <p className="text-xs font-semibold">Image description · inspect the image and its attribution.</p>}
             {material.content && <p className="whitespace-pre-line leading-7">{material.content}</p>}
+            {material.metadata_excerpt && material.evidence_purpose === 'metadata_evidence' && <blockquote className="border-l-2 border-[#b8c9b9] pl-3 text-sm"><b>Exact source-description excerpt</b><p>{material.metadata_excerpt}</p></blockquote>}
             {material.supports && <p className="leading-7">{material.supports}</p>}
             {material.url && <a href={material.url} target="_blank" rel="noopener noreferrer" className="inline-block font-semibold underline">{material.kind === 'image' ? 'Open the image source' : 'Open the reading or source'} →</a>}
             {material.attribution && <p className="text-xs leading-5">{material.attribution}</p>}

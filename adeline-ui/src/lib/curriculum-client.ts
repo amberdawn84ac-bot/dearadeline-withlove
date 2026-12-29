@@ -87,5 +87,8 @@ export type CatalogCoverage = {
   tracks:{id:string;title:string;flexible_concepts:number;grades:CoverageCell[]}[];
   unallocated_or_unknown_track:Record<string,number>;nonterminal_containers:number;
   dangling_reviewed_edges:number;scope:string;
+  source_baseline?: {available:boolean;expected:number;present:number;missing:number;allocation_differences:number;
+    subjects:{subject:string;expected:number;present:number;missing:number;allocation_differences:number}[];
+    sample_missing_ids:string[];sample_changed_ids:string[];scope:string;};
 };
 export const getCatalogCoverage = () => request<CatalogCoverage>('/library/coverage');

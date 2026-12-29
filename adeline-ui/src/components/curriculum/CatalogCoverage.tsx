@@ -21,6 +21,16 @@ export default function CatalogCoverage() {
     {data&&<div className="mt-3 space-y-4">
       <p className="text-sm">{data.scope}</p>
       <p className="text-sm">{data.dangling_reviewed_edges} reviewed prerequisite references without catalog endpoints. {Object.values(data.unallocated_or_unknown_track).reduce((sum,n)=>sum+n,0)} terminal entries lack a valid grade or track allocation.</p>
+      {data.source_baseline&&<section className="rounded-xl border p-3">
+        <h3 className="font-semibold">Reviewed primary-source baseline</h3>
+        {!data.source_baseline.available?<p className="text-sm">The shipped source baseline is unavailable. Completeness cannot be assessed.</p>:<>
+          <p className="mt-2 text-sm">{data.source_baseline.present.toLocaleString()} of {data.source_baseline.expected.toLocaleString()} exact reviewed objective IDs present; {data.source_baseline.missing} missing, {data.source_baseline.allocation_differences} grade or track differences.</p>
+          <p className="mt-1 text-sm">{data.source_baseline.scope}</p>
+          <ul className="mt-2 text-sm">{data.source_baseline.subjects.map(s=><li key={s.subject}>{s.subject}: {s.present}/{s.expected} present; {s.missing} missing; {s.allocation_differences} allocation differences</li>)}</ul>
+          {data.source_baseline.sample_missing_ids.length>0&&<details className="mt-2"><summary>Missing objective ID examples</summary><ul className="break-all text-sm">{data.source_baseline.sample_missing_ids.map(id=><li key={id}>{id}</li>)}</ul></details>}
+          {data.source_baseline.sample_changed_ids.length>0&&<details className="mt-2"><summary>Allocation difference ID examples</summary><ul className="break-all text-sm">{data.source_baseline.sample_changed_ids.map(id=><li key={id}>{id}</li>)}</ul></details>}
+        </>}
+      </section>}
       {data.tracks.map(track=><details key={track.id} className="rounded-xl border p-3">
         <summary className="cursor-pointer font-semibold">{track.title} · {track.grades.filter(g=>g.no_allocated_objective).length} of 14 levels without allocated topics</summary>
         <p className="mt-2 text-sm">{track.flexible_concepts} flexible-level concepts are not counted toward any grade.</p>

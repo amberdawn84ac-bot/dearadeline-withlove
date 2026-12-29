@@ -1,5 +1,9 @@
 """Catalog integrity and allocation audit, not a claim of curriculum sufficiency."""
 from collections import Counter
+from functools import lru_cache
+import json
+import logging
+from pathlib import Path
 from app.services.curriculum_library import ASSIGNABLE, TRACK_NAMES, _band_range, grade_label
 
 
@@ -52,12 +56,60 @@ def coverage_report(standards, concepts, gaps):
         "unallocated_or_unknown_track": dict(invalid),
         "nonterminal_containers": categories["containers"],
         "dangling_reviewed_edges": int(gaps),
-        "scope": "Catalog entries and current metadata only. A cell with entries is not proof of complete standards coverage, sequence validity, lesson quality, or learner mastery.",
+        "scope": "Catalog entries and current grade allocations only (a grade-band source may be assigned to one representative grade). A cell with entries is not proof of complete standards coverage, sequence validity, lesson quality, or learner mastery.",
+    }
+
+
+@lru_cache(maxsize=1)
+def shipped_source_baseline():
+    """Only objective definitions anchored to the repository's reviewed source snapshots."""
+    path = Path(__file__).resolve().parents[2] / "data" / "seeds" / "oas_to_8track.json"
+    rows = json.loads(path.read_text())["mappings"]
+    baseline = {}
+    for row in rows:
+        source = row.get("source_record")
+        if not source or row.get("authored_subskill") or not source.get("sha256"):
+            continue
+        node = row.get("standard_node") or row.get("neo4j_node")
+        identity = node["properties"]["id"]
+        baseline[identity] = {"subject":row["subject"], "track":row["track"], "grade":row["grade"],
+                              "version":source.get("version"), "sha256":source["sha256"]}
+    return baseline
+
+
+def compare_source_baseline(expected, standards):
+    actual = {row["id"]: row for row in standards}
+    grouped = {}
+    missing = []
+    changed = []
+    for identity, source in expected.items():
+        subject = source["subject"]
+        summary = grouped.setdefault(subject, {"expected":0,"present":0,"missing":0,"allocation_differences":0})
+        summary["expected"] += 1
+        row = actual.get(identity)
+        if row is None:
+            summary["missing"] += 1
+            missing.append(identity)
+        else:
+            summary["present"] += 1
+            if (row["track"], row["grade"]) != (source["track"], source["grade"]):
+                summary["allocation_differences"] += 1
+                changed.append(identity)
+    return {
+        "available": bool(expected),
+        "expected": len(expected),
+        "present": len(expected)-len(missing),
+        "missing": len(missing),
+        "allocation_differences": len(changed),
+        "subjects": [{"subject":subject, **summary} for subject, summary in sorted(grouped.items())],
+        "sample_missing_ids": sorted(missing)[:20],
+        "sample_changed_ids": sorted(changed)[:20],
+        "scope": "Exact identifiers anchored to the repository's reviewed primary-source snapshots; not a fresh external standards review.",
     }
 
 
 async def audit_catalog(conn):
-    standards = await conn.fetch('''SELECT track,grade,"progressionReviewStatus" AS review_status,
+    standards = await conn.fetch('''SELECT code AS id,track,grade,"progressionReviewStatus" AS review_status,
         "progressionIsTerminal" AS terminal,"progressionSourceTitle" AS source_title,
         "progressionSourceUrl" AS source_url,"progressionSourceVersion" AS source_version
         FROM "OASStandard"''')
@@ -74,4 +126,10 @@ async def audit_catalog(conn):
           WHERE e."reviewStatus"='VERIFIED' AND e."relationType"='PREREQUISITE_FOR'
               AND (a.code IS NULL OR b.code IS NULL)
     ) gaps''')
-    return coverage_report(standards, concepts, gaps)
+    report = coverage_report(standards, concepts, gaps)
+    try:
+        report["source_baseline"] = compare_source_baseline(shipped_source_baseline(), standards)
+    except (OSError, ValueError, KeyError, TypeError):
+        logging.getLogger(__name__).warning("Reviewed source baseline unavailable", exc_info=True)
+        report["source_baseline"] = compare_source_baseline({}, standards)
+    return report
