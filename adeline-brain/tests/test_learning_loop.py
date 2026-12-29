@@ -413,3 +413,61 @@ async def test_provider_failure_preserves_work_and_retry_can_review_it(db):
                 AsyncMock(return_value=Review(findings=[finding()])),
             )
         )["status"] == "reviewed"
+
+
+@pytest.mark.asyncio
+async def test_instructional_readiness_reads_reviewed_graph_and_learner_owned_evidence(db):
+    from app.services.instructional_readiness import instructional_readiness, lesson_context
+
+    db.query("""
+        CREATE TABLE "CurriculumConceptPrerequisite" ("conceptId" text,"prerequisiteId" text,"reviewStatus" text);
+        CREATE TABLE "OASStandardRelation" ("toStandardId" text,"fromStandardId" text,"reviewStatus" text,"relationType" text);
+        INSERT INTO "CurriculumConcept" VALUES
+            ('fraction','Equal wholes','Compare equal parts.','APPLIED_MATHEMATICS'),
+            ('count','Count parts','Count units.','APPLIED_MATHEMATICS'),
+            ('irrelevant','Unreviewed edge','Not yet verified.','APPLIED_MATHEMATICS');
+        INSERT INTO "OASStandard" VALUES
+            ('STD.1','Use ratios','APPLIED_MATHEMATICS'),
+            ('STD.0','Compare quantities','APPLIED_MATHEMATICS'),
+            ('STD.ignored','Unreviewed relation','APPLIED_MATHEMATICS');
+        INSERT INTO "CurriculumConceptPrerequisite" VALUES
+            ('ratio-1','fraction','INTERNAL_CURATED'),
+            ('fraction','count','VERIFIED'),
+            ('ratio-1','irrelevant','PENDING');
+        INSERT INTO "OASStandardRelation" VALUES
+            ('STD.1','STD.0','VERIFIED','PREREQUISITE_FOR'),
+            ('STD.1','STD.ignored','PENDING','PREREQUISITE_FOR'),
+            ('STD.1','STD.ignored','VERIFIED','FEEDS_INTO');
+        INSERT INTO "EvidenceAttempt"(id,"studentId","canonicalSlug","lessonId",kind,content,"submissionKey") VALUES
+            ('child-work','child','lesson','lesson','observation','{"text":"My comparison"}','child-work'),
+            ('other-work','other','lesson','lesson','observation','{"text":"My comparison"}','other-work');
+        INSERT INTO "EvidenceEvaluation"("attemptId","evaluatorId","skillId",result,reasoning) VALUES
+            ('child-work','reviewer','fraction','developing','Needs equal wholes'),
+            ('other-work','reviewer','count','demonstrated','Correct comparison'),
+            ('child-work','reviewer','STD.1','demonstrated','Correct application');
+        INSERT INTO "StudentSkillState"("studentId","skillId",status,"lastEvidenceId","lastDemonstratedAt") VALUES
+            ('child','fraction','developing','child-work',NULL),
+            ('child','count','secure','other-work',now()),
+            ('child','STD.1','demonstrated','child-work',now()-interval '16 days'),
+            ('other','count','demonstrated','other-work',now());
+        """, exec=True)
+    targets, context = await lesson_context(db, "child", ["ratio-1", "STD.1", "not-real"], "APPLIED_MATHEMATICS")
+    assert {r["id"] for r in targets} == {"ratio-1", "STD.1"}
+    assert context["unresolved_targets"] == ["not-real"]
+    assert context["graph_incomplete"]
+    assert [(r["id"], r["action"]) for r in context["targets"]] == [
+        ("ratio-1", "diagnose_then_teach"), ("STD.1", "retrieve")
+    ]
+    assert [(r["id"], r["action"]) for r in context["foundations"]] == [
+        ("count", "diagnose_then_teach"),
+        ("STD.0", "diagnose_then_teach"),
+        ("fraction", "reinforce"),
+    ]
+    other = await instructional_readiness(db, "other", ["ratio-1"])
+    assert [(r["id"], r["action"]) for r in other["foundations"]] == [
+        ("count", "retrieve"), ("fraction", "diagnose_then_teach")
+    ]
+    assert "My comparison" not in json.dumps(context)
+    assert "child-work" not in json.dumps(context)
+    assert await db.fetchval('SELECT COUNT(*) FROM "EvidenceEvaluation"') == 3
+    assert await db.fetchval('SELECT COUNT(*) FROM "TranscriptEntry"') == 0

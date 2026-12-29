@@ -6,6 +6,7 @@ import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import ClassroomPlayer from '@/components/classroom/ClassroomPlayer';
 import LearnerPreferences from '@/components/classroom/LearnerPreferences';
+import ReadinessSummary from '@/components/classroom/ReadinessSummary';
 import { getSavedTodayPlan, getLearningPlan } from '@/lib/brain-client';
 import { ClassroomRequestError, getClassroom, prepareClassroom, TRACKS, ClassroomRequest, ClassroomState, ClassroomTrack } from '@/lib/classroom-client';
 import { REFERENCE_LESSONS } from '@/lib/reference-lessons';
@@ -145,6 +146,7 @@ function StudentExperience({ student, itemId }: { student: NonNullable<ReturnTyp
         {custom&&<button type="button" className="underline min-h-11" disabled={busy||waitingToRetry||request.topic.trim().length<3} onClick={()=>void act('plan')}>Plan just one lesson</button>}
       </form>}
       {state?.plan && <div className="mt-7 space-y-5"><h2 className="text-2xl">{state.plan.title}</h2><p className="text-lg">{state.plan.essential_question}</p><p>{state.plan.understanding}</p><ol className="list-decimal space-y-3 pl-5">{state.plan.scenes?.map(scene => <li key={scene.id}><b>{scene.title}</b><p className="mt-1 text-sm leading-6">{scene.objective}</p></li>)}</ol><p><b>What they’ll show:</b> {state.plan.demonstration}</p></div>}
+      {state?.plan && state.instructional_context && <ReadinessSummary context={state.instructional_context} />}
       {custom&&state?.phase==='planned'&&<button className="mr-5 underline min-h-11" disabled={busy} onClick={()=>void mapUnit()}>Map this as a full unit</button>}
       {state?.phase === 'planned' && <button onClick={() => void act('build')} disabled={busy || waitingToRetry} className="mt-7 min-h-12 rounded-xl bg-[#183d32] px-6 py-3 text-white disabled:opacity-50">{busy ? 'Starting…' : 'Let’s explore'}</button>}
       {state?.phase === 'building' && <p role="status" className="mt-7 rounded-xl bg-[#f2ead7] p-5">Adeline is preparing your exploration. {state.built_scenes ?? 0} scenes saved. You can return to this page.</p>}

@@ -549,6 +549,15 @@ each with a correct category and a reason. Use sorting for meaningful classifica
 or comparison, never ambiguous cases that require multiple correct categories.
 Use an interactive scene only if one of these mechanisms accurately serves this
 lesson; never force an unrelated simulation. Use a project for other real tasks.
+Use instructional_context as a server-derived snapshot, not a new set of award targets.
+For each diagnose_then_teach item, probe readiness without assuming failure, then
+teach missing understanding. For reinforce or reteach, vary the representation and
+contrast a common error; do not invent an individual misconception. For retrieve,
+ask for delayed recall or reconstruction before giving help. For transfer, use an
+unfamiliar application. Address foundational items deepest-first, grouping related
+ideas when suitable; do not claim omitted foundations were verified. Unmapped scope
+is concept exploration: do not invent curriculum identities. Treat the track_strategy
+as a suggested instructional pattern, not an obligation to force a mismatched visual.
 Respect exact supplied progression targets. If knowledge is missing, teach it;
 do not assert an official prerequisite that wasn't supplied. Facts from outside
 sources must be supplied in context. Do not invent quotations, dates or URLs.
@@ -577,6 +586,9 @@ SCENE_POLICY = """Create exactly the requested scene using the supplied schema.
 Follow the supplied learner_context throughout the activity, examples, instructions
 and narration. Working grade is an authoring input, not a mastery award. Do not
 invent missing learner history, diagnoses, or family members.
+Use instructional_context consistently with the plan: probe uncertain foundations,
+use different models for developing skills, and require fresh independent transfer.
+Never reveal a learner's readiness labels as an identity or describe unknown as failure.
 Use the supplied runtime_capabilities as the delivery boundary. Future features
 are not available until both their schema and player are implemented and tested.
 Follow the classroom blueprint and roster, preserve scene id/type and the common

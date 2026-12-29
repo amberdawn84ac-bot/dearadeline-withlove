@@ -69,6 +69,7 @@ from app.curriculum.learner_context import (
 from app.curriculum.runtime_capabilities import authoring_capabilities
 from app.curriculum.scene_materials import available_sources
 from app.schemas.api_models import Track
+from app.services.instructional_readiness import READINESS_REVISION, lesson_context, unmapped_context
 
 class ReferenceSpec(NamedTuple):
     title: str
@@ -312,7 +313,7 @@ class Submission(BaseModel):
     draft_revision: int | None = Field(default=None, ge=0)
 
 
-def classroom_slug(request, learner_id=None):
+def classroom_slug(request, learner_id=None, readiness=None):
     # Namespace is a hard boundary against all previous canonical seeds/caches.
     return hashlib.sha256(
         json.dumps(
@@ -320,6 +321,8 @@ def classroom_slug(request, learner_id=None):
                 CLASSROOM_VERSION,
                 CLASSROOM_AUTHORING_REVISION,
                 RUBRIC_CONTRACT_REVISION,
+                READINESS_REVISION,
+                readiness,
                 authoring_capabilities()["fingerprint"],
                 request.topic.strip().lower(),
                 request.track.value,
@@ -331,7 +334,7 @@ def classroom_slug(request, learner_id=None):
                 request.materials,
                 request.learning_need,
                 learner_id
-                if private_authoring(
+                if request.targets or private_authoring(
                     request.level, request.materials, request.learning_need
                 )
                 else None,
@@ -379,6 +382,8 @@ def public_state(record):
             phase="failed",
             error="Building was interrupted. Resume from the saved scenes.",
         )
+    if doc.get("instructional_context"):
+        result["instructional_context"] = doc["instructional_context"]
     blueprint = Blueprint.model_validate(doc["blueprint"])
     if doc["phase"] == "ready":
         result["drafts_available"] = True
@@ -1145,6 +1150,7 @@ async def build_document(student_id, item_id):
                     ).authoring_context(),
                     "supplied_resources": sources,
                     "curriculum_targets": doc.get("curriculum_targets", []),
+                    "instructional_context": doc.get("instructional_context", {}),
                     "runtime_capabilities": authoring_capabilities(),
                     "authoring_revision": doc.get("authoring_revision"),
                     "rubric_contract": doc.get("rubric_contract"),
@@ -1178,6 +1184,7 @@ async def build_document(student_id, item_id):
                     "learner_context": learner_ctx,
                     "supplied_resources": sources,
                     "curriculum_targets": doc.get("curriculum_targets", []),
+                    "instructional_context": doc.get("instructional_context", {}),
                     "runtime_capabilities": authoring_capabilities(),
                     "authoring_revision": doc.get("authoring_revision"),
                     "rubric_contract": doc.get("rubric_contract"),
@@ -1196,6 +1203,7 @@ async def build_document(student_id, item_id):
                     "request": doc["request"],
                     "learner_context": learner_ctx,
                     "curriculum_targets": doc.get("curriculum_targets", []),
+                    "instructional_context": doc.get("instructional_context", {}),
                     "supplied_resources": sources,
                 },
             )
@@ -1343,7 +1351,22 @@ async def prepare_classroom(
         ):
             raise HTTPException(409, "Use a new exploration id for a different topic.")
         return public_state(record)
-    slug = plan_item_id if is_reference else classroom_slug(body, student_id)
+    # Read readiness before deriving canonical identity. A new exploration after
+    # a review must not silently reuse a lesson written for earlier readiness,
+    # nor may siblings share a canonical that contains personalized instruction.
+    instructional_context = unmapped_context(body.track.value)
+    curriculum_targets = []
+    if body.targets and not is_reference:
+        readiness_conn = await get_db_conn()
+        try:
+            curriculum_targets, instructional_context = await lesson_context(
+                readiness_conn, student_id, body.targets, body.track.value
+            )
+        finally:
+            await readiness_conn.close()
+    slug = plan_item_id if is_reference else classroom_slug(
+        body, student_id, readiness=[instructional_context, curriculum_targets]
+    )
     claim = await student_experience_store.claim(
         student_id, plan_key(plan_item_id), slug
     )
@@ -1361,7 +1384,8 @@ async def prepare_classroom(
         await planning_conn.execute("SELECT pg_advisory_lock($1)", shared_lock)
         from app.services.learning_loop import known_skills
 
-        curriculum_targets = await known_skills(planning_conn, body.targets)
+        if is_reference:
+            curriculum_targets = await known_skills(planning_conn, body.targets)
         canonical = await canonical_store.get(slug) if not is_reference else None
         canonical_metadata = ((canonical or {}).get("blocks") or [{}])[0].get(
             "metadata"
@@ -1379,6 +1403,7 @@ async def prepare_classroom(
                 "responses": {},
                 "source_context": list(reference.sources) if reference else canonical_metadata.get("source_context", []),
                 "curriculum_targets": curriculum_targets,
+                **({} if is_reference else {"instructional_context": instructional_context}),
             }
         else:
             from app.services.resource_router import ResourceQuery, resource_router
@@ -1411,6 +1436,7 @@ async def prepare_classroom(
                             ).values()
                         ),
                         "curriculum_targets": curriculum_targets,
+                        "instructional_context": instructional_context,
                         "runtime_capabilities": authoring_capabilities(),
                         "authoring_revision": CLASSROOM_AUTHORING_REVISION,
                         "rubric_contract": RUBRIC_CONTRACT_REVISION,
@@ -1436,6 +1462,7 @@ async def prepare_classroom(
                 "source_context": source_context,
                 "learner_context": learners.authoring_context(),
                 "curriculum_targets": curriculum_targets,
+                "instructional_context": instructional_context,
                 "runtime_capabilities": authoring_capabilities(),
                 "canonical_slug": slug,
                 "responses": {},

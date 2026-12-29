@@ -180,9 +180,30 @@ class Unit(BaseModel):
 
     @model_validator(mode="after")
     def valid(self):
-        keys = {p.key for p in self.parts}
-        if len(keys) != len(self.parts) or any(set(p.needs_keys) - keys for p in self.parts):
+        parts = {p.key: p for p in self.parts}
+        if len(parts) != len(self.parts) or any(
+            set(p.needs_keys) - parts.keys() or (p.parent and p.parent not in parts)
+            for p in self.parts
+        ):
             raise ValueError("Invalid unit references")
+        # Prerequisite and expansion graphs must independently be acyclic.
+        # Reordering the visual outline is allowed and does not alter dependencies.
+        for parents in (False, True):
+            active, done = set(), set()
+            def visit(key):
+                if key in active:
+                    raise ValueError("Unit dependencies cannot contain cycles")
+                if key in done:
+                    return
+                active.add(key)
+                part = parts[key]
+                links = ([part.parent] if part.parent else []) if parents else part.needs_keys
+                for link in links:
+                    visit(link)
+                active.remove(key)
+                done.add(key)
+            for key in parts:
+                visit(key)
         return self
 
 
@@ -349,25 +370,11 @@ async def candidates(conn, focus):
 
 
 async def foundations(conn, uid, ids):
-    if not ids:
-        return []
-    return await conn.fetch("""
-        WITH RECURSIVE edges AS (
-          SELECT "conceptId" AS dest,"prerequisiteId" AS src FROM "CurriculumConceptPrerequisite"
-          UNION SELECT "toStandardId","fromStandardId" FROM "OASStandardRelation"
-            WHERE "reviewStatus"='VERIFIED' AND "relationType"='PREREQUISITE_FOR'
-        ), prior(id,depth) AS (
-          SELECT src,1 FROM edges WHERE dest=ANY($1::text[])
-          UNION SELECT e.src,p.depth+1 FROM prior p JOIN edges e ON e.dest=p.id WHERE depth<16
-        ) SELECT p.id,COALESCE(c.title,o.description) AS title,COALESCE(s.status,'unknown') AS status
-          FROM prior p LEFT JOIN "CurriculumConcept" c ON c.id=p.id
-          LEFT JOIN "OASStandard" o ON o.code=p.id
-          LEFT JOIN "StudentSkillState" s ON s."studentId"=$2 AND s."skillId"=p.id
-          WHERE NOT p.id=ANY($1::text[]) AND COALESCE(c.title,o.description) IS NOT NULL
-            AND COALESCE(s.status,'unknown') NOT IN ('demonstrated','secure')
-          GROUP BY p.id,c.title,o.description,s.status
-          ORDER BY (s.status IS NOT DISTINCT FROM 'developing') DESC,max(depth) DESC,p.id LIMIT 6
-        """, ids, uid)
+    from app.services.instructional_readiness import instructional_readiness
+
+    snapshot = await instructional_readiness(conn, uid, ids)
+    return [row for row in snapshot["foundations"]
+            if row["status"] not in ("demonstrated", "secure")][:6]
 
 
 @router.post("/adaptive/plan")
@@ -393,11 +400,13 @@ async def adapt(body: Focus, uid: str = Depends(get_current_user_id)):
             if (match.skill in choices and match.confidence >= 0.9
                     and match.proof_quote.strip() in body.lane.proof and len(match.proof_quote.strip()) >= 8):
                 selected[match.skill] = choices[match.skill]
+    from app.services.instructional_readiness import instructional_readiness
+
     async with database() as conn:
-        prior = await foundations(conn, uid, list(selected))
-        status = {r["skillId"]: r["status"] for r in await conn.fetch(
-            'SELECT "skillId", status FROM "StudentSkillState" WHERE "studentId"=$1 AND "skillId"=ANY($2::text[])',
-            uid, list(selected))}
+        snapshot = await instructional_readiness(conn, uid, list(selected))
+    prior = [r for r in snapshot["foundations"]
+             if r["status"] not in ("demonstrated", "secure")][:6]
+    status = {r["id"]: r["status"] for r in snapshot["targets"]}
     checks = [("Revisit " if r["status"] == "developing" else "Check first • ") + r["title"][:130] for r in prior]
     steps = [("Use a fresh transfer problem for " if status.get(k) in ("secure", "demonstrated")
               else "Reteach with another model for " if status.get(k) == "developing"

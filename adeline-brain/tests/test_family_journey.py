@@ -40,6 +40,22 @@ def checked(response):
     return response.json()
 
 
+async def current_classroom_slug(request, student_id):
+    """Seed fixture canonicals for the actual readiness snapshot at opening time."""
+    from app.services.instructional_readiness import lesson_context, unmapped_context
+
+    body = classrooms.ClassroomRequest(**request)
+    context = unmapped_context(body.track.value)
+    targets = []
+    if body.targets:
+        conn = await config.get_db_conn()
+        try:
+            targets, context = await lesson_context(conn, student_id, body.targets, body.track.value)
+        finally:
+            await conn.close()
+    return classrooms.classroom_slug(body, student_id, readiness=[context, targets])
+
+
 def token(student_id, ttl=300):
     return jwt.encode(
         {"sub": student_id, "aud": "authenticated", "exp": time.time() + ttl},
@@ -579,24 +595,6 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
         finally:
             await conn.close()
 
-        for request, classroom in (
-            (second_request, reference.model_copy(update={
-                "scenes": [
-                    s.model_copy(update={"learner_task": "Explain the changed boundary and design a sampling schedule."})
-                    if s.id == scene.id else s for s in reference.scenes
-                ],
-            })),
-        ):
-            slug = classrooms.classroom_slug(classrooms.ClassroomRequest(**request), learner)
-            await canonical_store.canonical_store.save(slug, {
-                "id": slug, "topic": request["topic"], "title": reference.blueprint.title,
-                "track": request["track"], "oas_standards": [],
-                "researcher_activated": False, "agent_name": "CI seed",
-                "blocks": [{"metadata": {
-                    "classroom": classroom.model_dump(),
-                    "source_context": [ESTUARY_SOURCE],
-                }}],
-            })
         async with AsyncClient(
             transport=ASGITransport(app=production_app), base_url="http://test",
             headers={"Authorization": f"Bearer {session(learner)}"},
@@ -797,6 +795,26 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
             credits = checked(await client.get(credit_path))
             assert credits["approvedCourses"] == []
 
+            # Transfer is authored after the first reviewed demonstration; its
+            # cache identity must use the newly demonstrated readiness state.
+            for request, classroom in (
+                (second_request, reference.model_copy(update={
+                    "scenes": [
+                        s.model_copy(update={"learner_task": "Explain the changed boundary and design a sampling schedule."})
+                        if s.id == scene.id else s for s in reference.scenes
+                    ],
+                })),
+            ):
+                slug = await current_classroom_slug(request, learner)
+                await canonical_store.canonical_store.save(slug, {
+                    "id": slug, "topic": request["topic"], "title": reference.blueprint.title,
+                    "track": request["track"], "oas_standards": [],
+                    "researcher_activated": False, "agent_name": "CI seed",
+                    "blocks": [{"metadata": {
+                        "classroom": classroom.model_dump(),
+                        "source_context": [ESTUARY_SOURCE],
+                    }}],
+                })
             second_path = f"{collection}/transfer-{suffix}"
             assert checked(await client.post(second_path, json=second_request))["phase"] == "ready"
             second_submission = {
@@ -897,7 +915,7 @@ async def test_four_day_household_work_and_review(monkeypatch):
                     key = next_for_child[child]["item"]
                     request = next_for_child[child]["request"]
                     assert request["level"] == f"Age {age}, grade {grade}"
-                slug = classrooms.classroom_slug(classrooms.ClassroomRequest(**request), child)
+                slug = await current_classroom_slug(request, child)
                 await canonical_store.canonical_store.save(slug, {
                     "id": slug, "topic": request["topic"], "title": base.blueprint.title,
                     "track": request["track"], "oas_standards": [], "researcher_activated": False,
@@ -1639,7 +1657,7 @@ async def test_classroom_private_drafts_resume_without_awarding_evidence(monkeyp
         plan = blueprint()
         plan["scenes"][0].update(type="interactive", purpose="independent_attempt")
         model = Classroom(blueprint=Blueprint(**plan), scenes=[model_scene(), *[Scene(**scene(i)) for i in range(1, 4)]])
-        slug = classrooms.classroom_slug(classrooms.ClassroomRequest(**request), learner)
+        slug = await current_classroom_slug(request, learner)
         await canonical_store.canonical_store.save(slug, {
             "id": slug, "topic": request["topic"], "title": model.blueprint.title, "track": request["track"],
             "oas_standards": [], "researcher_activated": False, "agent_name": "CI seed",
