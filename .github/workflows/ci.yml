@@ -88,16 +88,13 @@ jobs:
         run: |
           cd adeline-brain
           export POSTGRES_DSN="postgresql""://${PGUSER}:${PGPASSWORD}@${PGHOST}:${PGPORT}/${PGDATABASE}"
-          # Remaining exclusions are tracked by docs/CODE_QUALITY_REMEDIATION.md.
-          # Keep restored identity-to-record tests blocking; no paid provider calls in CI.
+          # Separate real pgvector tests from the ordinary conftest mocks.
+          # Every historical ignore is exercised by one of the two blocking invocations.
           pytest tests/ --tb=short -q \
             --ignore=tests/test_hippocampus_source_type.py \
-            --ignore=tests/test_justice_parser.py \
             --ignore=tests/test_pgvector_duplicate_detection.py \
-            --ignore=tests/test_search_witnesses_deep_web.py \
-            --ignore=tests/test_witness_declassified_integration.py \
-            --ignore=tests/services/test_sefaria.py \
             -m "not slow"
+          pytest --noconftest tests/test_hippocampus_source_type.py tests/test_pgvector_duplicate_detection.py --tb=short -q
 
   lint-ui:
     name: Type Check (adeline-ui)

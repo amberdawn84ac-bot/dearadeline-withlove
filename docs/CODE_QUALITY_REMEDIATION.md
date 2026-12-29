@@ -31,7 +31,13 @@ and observed real learning. The capability contract remains the release truth bo
 - The old product audit is historical; findings must be rechecked rather than
   repeated as current bugs.
 
-## Remaining exclusions at first remediation PR
+## First remediation release (PR #174)
+All seven checks green; 1104 backend tests passed, 21 skipped, no deselection.
+Projects, reviews, bookshelf, conversation and ZPD tests restored. The static project
+catalog was extracted without changing the entries. Project and review checks use
+real disposable PostgreSQL and signed synthetic learner/parent identities.
+
+## Source/retrieval remediation (second PR)
 - test_hippocampus_source_type.py and test_pgvector_duplicate_detection.py:
   replace source-string and global-module mocking with live disposable DB behavior.
 - test_justice_parser.py: repair short section/metadata preservation and page markers.
@@ -42,3 +48,13 @@ and observed real learning. The capability contract remains the release truth bo
 
 All restorations must pass the entire existing suite, not just selective local tests.
 Production signed-in walkthrough and paid AI validation are still separate release gates.
+
+The second PR restores the parser, Sefaria and Witness suites in normal CI and
+runs the two real pgvector/SQLAlchemy tests separately with `--noconftest` so their
+module is not replaced by the general mocks. This yields zero historically
+excluded files across the two blocking invocations; live/slow skips remain intentional.
+The advisory lock coordinates upserts through the app client (it does not impose
+a new DB constraint on independent writers). The same URL and exact chunk may
+legitimately be indexed for more than one track. Existing rows are not rewritten.
+Relevance scores are retrieval gates, not evidence that a claim is true, and an
+archive search snippet is not an inspected primary-source document.
