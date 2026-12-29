@@ -123,3 +123,24 @@ returning for an unknown registered type changed hook order; remove redundant
 mirrored props and use current props directly. No credentials or real billing
 calls are used. New floors are intentionally non-regression floors, not targets
 for launch quality; raise them with additional critical-path tests.
+
+## Measured-gate release (PR #177)
+All seven checks green. Baseline established with 1131 backend tests (1128 main,
+3 real pgvector), 21 skipped, 42 core tests, 354 UI tests. Backend 65.01% lines
+and 54.20% branches; core 60.00% lines and 7.69% branches; UI 33.55% lines,
+30.35% branches. ESLint reports 342 existing findings over 301 files, zero new.
+The Hooks violation and associated dependency finding were repaired.
+These floors prevent regression; they are not sufficient coverage for release
+confidence in every learner journey.
+
+## Contract decomposition (next release)
+Extract the provider-specific authoring schema and validator from the HTTP
+orchestrator, move private draft models/revision operations into a standalone
+module, and move the learning-plan response/queue schemas out of service code.
+Keep the historical imports, route names, and serialized models compatible.
+Split evidence/citation and lesson content rendering into focused components.
+Correct the citation badges to use each record's own date, and add regression
+tests for HTML escaping, component registry transitions, and draft revision
+conflicts. No change to provider calls, authorization, persistence, or grading
+policy. Further orchestration and client adapter decomposition remain separate
+slices. Full CI and the measured gates must pass before merging.

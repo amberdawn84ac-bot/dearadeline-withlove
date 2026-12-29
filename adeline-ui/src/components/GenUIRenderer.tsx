@@ -16,11 +16,7 @@ import { accountFetch } from '@/lib/account-session';
 import { useState } from "react";
 import { clsx } from "clsx";
 import { motion } from "framer-motion";
-import type { LessonBlockResponse, Evidence, MindMapData, TimelineData, MnemonicData, NarratedSlideData, QuizData, FlashcardData } from "@/lib/brain-client";
-
-export interface ExtendedEvidence extends Evidence {
-  source_type?: "PRIMARY_SOURCE" | "DECLASSIFIED_GOV" | "ARCHIVE_ORG" | "ACADEMIC_JOURNAL" | "PERSONAL_COLLECTION";
-}
+import type { LessonBlockResponse, MindMapData, TimelineData, MnemonicData, NarratedSlideData, QuizData, FlashcardData } from "@/lib/brain-client";
 
 export interface ExtendedBlockResponse extends LessonBlockResponse {
   interactive_sim_data?: {
@@ -123,7 +119,11 @@ import { WeightTierBadge } from "@/components/lessons/WeightTierBadge";
 import { DistortionFlag } from "@/components/lessons/DistortionFlag";
 import { KeystoneConcept } from "@/components/lessons/KeystoneConcept";
 import { DistractionBox } from "@/components/lessons/DistractionBox";
-import { SourceBadge } from "./SourceBadge";
+import { EvidenceFooter, PrimaryEvidenceRecords } from "./GenUIEvidence";
+import { LessonContent } from "./GenUILessonContent";
+
+export { EvidenceFooter, PrimaryEvidenceRecords } from "./GenUIEvidence";
+export type { ExtendedEvidence } from "./GenUIEvidence";
 import Link from "next/link";
 import css from "./GenUIRenderer.module.css";
 
@@ -319,87 +319,6 @@ interface GenUIRendererProps {
   studentId?: string;
 }
 
-// ── Witness verdict badge ─────────────────────────────────────────────────────
-
-type WitnessVerdict = NonNullable<Evidence["verdict"]>;
-
-function VerdictBadge({ verdict }: { verdict: WitnessVerdict }) {
-  const icons: Record<WitnessVerdict, string> = {
-    VERIFIED:         "✓",
-    ARCHIVE_SILENT:   "◎",
-    RESEARCH_MISSION: "?",
-  };
-  const badgeClass =
-    verdict === "VERIFIED"         ? css.verdictVerified :
-    verdict === "ARCHIVE_SILENT"   ? css.verdictArchiveSilent :
-    css.verdictResearchMission;
-  return (
-    <span
-      className={clsx(
-        "inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider",
-        badgeClass
-      )}
-    >
-      {icons[verdict]} {verdict.replace(/_/g, " ")}
-    </span>
-  );
-}
-
-// ── Evidence footer ───────────────────────────────────────────────────────────
-
-export function EvidenceFooter({ evidence }: { evidence: Evidence[] | undefined }) {
-  if (!evidence?.length) return null;
-  const ev = evidence[0];
-  const creator = ev.witness_citation?.author || ev.creator_or_issuer;
-  const citationDate = ev.witness_citation?.year ?? ev.date;
-  const parsedYear = typeof citationDate === "number"
-    ? citationDate
-    : Number(String(citationDate ?? "").match(/\b\d{4}\b/)?.[0]) || undefined;
-  return (
-    <div className="mt-3 pt-3 border-t border-[#E7DAC3] space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
-        {ev.verdict && <VerdictBadge verdict={ev.verdict} />}
-        <span className="text-[11px] text-[#2F4731]/60 truncate max-w-xs">
-          {ev.source_url ? (
-            <a
-              href={ev.source_url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="underline hover:text-[#BD6809] transition-colors"
-            >
-              {ev.source_title}
-            </a>
-          ) : (
-            ev.source_title
-          )}
-          {creator && ` · ${creator}`}
-          {citationDate && ` (${citationDate})`}
-          {ev.holding_institution && ` · ${ev.holding_institution}`}
-        </span>
-        {typeof ev.similarity_score === "number" && <span className="text-[10px] text-[#2F4731]/40 ml-auto shrink-0">
-          {(ev.similarity_score * 100).toFixed(0)}% match
-        </span>}
-        {typeof ev.similarity_score !== "number" && ev.item_identifier && <span className="text-[10px] text-[#2F4731]/40 ml-auto shrink-0">
-          {ev.item_identifier}
-        </span>}
-      </div>
-      {evidence.length > 0 && (
-        <div className="flex flex-wrap gap-2">
-          {evidence.map((ev, i) => (
-            <SourceBadge
-              key={ev.source_id || i}
-              sourceType={(ev as ExtendedEvidence).source_type ?? "PRIMARY_SOURCE"}
-              sourceTitle={ev.source_title}
-              sourceUrl={ev.source_url}
-              citationYear={ev.witness_citation?.year ?? parsedYear}
-            />
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 // ── Block type label ──────────────────────────────────────────────────────────
 
 const LABEL_STYLES: Record<BrainBlockType, string> = {
@@ -466,115 +385,7 @@ function BlockLabel({ type }: { type: string }) {
   );
 }
 
-// ── Font / color helpers (avoid inline styles) ─────────────────────────────────
-
-function _fontClass(_fontFamily: string): string {
-  // Generated lesson prose must stay readable. Authored font hints cannot turn
-  // paragraphs, evidence, directions, or questions into handwriting/display text.
-  return css.fontBody;
-}
-
-function _colorClass(color: string): string {
-  const map: Record<string, string> = {
-    "#2F4731": css.colorDarkGreen,
-    "#991B1B": css.colorDarkRed,
-    "#0C4A6E": css.colorDarkCyan,
-    "#374151": css.colorGray,
-    "#312E81": css.colorIndigo,
-  };
-  return map[color] || "";
-}
-
-// ── Lesson content renderer — paragraph-aware, Life of Fred style ────────────
-// Splits content on blank lines, renders first paragraph as a large hook,
-// subsequent paragraphs at a comfortable reading size with generous spacing.
-
-function LessonContent({
-  content,
-  fontFamily = "var(--font-neat), sans-serif",
-  color = "#2F4731",
-}: {
-  content: string;
-  fontFamily?: string;
-  color?: string;
-}) {
-  const paragraphs = content
-    .split(/\n\n+/)
-    .map((p) => p.trim())
-    .filter(Boolean);
-
-  if (paragraphs.length === 0) return null;
-
-  return (
-    <div className="space-y-5">
-      {paragraphs.map((para, i) => {
-        // Escape raw HTML first, then apply markdown so the italic regex
-        // cannot consume asterisks inside already-converted <strong> tags.
-        const escaped = para
-          .replace(/&/g, "&amp;")
-          .replace(/</g, "&lt;")
-          .replace(/>/g, "&gt;");
-        const formatted = escaped
-          .replace(/\*\*([^*]+?)\*\*/g, "<strong>$1</strong>")
-          .replace(/\*([^*]+?)\*/g, "<em>$1</em>");
-
-        return (
-          <p
-            key={i}
-            className={clsx(
-              i === 0 ? "text-xl leading-[1.85]" : "text-[17px] leading-[1.85]",
-              _fontClass(fontFamily),
-              _colorClass(color)
-            )}
-            dangerouslySetInnerHTML={{ __html: formatted }}
-          />
-        );
-      })}
-    </div>
-  );
-}
-
-
 // ── PRIMARY_SOURCE block ──────────────────────────────────────────────────────
-
-export function PrimaryEvidenceRecords({ evidence }: { evidence: Evidence[] | undefined }) {
-  const records = (evidence ?? []).filter((item) =>
-    Boolean(
-      item.source_title &&
-      item.source_url &&
-      item.holding_institution &&
-      item.item_identifier &&
-      item.excerpt_or_observable_feature &&
-      item.claim_supported
-    )
-  );
-  if (!records.length) return <EvidenceFooter evidence={evidence} />;
-  return (
-    <div className="mt-5 grid gap-4" aria-label="Supplied primary records">
-      {records.map((record, index) => {
-        const creator = record.creator_or_issuer || record.witness_citation?.author;
-        const date = record.date ?? record.witness_citation?.year;
-        return (
-          <article key={`${record.source_url}-${record.item_identifier}`} className="rounded-xl border border-[#CDBFA8] bg-[#FFFDF7] p-5">
-            <p className="text-[10px] font-black uppercase tracking-[.16em] text-[#9A3F4A]">Record {index + 1}</p>
-            <h3 className="mt-2 text-lg font-bold leading-6 text-[#2F4731]">
-              <a href={record.source_url} target="_blank" rel="noopener noreferrer" className="underline decoration-[#BD6809]/45 underline-offset-4 hover:text-[#9A3F4A]">
-                {record.source_title}
-              </a>
-            </h3>
-            <p className="mt-2 text-xs leading-5 text-[#2F4731]/65">
-              {[creator, date, record.holding_institution, record.item_identifier].filter(Boolean).join(" · ")}
-            </p>
-            <blockquote className="mt-4 border-l-4 border-[#BD6809] pl-4 font-body text-[16px] leading-7 text-[#2F4731]">
-              {record.excerpt_or_observable_feature}
-            </blockquote>
-            <p className="mt-4 font-body text-sm leading-6 text-[#2F4731]/75"><b>What this record can support:</b> {record.claim_supported}</p>
-          </article>
-        );
-      })}
-    </div>
-  );
-}
 
 function PrimarySourceBlock({
   block,
