@@ -1,0 +1,105 @@
+name: Browser acceptance
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  learner-browser:
+    name: Built app / real learner browser
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: adeline
+          POSTGRES_PASSWORD: testpassword
+          POSTGRES_DB: adeline_test
+        ports: [5432:5432]
+        options: >-
+          --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports: [6379:6379]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 10s --health-timeout 5s --health-retries 5
+    env:
+      ADELINE_ENV: test
+      PGUSER: adeline
+      PGPASSWORD: testpassword
+      PGDATABASE: adeline_test
+      PGHOST: localhost
+      PGPORT: "5432"
+      POSTGRES_DSN: postgresql://adeline:testpassword@localhost:5432/adeline_test
+      REDIS_URL: redis://localhost:6379/0
+      STUDENT_JWT_SECRET: disposable-browser-test-signing-key-not-production
+      SUPABASE_JWT_SECRET: disposable-browser-test-supabase-signing-key
+      BRAIN_INTERNAL_URL: http://127.0.0.1:8000
+      NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: disposable-test-key
+      NEXT_PUBLIC_APP_URL: http://localhost:3000
+      STRIPE_SECRET_KEY: sk_test_disposable_browser_fixture
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: pnpm/action-setup@v3
+        with:
+          version: "11.25.0"
+      - name: Install locked app dependencies and pinned Chromium runner
+        run: |
+          pip install -r adeline-brain/requirements.lock playwright==1.57.0
+          python -m playwright install --with-deps chromium
+          pnpm install --frozen-lockfile
+          pnpm build:core
+      - name: Migrate a fresh database
+        working-directory: adeline-brain
+        run: bash tests/setup_postgres.sh
+      - name: Build the application, not a mocked SPA
+        run: |
+          test -z "${VERCEL:-}"
+          test "$BRAIN_INTERNAL_URL" = "http://127.0.0.1:8000"
+          pnpm --filter adeline-ui build
+      - name: Run real signed-in Chromium journey
+        run: |
+          set -euo pipefail
+          mkdir -p browser-acceptance-report
+          # Even an accidental hardcoded production fallback must not make a request.
+          printf '127.0.0.1 dearadeline.co www.dearadeline.co dearadeline-withlove-production.up.railway.app\n' | sudo tee -a /etc/hosts >/dev/null
+          (cd adeline-brain && PYTHONPATH=. python tests/browser_brain.py) > browser-acceptance-report/brain.log 2>&1 &
+          brain_pid=$!
+          trap 'kill "$brain_pid" "${ui_pid:-}" 2>/dev/null || true' EXIT
+          curl --fail --retry 60 --retry-all-errors --retry-delay 2 http://127.0.0.1:8000/health/ready
+          cd adeline-ui
+          if [ -f .next/standalone/adeline-ui/server.js ]; then
+            serverdir=.next/standalone/adeline-ui
+          else
+            serverdir=.next/standalone
+          fi
+          test -f "$serverdir/server.js"
+          mkdir -p "$serverdir/public" "$serverdir/.next/static"
+          cp -a public/. "$serverdir/public/"
+          cp -a .next/static/. "$serverdir/.next/static/"
+          PORT=3000 HOSTNAME=127.0.0.1 node "$serverdir/server.js" > ../browser-acceptance-report/ui.log 2>&1 &
+          ui_pid=$!
+          cd ..
+          curl --fail --retry 60 --retry-all-errors --retry-delay 2 http://localhost:3000/login >/dev/null
+          python scripts/browser-acceptance.py
+      - name: Archive synthetic browser acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: learner-browser-acceptance
+          path: browser-acceptance-report/
+          if-no-files-found: warn
+          retention-days: 7

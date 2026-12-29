@@ -144,3 +144,27 @@ tests for HTML escaping, component registry transitions, and draft revision
 conflicts. No change to provider calls, authorization, persistence, or grading
 policy. Further orchestration and client adapter decomposition remain separate
 slices. Full CI and the measured gates must pass before merging.
+
+### Contract decomposition release (PR #178)
+Seven checks green. 1130 ordinary backend tests, three isolated real pgvector
+tests, 21 opt-in skips; 42 core tests and 358 UI tests. Backend 65.03%
+lines and 54.22% branches; UI 34.20% lines and 30.85% branches. 305 files
+linted with zero new findings (342 baseline findings remain).
+
+## Browser acceptance release
+The separate browser workflow builds Next, runs its standalone production
+server plus the actual FastAPI application with disposable Postgres and Redis,
+and exercises real Chromium registration/PIN login, a reference classroom,
+private unsubmitted draft persistence, access denial for an unrelated learner,
+actual account mismatch and logout/relogin. No production database, model,
+payment, Supabase, or email credentials are used. Only scheduled background
+seeding is disabled in the test backend. This is a software acceptance gate
+with synthetic learners, not live paid generation or parent/child production
+acceptance. The family identity-to-evidence-to-credit simulation remains in
+the existing backend suite.
+
+The first browser run built successfully but failed real learner registration:
+the disposable schema had omitted the existing August username/PIN migrations.
+Use those versioned migrations in the common CI database bootstrap (not a
+fake user or a mocked sign-in). Production uses the Prisma deployment entrypoint;
+the CI finding does not prove a production registration failure. 
