@@ -1,0 +1,35 @@
+name: One-time paid mathematics calibration (synthetic)
+on:
+  push:
+    branches: [quality-paid-math-once-20261229]
+    paths: [.github/workflows/temporary-paid-math-calibration.yml]
+permissions:
+  contents: read
+concurrency:
+  group: one-time-paid-math-20261229
+  cancel-in-progress: false
+jobs:
+  mathematics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Confirm isolated calibration credential is configured
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          test -n "$OPENAI_API_KEY" || { echo 'BLOCKED: no OPENAI_API_KEY GitHub repository secret. No paid requests made.'; exit 1; }
+      - name: Install locked app dependencies
+        working-directory: adeline-brain
+        run: pip install -r requirements.lock
+      - name: Calibrate one synthetic math blueprint and two scenes
+        working-directory: adeline-brain
+        env:
+          ADELINE_ENV: test
+          POSTGRES_DSN: postgresql://localhost:5432/adeline_test
+          RUN_LIVE_TRACK_AUTHORING: "1"
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: python -m pytest tests/test_live_track_authoring.py -k APPLIED_MATHEMATICS -s -q
