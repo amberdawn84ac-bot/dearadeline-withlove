@@ -3,6 +3,7 @@
 import { accountFetch } from '@/lib/account-session';
 import { useState, useEffect } from 'react';
 import { BookOpen, Loader2, RotateCcw, ArrowRight } from 'lucide-react';
+import { dailyBreadReading } from '@/lib/daily-bread-source';
 
 interface DailyBread {
   forDate: string;
@@ -20,6 +21,9 @@ interface DailyBread {
   creditConnections: string[];
   portfolioEvidence: string[];
   originalText?: string;
+  originalVersion?: string;
+  translationLabel?: string;
+  sourceTranslation?: string;
   sourceVersion?: string;
   sourceUrl?: string;
   isFoxTranslation?: boolean;
@@ -107,6 +111,7 @@ export function DailyBreadWidget({ onStudy, gradeLevel = '8' }: DailyBreadWidget
 
   // Ready state
   if (status === 'ready' && data) {
+    const reading = dailyBreadReading(data);
     return (
       <div className="bg-[#FFFDF5] rounded-2xl border-2 border-[#E7DAC3] p-6">
         {/* Header */}
@@ -121,11 +126,13 @@ export function DailyBreadWidget({ onStudy, gradeLevel = '8' }: DailyBreadWidget
         </div>
 
         {/* Verse */}
-        <p className="text-[#2F4731] text-sm italic mb-2 leading-relaxed">"{data.verse}"</p>
+        {reading.passage ? <p className="text-[#2F4731] text-sm italic mb-2 leading-relaxed">“{reading.passage}”</p> : <p role="status" className="text-[#2F4731] text-sm mb-2 leading-relaxed">{reading.message}</p>}
+
+        {reading.passage && <p className="mb-2 text-[11px] text-[#2F4731]/60">{reading.label}</p>}
 
         {/* Reference */}
         <p className="text-[#BD6809] font-semibold text-xs mb-4">{data.reference}</p>
-        {data.sourceUrl && <a href={data.sourceUrl} target="_blank" rel="noreferrer" className="mb-4 inline-flex text-[11px] font-semibold text-[#2F4731]/60 underline">Source text: {data.isFoxTranslation ? 'Everett Fox via Sefaria' : (data.sourceVersion || 'Sefaria')} ↗</a>}
+        {data.sourceUrl && <a href={data.sourceUrl} target="_blank" rel="noreferrer" className="mb-4 inline-flex text-[11px] font-semibold text-[#2F4731]/60 underline">Source record: {data.originalVersion || 'Sefaria'} ↗</a>}
 
         <div className="mb-4">
           <h4 className="font-bold text-[#2F4731]">{data.lessonTitle || 'Today’s Bible lesson'}</h4>

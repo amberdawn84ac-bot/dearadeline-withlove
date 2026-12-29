@@ -9,6 +9,7 @@ import { clearStudentDataCaches } from '@/lib/brain-client';
 import { clearAuthCookie } from '@/lib/auth-cookies';
 import { accountFetch, publishAccountChange, setActiveAccount, withAuthSessionLock } from '@/lib/account-session';
 import styles from './sites-dashboard.module.css';
+import { dailyBreadReading, type DailyBreadSource } from '@/lib/daily-bread-source';
 
 const NAV_ITEMS = [
   ['☀', 'Today', '/dashboard'],
@@ -29,7 +30,7 @@ export function AppSidebar({ children }: { children: React.ReactNode }) {
   const [profileOpen, setProfileOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState('');
-  const [dailyBread, setDailyBread] = useState<{ verse: string; reference: string; bigIdea: string; practice: string } | null>(null);
+  const [dailyBread, setDailyBread] = useState<(DailyBreadSource & { reference: string; bigIdea: string }) | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -40,6 +41,7 @@ export function AppSidebar({ children }: { children: React.ReactNode }) {
     return () => { cancelled = true; };
   }, []);
 
+  const reading = dailyBreadReading(dailyBread);
   const initial = ((parent?.name || student?.name)?.trim()?.[0] || 'A').toUpperCase();
 
   const isActive = (href: string) => {
@@ -109,8 +111,8 @@ export function AppSidebar({ children }: { children: React.ReactNode }) {
 
           <article className={styles.dailyBread}>
             <div className={styles.breadHeading}><span>DAILY BREAD</span><b>❦</b></div>
-            <blockquote>“{dailyBread?.verse || 'Open today’s passage and receive the text in context.'}”</blockquote>
-            <cite>{dailyBread?.reference || 'Today’s Scripture'}</cite>
+            {reading.passage ? <blockquote>“{reading.passage}”</blockquote> : <p>{dailyBread ? reading.message : 'Open today’s passage and receive the text in context.'}</p>}
+            <cite>{dailyBread?.reference || 'Today’s Scripture'}{reading.passage && <> · {reading.label}</>}</cite>
             <hr />
             <p>{dailyBread?.bigIdea || 'A new family Bible lesson is ready each day.'}</p>
             <Link href="/dashboard/daily-bread" className="mt-4 inline-flex rounded-lg bg-[#2F4731] px-3 py-2 text-xs font-bold text-white">
