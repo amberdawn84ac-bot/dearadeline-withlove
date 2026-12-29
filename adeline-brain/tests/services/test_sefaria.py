@@ -35,6 +35,10 @@ def test_normalize_reference():
     assert normalize_reference("Yeshayahu 43:1") == "Isaiah.43.1"
     assert normalize_reference("Bereshit 1") == "Genesis.1"
     assert normalize_reference("Psalms 23:1-6") == "Psalms.23.1-6"
+    assert normalize_reference("Vayiqra 23:22") == "Leviticus.23.22"
+    assert normalize_reference("vayiqra 23:22") == "Leviticus.23.22"
+    assert normalize_reference("1 Shmuel 3:1") == "I_Samuel.3.1"
+    assert detect_biblical_reference("Read Vayiqra 23:22") == "Leviticus.23.22"
 
 
 def test_extract_text():
@@ -64,46 +68,101 @@ def _client_with(*responses):
     return client
 
 
+def _version(language, title, text):
+    return {"languageFamilyName": language, "versionTitle": title, "text": text}
+
+
 @pytest.mark.asyncio
 async def test_fetch_biblical_text_preferred_version_is_identified_from_payload():
     client = _client_with(_response(200, {
-        "ref": "Genesis 1:1-2", "he": ["Hebrew test 1", "Hebrew test 2"],
-        "text": ["<small>First test verse</small>", "Second test verse"],
-        "versionTitle": "The Five Books of Moses, by Everett Fox",
+        "ref": "Genesis 1:1-2", "versions": [
+            _version("hebrew", "Hebrew source fixture", ["Hebrew test 1", "Hebrew test 2"]),
+            _version("english", sefaria.EVERETT_FOX_VERSION, ["<small>First test verse</small>", "Second test verse"]),
+        ],
     }))
     with patch("app.services.sefaria.httpx.AsyncClient", return_value=client):
         result = await fetch_biblical_text("Genesis.1.1-2")
     assert result["english"] == "First test verse Second test verse"
     assert result["hebrew"] == "Hebrew test 1 Hebrew test 2"
+    assert result["hebrew_version_title"] == "Hebrew source fixture"
     assert result["is_fox"] is True
     assert result["url"] == "https://www.sefaria.org/Genesis.1.1-2"
-    assert client.get.await_args.kwargs["params"]["version"] == f"english|{sefaria.EVERETT_FOX_VERSION}"
+    assert client.get.await_args.args[0].endswith("/api/v3/texts/Genesis.1.1-2")
+    params = client.get.await_args.kwargs["params"]
+    assert ("version", "hebrew") in params
+    assert ("version", f"english|{sefaria.EVERETT_FOX_VERSION}") in params
+    assert ("fill_in_missing_segments", "0") in params
 
 
 @pytest.mark.asyncio
-async def test_fetch_biblical_text_falls_back_on_json_error_and_empty_version():
+async def test_fetch_biblical_text_preserves_hebrew_when_fox_unavailable():
     client = _client_with(
-        _response(200, {"error": "Unavailable"}),
-        _response(200, {"text": [], "he": []}),
-        _response(200, {"ref": "Isaiah 43:1", "he": "Hebrew fixture",
-                        "text": "English fixture", "versionTitle": "Other translation"}),
+        _response(200, {"ref": "Leviticus 23:22", "versions": [
+            _version("hebrew", "Hebrew edition", "Hebrew fixture"),
+        ], "warnings": {"missingVersion": "Fox"}}),
+        _response(200, {"ref": "Leviticus 23:22", "versions": [
+            _version("english", "Other translation", "English fixture"),
+        ]}),
     )
     with patch("app.services.sefaria.httpx.AsyncClient", return_value=client):
-        result = await fetch_biblical_text("Isaiah.43.1")
+        result = await fetch_biblical_text("Vayiqra 23:22")
+    assert result["hebrew"] == "Hebrew fixture"
     assert result["english"] == "English fixture"
     assert result["version_title"] == "Other translation"
-    assert result["is_fox"] is False
-    assert client.get.await_count == 3
-    assert client.get.await_args.kwargs["params"] == {"context": 0}
+    assert not result["is_fox"]
+    assert client.get.await_count == 2
+    assert ("version", "english") in client.get.await_args.kwargs["params"]
+    assert result["url"] == "https://www.sefaria.org/Leviticus.23.22"
+
+
+@pytest.mark.asyncio
+async def test_fox_partial_range_is_never_attributed_as_complete():
+    client = _client_with(
+        _response(200, {"ref": "Genesis 1:1-2", "versions": [
+            _version("hebrew", "Hebrew edition", ["one", "two"]),
+            _version("english", sefaria.EVERETT_FOX_VERSION, ["one", ""]),
+        ]}),
+        _response(200, {"ref": "Genesis 1:1-2", "versions": [
+            _version("english", "Other translation", ["one", "two"]),
+        ]}),
+    )
+    with patch("app.services.sefaria.httpx.AsyncClient", return_value=client):
+        result = await fetch_biblical_text("Genesis.1.1-2")
+    assert result["english"] == "one two"
+    assert not result["is_fox"]
+
+
+@pytest.mark.asyncio
+async def test_israels_early_prophets_request_actual_fox_title():
+    client = _client_with(_response(200, {"ref": "Joshua 1:1", "versions": [
+        _version("hebrew", "Hebrew edition", "Hebrew fixture"),
+        _version("english", sefaria.EVERETT_FOX_PROPHETS, "English fixture"),
+    ]}))
+    with patch("app.services.sefaria.httpx.AsyncClient", return_value=client):
+        result = await fetch_biblical_text("Joshua 1:1")
+    assert result["is_fox"]
+    assert ("version", f"english|{sefaria.EVERETT_FOX_PROPHETS}") in client.get.await_args.kwargs["params"]
 
 
 @pytest.mark.asyncio
 async def test_fetch_biblical_text_invalid_reference_returns_no_text():
-    client = _client_with(*[_response(200, {"error": "Unknown reference"}) for _ in range(3)])
+    client = _client_with(_response(200, {"error": "Unknown reference"}))
     with patch("app.services.sefaria.httpx.AsyncClient", return_value=client):
         result = await fetch_biblical_text("InvalidBook.1.1")
     assert result is None
-    assert client.get.await_count == 3
+    assert client.get.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_english_only_payload_reports_hebrew_missing_not_invented():
+    client = _client_with(_response(200, {"ref": "Isaiah 43:1", "versions": [
+        _version("english", "Other translation", "English fixture"),
+    ]}))
+    with patch("app.services.sefaria.httpx.AsyncClient", return_value=client):
+        result = await fetch_biblical_text("Isaiah 43:1")
+    assert result["hebrew"] == "" and result["hebrew_version_title"] == ""
+    assert result["english"] == "English fixture"
+    assert not result["is_fox"]
 
 
 def test_nested_text_preserves_verses_and_strips_markup():

@@ -16,88 +16,115 @@ logger = logging.getLogger(__name__)
 
 # Sefaria API configuration
 SEFARIA_API_BASE = "https://www.sefaria.org/api"
-EVERETT_FOX_VERSION = "The_Five_Books_of_Moses,_by_Everett_Fox._New_York,_Schocken_Books,_1995"
-EVERETT_FOX_PROPHETS = "The_Early_Prophets:_Joshua,_Judges,_Samuel,_and_Kings,_Everett_Fox,_2014"
+EVERETT_FOX_VERSION = "The Five Books of Moses, by Everett Fox. New York, Schocken Books, 1995"
+EVERETT_FOX_PROPHETS = "The Early Prophets, by Everett Fox. New York, Schocken Books, 2014"
 
 # HTTP client timeout
 API_TIMEOUT = 12.0
 
 
+def _version_text(value) -> str:
+    """Do not present an incomplete range as a complete published version."""
+    if isinstance(value, list):
+        if not value or any(not _version_text(item) for item in value):
+            return ""
+    elif not isinstance(value, str):
+        return ""
+    return extract_text(value)
+
+
+def _is_fox_title(title: str) -> bool:
+    return "everett fox" in re.sub(r"\s+", " ", title.replace("_", " ")).casefold()
+
+
+def _version_language(version: dict) -> str:
+    return str(version.get("languageFamilyName") or version.get("actualLanguage")
+               or version.get("language") or "").lower()
+
+
 async def fetch_biblical_text(ref: str, version: str = EVERETT_FOX_VERSION) -> Optional[Dict]:
     """
-    Fetch biblical text from Sefaria API.
-    
-    Args:
-        ref: Biblical reference (e.g., "Genesis.1.1", "Isaiah.43.1")
-        version: Translation version (defaults to Everett Fox)
-    
-    Returns:
-        {
-            "ref": "Genesis 1:1",
-            "hebrew": "בְּרֵאשִׁית...",
-            "english": "When God began to create...",
-            "version_title": "The Five Books of Moses, by Everett Fox",
-            "url": "https://www.sefaria.org/Genesis.1.1",
-            "is_fox": True
-        }
-        
-        Returns None if fetch fails.
+    Fetch the Hebrew source and preferred published English as separate editions.
+
+    The Sefaria v3 texts API returns a list of version objects, not the v1
+    he/text fields. Ask for Hebrew in every request, keep the actual title of
+    each returned edition, and never fill a missing segment from another
+    translation while attributing the full result to Fox.
     """
     normalized_ref = normalize_reference(ref)
-    url = f"{SEFARIA_API_BASE}/texts/{normalized_ref}"
-    
+    url = f"{SEFARIA_API_BASE}/v3/texts/{normalized_ref}"
+    book = normalized_ref.split(".")[0]
+    torah = {"Genesis", "Exodus", "Leviticus", "Numbers", "Deuteronomy"}
+    prophets = {"Joshua", "Judges", "I_Samuel", "II_Samuel", "I_Kings", "II_Kings"}
+    if version != EVERETT_FOX_VERSION:
+        editions = [version, EVERETT_FOX_PROPHETS if book in prophets else EVERETT_FOX_VERSION, None]
+    elif book in torah:
+        editions = [EVERETT_FOX_VERSION, None]
+    elif book in prophets:
+        editions = [EVERETT_FOX_PROPHETS, None]
+    else:
+        # Most of the Tanakh has no published Fox translation.
+        editions = [None]
+    hebrew = english = hebrew_title = english_title = ""
+    resolved_ref = ref
     async with httpx.AsyncClient(timeout=API_TIMEOUT) as client:
-        try:
-            # A successful HTTP status may still carry a provider error or empty
-            # version. Check the payload, preserve the provider's actual title,
-            # and try each configured alternative at most once.
-            data = None
-            hebrew = english = version_title = ""
-            for candidate in dict.fromkeys((version, EVERETT_FOX_PROPHETS, None)):
-                params = {"context": 0}
-                if candidate:
-                    params["version"] = f"english|{candidate}"
+        for edition in dict.fromkeys(editions):
+            params = [
+                ("version", "hebrew"),
+                ("version", f"english|{edition.replace('_', ' ')}" if edition else "english"),
+                ("fill_in_missing_segments", "0"),
+                ("return_format", "text_only"),
+            ]
+            try:
                 resp = await client.get(url, params=params)
                 if resp.status_code != 200:
                     continue
                 payload = resp.json()
                 if not isinstance(payload, dict) or payload.get("error"):
                     continue
-                candidate_hebrew = extract_text(payload.get("he", ""))
-                candidate_english = extract_text(payload.get("text", ""))
-                title = str(payload.get("versionTitle") or "")
-                if not candidate_hebrew and not candidate_english:
+                candidates = payload.get("versions")
+                if not isinstance(candidates, list):
                     continue
-                if candidate and (not candidate_english or (
-                    candidate in (EVERETT_FOX_VERSION, EVERETT_FOX_PROPHETS)
-                    and not ("Everett" in title and "Fox" in title)
-                )):
-                    continue
-                data = payload
-                hebrew, english, version_title = candidate_hebrew, candidate_english, title
-                break
-            if data is None:
-                logger.warning("[Sefaria] No usable text for %s", normalized_ref)
-                return None
+                candidate_ref = payload.get("ref")
+                if isinstance(candidate_ref, str) and candidate_ref:
+                    # Do not mix different passages across fallback requests.
+                    if (hebrew or english) and normalize_reference(candidate_ref) != normalize_reference(resolved_ref):
+                        continue
+                    resolved_ref = candidate_ref
+                for item in candidates:
+                    if not isinstance(item, dict):
+                        continue
+                    language = _version_language(item)
+                    text = _version_text(item.get("text"))
+                    title = item.get("versionTitle")
+                    if not text or not isinstance(title, str) or not title.strip():
+                        continue
+                    if language in {"he", "hebrew"} and not hebrew:
+                        hebrew, hebrew_title = text, title
+                    elif language in {"en", "english"}:
+                        if edition and title.replace("_", " ") != edition.replace("_", " "):
+                            # An ordinary fallback cannot masquerade as the
+                            # specifically requested version.
+                            continue
+                        if not english or (_is_fox_title(title) and not _is_fox_title(english_title)):
+                            english, english_title = text, title
+                if hebrew and english:
+                    break
+            except (httpx.HTTPError, ValueError, TypeError) as exc:
+                logger.warning("[Sefaria] Edition retrieval failed for %s: %s", normalized_ref, exc)
 
-            # Check if we got Everett Fox
-            is_fox = "Everett" in version_title and "Fox" in version_title
-            
-            result = {
-                "ref": data.get("ref", ref),
-                "hebrew": hebrew,
-                "english": english,
-                "version_title": version_title,
-                "url": f"https://www.sefaria.org/{normalized_ref}",
-                "is_fox": is_fox,
-            }
-            
-            logger.info(f"[Sefaria] Successfully fetched {normalized_ref} (Fox: {is_fox})")
-            return result
-            
-        except Exception as e:
-            logger.error(f"[Sefaria] Exception fetching {ref}: {e}")
-            return None
+    if not hebrew and not english:
+        logger.warning("[Sefaria] No usable text for %s", normalized_ref)
+        return None
+    return {
+        "ref": resolved_ref,
+        "hebrew": hebrew,
+        "hebrew_version_title": hebrew_title,
+        "english": english,
+        "version_title": english_title,
+        "url": f"https://www.sefaria.org/{normalize_reference(resolved_ref)}",
+        "is_fox": bool(english and _is_fox_title(english_title)),
+    }
 
 
 async def fetch_commentary(ref: str, commentators: Optional[List[str]] = None) -> List[Dict]:
@@ -204,6 +231,8 @@ def normalize_reference(ref: str) -> str:
         "Bereshit": "Genesis",
         "Shemot": "Exodus",
         "Vayikra": "Leviticus",
+        "Vayiqra": "Leviticus",
+        "Va-yiqra": "Leviticus",
         "Bamidbar": "Numbers",
         "Devarim": "Deuteronomy",
         "Yehoshua": "Joshua",
@@ -211,14 +240,24 @@ def normalize_reference(ref: str) -> str:
         "Shmuel": "Samuel",
         "Melachim": "Kings",
         "Tehillim": "Psalms",
+        "Psalm": "Psalms",
         "Mishlei": "Proverbs",
     }
     
     for hebrew, english in name_map.items():
-        ref = ref.replace(hebrew, english)
+        ref = re.sub(r"^(?:(I{1,2}|[12])[ .]+)?" + re.escape(hebrew) + r"(?=[ .])",
+                     lambda match: ((match.group(1) + " ") if match.group(1) else "") + english,
+                     ref.strip(), flags=re.IGNORECASE)
     
-    # Replace spaces and colons with dots
-    ref = ref.replace(" ", ".").replace(":", ".")
+    # Normalize numbered books to the provider's Roman numeral form.
+    ref = re.sub(r"^([12])(?=[ .])", lambda m: "I" if m.group(1) == "1" else "II", ref)
+    # Keep multiword titles intact before the numeric address (Sefaria's
+    # conventional URI format is I_Samuel.3.1 or Song_of_Songs.1.1).
+    address = re.fullmatch(r"(.+?)[ .]+(\d+(?:[.:]\d+)?(?:[-–]\d+(?:[.:]\d+)?)?)", ref.strip())
+    if address:
+        book, numbers = address.groups()
+        return re.sub(r"[ .]+", "_", book) + "." + numbers.replace(":", ".").replace("–", "-")
+    ref = re.sub(r"[\s:]+", ".", ref.strip())
     
     return ref
 
@@ -267,7 +306,7 @@ def detect_biblical_reference(topic: str) -> Optional[str]:
     """
     # Pattern: "Book Chapter:Verse" or "Book Chapter"
     # Supports both English and Hebrew book names
-    pattern = r'(Genesis|Exodus|Leviticus|Numbers|Deuteronomy|Joshua|Judges|Samuel|Kings|Isaiah|Jeremiah|Ezekiel|Psalms|Proverbs|Yeshayahu|Yirmiyahu|Yechezkel|Bereshit|Shemot|Vayikra|Bamidbar|Devarim|Yehoshua|Shoftim|Shmuel|Melachim|Tehillim|Mishlei)\s+(\d+)(?::(\d+(?:-\d+)?))?'
+    pattern = r'(Genesis|Exodus|Leviticus|Numbers|Deuteronomy|Joshua|Judges|Samuel|Kings|Isaiah|Jeremiah|Ezekiel|Psalms|Proverbs|Yeshayahu|Yirmiyahu|Yechezkel|Bereshit|Shemot|Vayikra|Vayiqra|Va-yiqra|Bamidbar|Devarim|Yehoshua|Shoftim|Shmuel|Melachim|Tehillim|Mishlei)\s+(\d+)(?::(\d+(?:-\d+)?))?'
     
     match = re.search(pattern, topic, re.IGNORECASE)
     if match:

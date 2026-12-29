@@ -46,6 +46,23 @@ synthetic, signed identities; selected journeys also rebind real disposable Redi
 | Student project and review writes | `tests/test_projects_api.py`, `tests/test_spaced_repetition.py`: real account roles, rejected cross-learner submissions, persistent journal/card rows and no automatic credits. Self-rated SM-2 cards remain distinct from demonstrated mastery. |
 | Bookshelf and conversation | `tests/test_e2e_bookshelf.py`, `tests/test_conversation_api.py`: route/provider-boundary behavior and authentication; durable reading/checkpoint and chat flows in `test_family_journey.py`. External library availability, live model output and signed-in browser flow still separate. |
 | Research provenance and retrieval | Restored Witness and parser/Sefaria tests; isolated real pgvector duplicate/source-type tests. A retrieval threshold measures relevance; it does not prove semantic entailment or accuracy. |
+| Built learner browser | `.github/workflows/browser-acceptance.yml` runs a real standalone build, FastAPI, disposable Postgres/Redis and Chromium across registration, private draft, unrelated-account denial and logout/relogin. No paid generation or parent sign-in. |
+| Formative interactions | `tests/test_genui_callback.py` verifies actual database records, ownership, privacy-preserving telemetry, failed-write reporting and no unverified mastery or transcript credit. |
+
+### Production learner acceptance, 2026-12-29
+
+A permissioned synthetic learner signed in on the real domain. The library
+reported ten tracks and 2,712 available objectives/concepts, not a guarantee
+that every standard is covered. The fractions reference classroom opened; an
+explicitly labeled **unsubmitted** question draft survived a reload and was
+cleared, with cleanup verified after a second reload. Saved work and credit
+were shown separately in the portfolio; some existing records had no linked
+curriculum target. Family Room, Reading Nook, and the opportunities board
+loaded. Opportunity results were directory links, not verified open applications.
+No answers, grades, credits, or real student work were submitted or changed.
+Daily Bread opened but incorrectly claimed source availability when no Hebrew
+was displayed; the source/retry/label repair must be tested on the live domain.
+This smoke test does not verify the complete parent or instructional journey.
 
 Do not promote the production-readiness row without live signed-in acceptance, real
 provider calibration, recovery evidence, and appropriate educational validation.

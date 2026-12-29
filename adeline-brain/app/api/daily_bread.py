@@ -161,6 +161,7 @@ class DailyBreadResponse(BaseModel):
     creditConnections: list[str] = Field(default_factory=lambda: ["DISCIPLESHIP", "ENGLISH_LITERATURE"])
     portfolioEvidence: list[str] = Field(default_factory=lambda: ["A spoken, written, drawn, or photographed response showing what the learner understood and practiced"])
     originalText: Optional[str] = None
+    originalVersion: Optional[str] = None
     sourceVersion: Optional[str] = None
     sourceUrl: Optional[str] = None
     isFoxTranslation: bool = False
@@ -208,41 +209,123 @@ Return JSON only: {{"rendering":"..."}}
 Translate closely into readable English. Preserve YHWH, Elohim, and source-language personal/place names rather than replacing them with LORD, God, Jesus, or Anglicized forms. Preserve repetition and concrete imagery. Do not add interpretation inside the rendering. Do not attribute this rendering to Everett Fox or any published translator."""
     try:
         response = await _gemini_json(_SYSTEM, prompt, max_tokens=2048, temperature=0.1)
-        return str(response["rendering"]).strip() or None
+        rendering = response.get("rendering")
+        return rendering.strip() or None if isinstance(rendering, str) else None
     except Exception as exc:
         logger.warning("[DailyBread] grounded close rendering failed: %s", exc)
         return None
 
 
-# ── Endpoint ───────────────────────────────────────────────────────────────────
+# ── Source verification and daily cache ──────────────────────────────────────
+
+_SOURCE_RETRY_SECONDS = 30 * 60
+_CACHE_VERSION = "v6"
+
+
+def _source_string(value) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+async def _hydrate_daily_source(data: dict) -> dict:
+    """Attach only independently retrieved source data, never model claims."""
+    from app.services.sefaria import fetch_biblical_text
+
+    data = dict(data)
+    data.update(
+        originalText=None, originalVersion=None, sourceTranslation=None,
+        sourceVersion=None, sourceUrl=None, isFoxTranslation=False,
+        verse="The Hebrew source could not be verified right now. No unverified rendering is shown.",
+        translationLabel="Source verification unavailable",
+    )
+    try:
+        source = await fetch_biblical_text(data["reference"])
+        if not source:
+            return data
+        hebrew = _source_string(source.get("hebrew"))
+        english = _source_string(source.get("english"))
+        english_title = _source_string(source.get("version_title"))
+        # The adapter establishes actual returned version metadata.
+        fox = bool(source.get("is_fox") and english and english_title)
+        data.update(
+            reference=source.get("ref") or data["reference"],
+            originalText=hebrew or None,
+            originalVersion=_source_string(source.get("hebrew_version_title")) or None,
+            sourceVersion=english_title or None,
+            sourceUrl=source.get("url"),
+            isFoxTranslation=fox,
+            sourceTranslation=english if fox else None,
+        )
+        # A model must never generate a "close rendering" without source text.
+        grounded = await _ground_close_rendering(data["reference"], hebrew) if hebrew else None
+        if grounded:
+            data.update(verse=grounded, translationLabel="Close rendering from the Masoretic Hebrew source text")
+        elif fox:
+            data.update(verse=english, translationLabel="Everett Fox published translation")
+        elif hebrew:
+            data.update(
+                verse="A close English rendering is temporarily unavailable. Read the Hebrew source below.",
+                translationLabel="Source text available; close rendering unavailable",
+            )
+    except Exception as source_error:
+        logger.warning("[DailyBread] Sefaria source verification failed: %s", source_error)
+    return data
+
+
+async def _cache_daily(cache_key: str, result: DailyBreadResponse, now: datetime) -> None:
+    """Keep one daily lesson even when source retrieval needs a bounded retry."""
+    from app.connections.redis_client import redis_client
+    payload = result.model_dump()
+    if not result.originalText or "unavailable" in result.translationLabel.casefold():
+        payload["_source_retry_after"] = now.timestamp() + _SOURCE_RETRY_SECONDS
+    try:
+        await redis_client.set(cache_key, json.dumps(payload), ex=60 * 60 * 48)
+    except Exception as exc:
+        logger.warning("[DailyBread] Redis cache write failed (non-fatal): %s", exc)
+
 
 @router.get("/daily-bread", response_model=DailyBreadResponse)
 async def daily_bread(response: Response):
-    # The family experiences a day in Central time; Railway's server timezone is UTC.
-    today_date = datetime.now(ZoneInfo("America/Chicago")).date()
+    now = datetime.now(ZoneInfo("America/Chicago"))
+    today_date = now.date()
     today = today_date.isoformat()
-    cache_key = f"daily-bread:v5:{today}"
+    cache_key = f"daily-bread:{_CACHE_VERSION}:{today}"
     response.headers["Cache-Control"] = "no-store, max-age=0"
     response.headers["Vary"] = "Accept-Encoding"
 
-    # The current day is the hot path. Return it before reading 14 historical
-    # keys; history is needed only when a new study must be generated.
+    # Prefer the current verified cache. Upgrade an old cache using the SAME
+    # selected lesson/reference, not another paid lesson generation.
     try:
         from app.connections.redis_client import redis_client
         cached = await redis_client.get(cache_key)
         if cached:
             cached_data = json.loads(cached)
             cached_data["forDate"] = today
-            return DailyBreadResponse(**cached_data)
-    except Exception as e:
-        logger.warning(f"[DailyBread] Redis unavailable: {e}")
+            retry_after = cached_data.get("_source_retry_after")
+            if not isinstance(retry_after, (int, float)) or retry_after > now.timestamp():
+                return DailyBreadResponse(**cached_data)
+            repaired = await _hydrate_daily_source(cached_data)
+            result = DailyBreadResponse(**_complete_lesson(repaired))
+            await _cache_daily(cache_key, result, now)
+            return result
+        legacy = await redis_client.get(f"daily-bread:v5:{today}")
+        if legacy:
+            cached_data = json.loads(legacy)
+            cached_data["forDate"] = today
+            repaired = await _hydrate_daily_source(cached_data)
+            result = DailyBreadResponse(**_complete_lesson(repaired))
+            await _cache_daily(cache_key, result, now)
+            return result
+    except Exception as exc:
+        logger.warning("[DailyBread] Redis unavailable: %s", exc)
 
     recent_references: list[str] = []
     try:
         from app.connections.redis_client import redis_client
         for offset in range(1, 15):
             prior_day = (today_date - timedelta(days=offset)).isoformat()
-            prior = await redis_client.get(f"daily-bread:v5:{prior_day}") or await redis_client.get(f"daily-bread:v4:{prior_day}")
+            prior = (await redis_client.get(f"daily-bread:{_CACHE_VERSION}:{prior_day}")
+                     or await redis_client.get(f"daily-bread:v5:{prior_day}")
+                     or await redis_client.get(f"daily-bread:v4:{prior_day}"))
             if prior:
                 reference = json.loads(prior).get("reference")
                 if reference and reference not in recent_references:
@@ -250,7 +333,6 @@ async def daily_bread(response: Response):
     except Exception as exc:
         logger.warning("[DailyBread] recent-reference history unavailable: %s", exc)
 
-    # ── Generate with Gemini ───────────────────────────────────────────────────
     try:
         data = await _gemini_json(
             _SYSTEM,
@@ -262,63 +344,26 @@ async def daily_bread(response: Response):
             temperature=0.7,
         )
         if data.get("reference") in recent_references:
-            # The model may ignore exclusions. Enforce rotation rather than
-            # presenting yesterday's study under today's date.
             data = dict(next(
                 (item for item in _FALLBACKS if item.get("reference") not in recent_references),
                 _FALLBACKS[today_date.timetuple().tm_yday % len(_FALLBACKS)],
             ))
-        # Sefaria is the source of record for Hebrew-Bible text. Gemini builds
-        # the lesson but does not get to invent or silently paraphrase the text.
-        try:
-            from app.services.sefaria import fetch_biblical_text
-            source = await fetch_biblical_text(data["reference"])
-            if source:
-                data["reference"] = source.get("ref") or data["reference"]
-                data["originalText"] = source.get("hebrew") or None
-                data["sourceVersion"] = source.get("version_title") or "Sefaria"
-                data["sourceUrl"] = source.get("url")
-                data["isFoxTranslation"] = bool(source.get("is_fox"))
-                # Published English is a labeled comparison, never a silent replacement
-                # for the close, original-name-preserving rendering.
-                if source.get("is_fox") and source.get("english"):
-                    data["sourceTranslation"] = source["english"]
-                grounded = await _ground_close_rendering(data["reference"], source.get("hebrew") or "")
-                if grounded:
-                    data["verse"] = grounded
-                    data["translationLabel"] = "Close rendering from the Masoretic Hebrew source text"
-                elif source.get("is_fox") and source.get("english"):
-                    data["verse"] = source["english"]
-                    data["translationLabel"] = "Everett Fox published translation"
-                else:
-                    data["verse"] = "A close English rendering is temporarily unavailable. Read the source text shown in the lesson."
-                    data["translationLabel"] = "Source text available; close rendering unavailable"
-            else:
-                data["verse"] = "The source text could not be verified right now. Daily Bread will not substitute an unlabeled modern rendering."
-                data["translationLabel"] = "Source verification unavailable"
-        except Exception as source_error:
-            logger.warning(f"[DailyBread] Sefaria source fetch failed (non-fatal): {source_error}")
-            data["verse"] = "The source text could not be verified right now. Daily Bread will not substitute an unlabeled modern rendering."
-            data["translationLabel"] = "Source verification unavailable"
+        data = await _hydrate_daily_source(data)
         data["forDate"] = today
         result = DailyBreadResponse(**_complete_lesson(data))
-
-        # ── Cache for 24 hours ─────────────────────────────────────────────────
-        try:
-            from app.connections.redis_client import redis_client
-            # Keyed by the local calendar date; TTL is cleanup, not selection logic.
-            await redis_client.set(cache_key, result.model_dump_json(), ex=60 * 60 * 48)
-        except Exception as e:
-            logger.warning(f"[DailyBread] Redis cache write failed (non-fatal): {e}")
-
-        return result
-
-    except Exception as e:
-        logger.error(f"[DailyBread] Generation failed: {e}")
-        # Rotate fallbacks by day of year
+    except Exception as exc:
+        logger.error("[DailyBread] Generation failed: %s", exc)
+        # Existing, curated offline source and rendering; not a fetched
+        # published translation. Keep it distinct from a generated lesson.
         fallback = dict(_FALLBACKS[today_date.timetuple().tm_yday % len(_FALLBACKS)])
-        fallback["forDate"] = today
-        return DailyBreadResponse(**_complete_lesson(fallback))
+        fallback.update(
+            forDate=today,
+            originalVersion="Locally curated Hebrew passage (offline)",
+            translationLabel="Close rendering from the locally curated Hebrew passage",
+        )
+        result = DailyBreadResponse(**_complete_lesson(fallback))
+    await _cache_daily(cache_key, result, now)
+    return result
 
 
 # ── Deep Dive ─────────────────────────────────────────────────────────────────
@@ -340,6 +385,7 @@ class DeepDiveResponse(BaseModel):
     reference: str
     fox_text: Optional[str] = None       # Everett Fox translation from Sefaria
     hebrew_text: Optional[str] = None    # Original Hebrew/Greek
+    original_version: Optional[str] = None
     is_fox: bool = False
     direct_translation: Optional[str] = None
     source_version: Optional[str] = None
@@ -471,12 +517,14 @@ async def deep_dive(body: DeepDiveRequest):
     is_fox = False
     sefaria_url = None
     source_version = None
+    original_version = None
 
     try:
         sefaria_data = await fetch_biblical_text(body.reference)
         if sefaria_data:
             fox_text = sefaria_data.get("english") or None
-            hebrew_text = sefaria_data.get("hebrew") or None
+            hebrew_text = _source_string(sefaria_data.get("hebrew")) or None
+            original_version = _source_string(sefaria_data.get("hebrew_version_title")) or None
             is_fox = sefaria_data.get("is_fox", False)
             sefaria_url = sefaria_data.get("url")
             source_version = sefaria_data.get("version_title") or None
@@ -503,6 +551,7 @@ async def deep_dive(body: DeepDiveRequest):
         reference=body.reference,
         fox_text=fox_text,
         hebrew_text=hebrew_text,
+        original_version=original_version,
         is_fox=is_fox,
         direct_translation=direct_translation,
         source_version=source_version,
