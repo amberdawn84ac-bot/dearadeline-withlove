@@ -558,3 +558,14 @@ async def progress(uid: str = Depends(get_current_user_id)):
             "credits": sum(c["creditUnits"] for c in dashboard["approvedCourses"]),
             "courses": [{"title": c["externalCourseName"], "missing": c["missingSkills"],
                          "ready": c["ready"]} for c in dashboard["pendingProposals"]]}
+
+
+@router.get("/adaptive/reviews")
+async def reviews(uid: str = Depends(get_current_user_id)):
+    from app.services.review_queue import scheduled_reviews
+
+    conn = await get_db_conn()
+    try:
+        return await scheduled_reviews(conn, uid)
+    finally:
+        await conn.close()

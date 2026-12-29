@@ -481,7 +481,7 @@ def authoring_contract(schema, context):
             brief["properties"]["review_targets"] = {
                 "type": "array", "items": {"type": "string", **({"enum": skill_ids} if skill_ids else {})},
                 "maxItems": min(4,len(skill_ids)),
-                "description": "Exact supplied curriculum IDs assessed by this scene's planned evidence. Independent_check/apply must use pbl to bind IDs; quiz or slide must leave this empty.",
+                "description": "Exact curriculum IDs genuinely assessed by this scene's planned learner evidence.",
             }
         brief["properties"]["evidence"] = {
             "type": "string", "minLength": 1, "maxLength": 600,
@@ -519,6 +519,8 @@ def authoring_contract(schema, context):
                 targets = variant["properties"]["review_targets"]
                 if not set(purposes).intersection({"independent_attempt","practice","independent_check","apply"}):
                     targets["maxItems"] = 0
+                if skill_ids and purposes == ("independent_check",):
+                    targets["minItems"] = 1
             if "pbl" not in types or not set(purposes).intersection({"independent_check", "apply"}):
                 variant["properties"]["portfolio_title"] = {"type": "null"}
             definitions[name] = variant
@@ -532,6 +534,8 @@ def authoring_contract(schema, context):
             prefix = "".join(part.title() for part in name.split("_"))
             independent = name in {"initial_attempt", "independent_check"}
             regular_types = ["quiz", "pbl"] if independent else ["slide", "quiz", "pbl"]
+            if binding and skill_ids and name == "independent_check":
+                regular_types = ["pbl"]
             regular = scene_variant(
                 prefix + "SceneBrief", regular_types, purposes, {"type": "null"},
             )
@@ -1324,6 +1328,23 @@ async def prepare_classroom(
             topic=reference.title, track=reference.track, level=reference.level,
             targets=list(reference.targets),
         )
+    if plan_item_id.startswith("review-") and body.action == "plan" and not doc:
+        from app.services.review_queue import scheduled_reviews
+
+        conn = await get_db_conn()
+        try:
+            card = next((row for row in await scheduled_reviews(conn, student_id)
+                         if row["item_id"] == plan_item_id), None)
+        finally:
+            await conn.close()
+        if not card:
+            raise HTTPException(409, "This review is no longer in your queue. Return to Today.")
+        # This is a learner-specific scheduled review, not an arbitrary topic.
+        # Keep the server's current exact objective and review strategy.
+        body = body.model_copy(update={
+            **{key: card["request"][key] for key in ("topic", "targets", "learning_need")},
+            "track": Track(card["request"]["track"]),
+        })
     if plan_item_id.startswith("library-") and body.action == "plan" and not doc:
         from app.services.curriculum_library import library_item_id, library_target
 

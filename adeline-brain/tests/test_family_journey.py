@@ -2068,3 +2068,64 @@ async def test_curriculum_library_is_read_only_and_learner_scoped(monkeypatch):
     finally:
         await config.close_db_pool()
         await redis.aclose()
+
+
+@pytest.mark.asyncio
+async def test_cross_unit_review_queue_is_current_learner_owned_and_read_only():
+    """Real Postgres, mounted authenticated route, no paid generation."""
+    learner, sibling, adult = (str(uuid4()) for _ in range(3))
+    keys = {label: str(uuid4()) for label in (
+        "due", "recent", "developing", "foreign", "mismatch", "unmapped", "secure")}
+    attempts = {label: str(uuid4()) for label in keys}
+    conn = await config.get_db_conn()
+    try:
+        for uid, role in ((learner, "STUDENT"), (sibling, "STUDENT"), (adult, "PARENT")):
+            await conn.execute('INSERT INTO "User"(id,name,email,role,"gradeLevel") VALUES($1,$1,$2,$3,$4)',
+                               uid, uid+"@example.org", role, "6")
+        for label, skill in keys.items():
+            if label != "unmapped":
+                await conn.execute('''INSERT INTO "CurriculumConcept"(id,title,description,track,difficulty)
+                    VALUES($1,$2,$2,'APPLIED_MATHEMATICS','EMERGING')''', skill, label)
+            owner = sibling if label == "foreign" else learner
+            await conn.execute('''INSERT INTO "EvidenceAttempt"(id,"studentId","canonicalSlug","lessonId",kind,content,"submissionKey")
+                VALUES($1,$2,'old-unit',$3,'response','{"text":"synthetic review fixture"}'::jsonb,$1)''',
+                               attempts[label], owner, "different-unit-"+label)
+            status = "developing" if label == "developing" else "secure" if label == "secure" else "demonstrated"
+            await conn.execute('''INSERT INTO "EvidenceEvaluation"(id,"attemptId","evaluatorId","skillId",result,reasoning)
+                VALUES($1,$2,$3,$4,$5,'controlled fixture')''',
+                               str(uuid4()), attempts[label], adult, skill,
+                               "developing" if label == "mismatch" else status)
+            await conn.execute('''INSERT INTO "StudentSkillState"("studentId","skillId",status,"lastEvidenceId","lastDemonstratedAt")
+                VALUES($1,$2,$3,$4,CASE WHEN $5 THEN now()-interval '2 days' ELSE now()-interval '20 days' END)''',
+                               learner, skill, status, attempts[label], label == "recent")
+        before = await conn.fetch('SELECT * FROM "StudentSkillState" WHERE "studentId"=$1 ORDER BY "skillId"', learner)
+    finally:
+        await conn.close()
+    try:
+        async with AsyncClient(transport=ASGITransport(app=production_app), base_url="http://test") as client:
+            path = "/brain/unit-maps/adaptive/reviews"
+            def headers(uid):
+                return {"Authorization": "Bearer "+token(uid)}
+            rows = checked(await client.get(path, headers=headers(learner)))
+            assert {r["title"] for r in rows} == {"due", "developing", "secure"}
+            assert rows[0]["action"] == "reteach"
+            assert all(r["request"]["targets"] == [keys[r["title"]]] for r in rows)
+            assert all(r["item_id"].startswith("review-") for r in rows)
+            assert checked(await client.get(path, headers=headers(sibling))) == []
+            assert checked(await client.get(path, headers=headers(adult))) == []
+            assert checked(await client.get(path, headers=headers(learner))) == rows
+            # Neither a read nor another account's fabricated review ID can
+            # create a lesson or write evidence/mastery.
+            wrong = await client.post("/brain/classroom/"+sibling+"/"+rows[0]["item_id"],
+                                      json=rows[0]["request"], headers=headers(sibling))
+            assert wrong.status_code == 409
+            conn = await config.get_db_conn()
+            try:
+                assert await conn.fetch('SELECT * FROM "StudentSkillState" WHERE "studentId"=$1 ORDER BY "skillId"', learner) == before
+                await conn.execute('''UPDATE "StudentSkillState" SET "lastDemonstratedAt"=now()
+                    WHERE "studentId"=$1 AND "skillId"=$2''', learner, keys["due"])
+            finally:
+                await conn.close()
+            assert {r["title"] for r in checked(await client.get(path, headers=headers(learner)))} == {"developing", "secure"}
+    finally:
+        await config.close_db_pool()

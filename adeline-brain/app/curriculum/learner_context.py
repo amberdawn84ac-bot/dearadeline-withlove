@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-Grade = Literal["K", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"]
+Grade = Literal["PK", "K", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"]
 
 
 class LearnerContext(BaseModel):
@@ -35,7 +35,7 @@ class LearnerContext(BaseModel):
             return self.working_grade
         if not self.declared_grades:
             return None
-        return min(self.declared_grades, key=lambda grade: 0 if grade == "K" else int(grade))
+        return min(self.declared_grades, key=lambda grade: -1 if grade == "PK" else 0 if grade == "K" else int(grade))
 
     def authoring_context(self) -> dict:
         return {
@@ -52,22 +52,33 @@ class LearnerContext(BaseModel):
         }
 
 
+_GRADE_TOKEN = r"(?:(?:grade|year)\s+)?(kindergarten|k|pk|pre-k|[1-9]|1[0-2])(?:st|nd|rd|th)?(?:\s+grade)?"
+_AGE_WITH_GRADE = r"ages?\s+\d{1,2}\s*,\s*((?:grade|year)\s+.+)"
+
+
 def from_legacy_level(level: str) -> LearnerContext:
-    """Parse explicit grade labels only; preserve unknown/age text on the request."""
-    text = level.strip().lower()
-    if re.search(r"\bfamily\b", text):
-        # Ages 11–16 must never become grades 11 and 16.
-        match = re.fullmatch(r"family\s+grades?\s+([k\d,\s&]+)", text)
-        grades = re.findall(r"k|\d+", match[1]) if match else []
-        if grades and all(g.upper() in ("K", *map(str, range(1, 13))) for g in grades):
-            unique = list(dict.fromkeys(g.upper() for g in grades))
-            return LearnerContext(mode="family", declared_grades=unique)
+    """Accept grade lists, never harvest arbitrary numbers from free-text ages."""
+    text = level.strip().casefold()
+    family = bool(re.match(r"^family\b", text))
+    if family:
+        text = re.sub(r"^family\s*", "", text)
+    age_grade = re.fullmatch(_AGE_WITH_GRADE, text)
+    if age_grade:
+        text = age_grade[1]
+    text = re.sub(r"^grades?\s+", "", text)
+    parts = re.split(r"\s*(?:,|&|\band\b)\s*", text)
+    grades = []
+    for part in parts:
+        match = re.fullmatch(_GRADE_TOKEN, part)
+        if not match:
+            return LearnerContext(mode="family" if family else "unspecified")
+        grade = "PK" if match[1] in {"pk", "pre-k"} else "K" if match[1] in {"k", "kindergarten"} else match[1]
+        if grade not in grades:
+            grades.append(grade)
+    if len(grades) > 10:
         return LearnerContext(mode="family")
-    match = re.fullmatch(r"(?:(?:grade|year)\s*)?(k|kindergarten|[1-9]|1[0-2])(?:st|nd|rd|th)?(?:\s*grade)?", text)
-    if match:
-        grade = "K" if match[1] in {"k", "kindergarten"} else match[1]
-        return LearnerContext(mode="individual", declared_grades=[grade])
-    return LearnerContext()
+    return LearnerContext(mode="family" if family or len(parts) > 1 else "individual",
+                          declared_grades=grades)
 
 
 def resolve_context(level: str, supplied: LearnerContext | None = None) -> LearnerContext:
@@ -79,4 +90,4 @@ def private_authoring(level: str, materials: str, learning_need: str) -> bool:
     # Free-text inputs can contain identifiable work. Do not share their generated
     # canonical across learners. The original text is never used as a public key.
     parsed = from_legacy_level(level)
-    return bool(materials.strip() or learning_need.strip() or not parsed.declared_grades)
+    return bool(materials.strip() or learning_need.strip() or not parsed.declared_grades or re.search(r"\bages?\b", level, re.I))

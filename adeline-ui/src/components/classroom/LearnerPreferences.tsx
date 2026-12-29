@@ -2,7 +2,7 @@
 
 import type { LearnerContext } from '@/lib/classroom-client';
 
-const grades = ['K', ...Array.from({ length: 12 }, (_, i) => String(i + 1))];
+const grades = ['PK', 'K', ...Array.from({ length: 12 }, (_, i) => String(i + 1))];
 const control = 'min-h-11 rounded-xl border border-[#c9bfa9] bg-white p-3';
 
 export default function LearnerPreferences({ value, onChange }: {
@@ -23,12 +23,12 @@ export default function LearnerPreferences({ value, onChange }: {
       {value?.mode === 'individual' && <>
         <label className="grid gap-2">Declared grade
           <select className={control} value={value.declared_grades[0] ?? ''} onChange={e => change({ declared_grades: e.target.value ? [e.target.value] : [] })}>
-            <option value="">Not specified</option>{grades.map(g => <option key={g} value={g}>{g === 'K' ? 'Kindergarten' : 'Grade ' + g}</option>)}
+            <option value="">Not specified</option>{grades.map(g => <option key={g} value={g}>{g === 'PK' ? 'Pre-K' : g === 'K' ? 'Kindergarten' : 'Grade ' + g}</option>)}
           </select>
         </label>
         <label className="grid gap-2">Working grade for this topic
           <select className={control} value={value.working_grade ?? ''} onChange={e => change({ working_grade: e.target.value || null })}>
-            <option value="">Use declared grade</option>{grades.map(g => <option key={g} value={g}>{g === 'K' ? 'Kindergarten' : 'Grade ' + g}</option>)}
+            <option value="">Use declared grade</option>{grades.map(g => <option key={g} value={g}>{g === 'PK' ? 'Pre-K' : g === 'K' ? 'Kindergarten' : 'Grade ' + g}</option>)}
           </select>
         </label>
       </>}

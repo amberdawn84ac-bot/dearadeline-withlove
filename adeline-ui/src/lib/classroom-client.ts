@@ -150,3 +150,12 @@ export async function submitClassroomResponse(student: string, item: string, sce
   clearStudentDataCaches(student);
   return feedback;
 }
+
+export type ScheduledReview = { item_id: string; title: string; action: 'reteach' | 'retrieve'; request: ClassroomRequest };
+export async function listScheduledReviews(): Promise<ScheduledReview[]> {
+  const response = await accountFetch('/brain/unit-maps/adaptive/reviews', { credentials: 'same-origin', cache: 'no-store' });
+  if (!response.ok) throw new ClassroomRequestError('Your review queue is temporarily unavailable.');
+  const rows = await response.json();
+  if (!Array.isArray(rows)) throw new ClassroomRequestError('Your review queue could not be loaded.');
+  return rows;
+}

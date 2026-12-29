@@ -220,3 +220,70 @@ semantic accuracy or learning efficacy.
 Still open: automatic selection of curriculum targets for arbitrary unscoped
 single lessons (maps provide suggestions and task-based matching today), long
 multi-objective sequencing/bridging and all remaining phase acceptance gates.
+
+## Remaining release sequence — acceptance ledger (2026-12-29)
+
+Continue from #171 rather than replacing the curriculum, lesson player, or
+evidence records. Separate *implemented*, *CI-verified*, *deployed*, and
+*educationally validated*. In particular, a passing provider smoke test is not
+a demonstration of better student learning.
+
+### Release 4: better teaching selection, grade lanes, automatic review discovery
+- Use a code-owned ten-track reasoning/representation/task recipe with the
+  installed native teaching capability list in every new authoring request.
+  Verify the recipe has real supported visual choices and an independent task;
+  never advertise unsupported simulation or require visuals merely for decoration.
+- Parse the normal family grade-list input consistently in the backend and
+  frontend, including ordinal grades, K and PK; ages alone are not grade
+  placement. Respect structured preferences. Update a guide when family grades
+  change but preserve existing assigned copies and previously prepared lessons.
+- Today reads a bounded, learner-owned cross-unit queue directly from the
+  existing latest evidence/evaluation and skill state. Show developing skills
+  for reteaching and demonstrated/secure skills after the existing 14-day
+  interval. Alternate the two categories so one cannot starve the other.
+  Stable review IDs are derived from learner, objective and evidence revision;
+  author only when selected and use the exact server-owned objective and action.
+  No scheduler writes, BKT promotion, duplicate work, or automatic credit.
+- Acceptance: explicit grade parsing on both platforms; ready queue must hide
+  other learners' evidence, stale or unreviewed states, recent demonstrations,
+  and nonexistent catalog IDs. Mounted authenticated real-Postgres fixture
+  checks stable IDs, a rejected wrong-account review and re-evaluation.
+  UI verifies error/retry, review link and no misleading mastery claim.
+- A provider-only, opt-in ten-track corpus samples a fresh blueprint, actual
+  explanation and bound independent scene without real learner records.
+  Command from adeline-brain:
+  `RUN_LIVE_TRACK_AUTHORING=1 pytest tests/test_live_track_authoring.py -k APPLIED_MATHEMATICS -s`.
+  Supply configured provider credentials outside source control; start with one
+  case, manually inspect, then run remaining cases with the filter removed.
+  Review complete generated lessons under the existing quality gate separately.
+
+### Release 5: family differentiation and full evidence convergence
+- Inventory all live learning entry points and grade/age inputs; test each
+  through the same server-owned target and readiness contract. Extend the
+  shared-guide path with a per-learner readiness lane and same-grade siblings
+  needing distinct scaffold and independent artifact. Preserve shared materials,
+  dated family plan, assigned copies, and source context. Confirm the four-day
+  and interrupted-session flows with synthetic accounts.
+- Add review completion/review-pending state, fresh independent transfer and
+  delayed retrieval acceptance; verify queue changes only on reviewed work.
+  Add separately targeted mini-units for unmapped goals; distinguish candidate,
+  aligned, demonstrated and parent-approved credit.
+
+### Release 6: curriculum coverage, source provenance and release readiness
+- Build an explicit PK–12, ten-track catalog coverage audit of assignable
+  objectives, missing grade allocations, unreviewed mappings and unavailable
+  prerequisites; compare published standards to verified official versions.
+  Report gaps instead of generating invented standards or assuming a count
+  proves completeness. Check portfolio and transcript with real parent/learner
+  account access and duplicate-credit prevention.
+- Validate source provenance, rights, actual accessible supplied passages and
+  claim-level distinctions (source vs inference vs clearly illustrative data),
+  with special review of Scripture translation and health/safety.
+- Run bounded live provider generation with teacher review of each track,
+  production authenticated browser journey on a disposable authorized
+  family account, mobile/keyboard/screen-reader and save/reopen checks.
+  Record provider latency, fallback, cost, failed outputs and recovery; verify
+  matching frontend/backend production commits after all automated tests.
+- Complete consenting learner pilot (baseline, independent transfer, delayed
+  review and failure analysis across track and age). This needs participants,
+  not a synthetic score or software-only declaration of the gold standard.

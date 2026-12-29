@@ -6,6 +6,7 @@ import { redirect } from 'next/navigation';
 import { DashboardAccess } from '@/components/nav/DashboardAccess';
 import { useStudent } from '@/lib/useStudent';
 import { ESTUARY_ITEM, listClassrooms, listUnitMaps, type SavedUnitSummary } from '@/lib/classroom-client';
+import ScheduledReviews from '@/components/classroom/ScheduledReviews';
 import { AdelineConversationCard } from '@/components/AdelineConversationCard';
 import styles from '@/components/nav/sites-dashboard.module.css';
 
@@ -76,6 +77,7 @@ export default function TodayPage() {
       {startHref && <Link href={startHref} className="mt-5 inline-block px-5 py-3 font-semibold underline underline-offset-4">Start exploring a new topic →</Link>}
       {resume && resume.item_id !== ESTUARY_ITEM && <Link href={sampleHref} className="mt-5 inline-block px-5 py-3 font-semibold underline underline-offset-4">Open the marine biology family lab</Link>}
     </section>
+    <ScheduledReviews key={student.id} />
     <SavedUnits key={student.id} />
     <div className="mt-7"><AdelineConversationCard studentId={student.id} gradeLevel={student.gradeLevel ?? '8'} heightClass="h-[440px]" label="Talk with Adeline" /></div>
     <section className="mt-7" aria-label="Your explorations">
