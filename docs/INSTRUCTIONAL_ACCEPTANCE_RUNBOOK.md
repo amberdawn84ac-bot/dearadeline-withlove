@@ -54,6 +54,36 @@ numbers, sources and tasks. Independently author/review one complete lesson
 per track, including failure/fallback and provider outage/resume. The process
 is not limited to the smoke corpus; use age and prerequisite variation.
 
+### Artifact review rubric (record each dimension per authoring case)
+
+Use 2 = pass with inspected evidence, 1 = repair and rerun, 0 = failed, and
+NE = not evaluated. A pass requires every applicable dimension to be 2;
+do not average away a factual, privacy, provenance or independent-evidence
+failure. Record an artifact excerpt or location and the reviewer's reason.
+
+| Dimension | A pass requires |
+| --- | --- |
+| Concept and factual accuracy | Correct explanations, computations, source quotations and distinctions between evidence and inference. |
+| Objective and prerequisites | Named target and readiness checks; gaps have targeted reteaching rather than skipping the prerequisite. |
+| Instructional substance | Clear model or explanation, engaging meaningful manipulation/investigation, feedback that addresses misconceptions; no activity for its own sake. |
+| Independent evidence | A fresh application requires the learner to demonstrate the target without revealing the answer; exposure and hints are not mastery or credit. |
+| Age, access and family fit | Appropriate reading and cognitive demand, keyboard/touch equivalents, safe feasible materials, and different levels of work without sibling data leakage. |
+| Sources and claims | Inspect source contents and provenance when required by the track; dates and quotations are independently supported, not inferred from search snippets. |
+| Recovery and persistence | Correct resume and failure handling; real authoring errors remain visible; no fake success, partial credit or duplicate ledger writes. |
+
+Each case record: track, age/grade, objective, prerequisite, commit, provider,
+model, prompt/schema revision, elapsed time, available actual token/usage
+metadata, artifact link, reviewer, dimension scores and supporting evidence,
+repair notes, and final gate status. Keep credentials and student identifiers
+out of reports. Run and record all ten tracks independently; missing output is
+NE/blocked, never a passing score.
+
+**2026-12-29 credential check:** separate bounded synthetic math attempts with
+OpenAI and Gemini failed before a provider request because their respective
+Actions secrets were absent. No paid output was reviewed. Configure a separate,
+budgeted key in the repository Actions secrets, then dispatch the existing
+manual workflow per track. Never paste secrets into chat, issue or logs.
+
 ## Gate C — authentic learning pilot (requires consenting participants)
 
 Choose a representative subset of the ten tracks, then cover all ten before

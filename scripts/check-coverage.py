@@ -5,8 +5,8 @@ from pathlib import Path
 
 FLOORS = {
     "brain": {"lines": 65.0, "branches": 54.2},
-    "core": {"lines": 60.0, "branches": 7.6, "functions": 52.0, "statements": 59.7},
-    "ui": {"lines": 33.4, "branches": 30.1, "functions": 29.2, "statements": 33.3},
+    "core": {"lines": 99.0, "branches": 100.0, "functions": 100.0, "statements": 99.0},
+    "ui": {"lines": 34.1, "branches": 30.8, "functions": 29.9, "statements": 33.9},
 }
 
 def check(scope, report):

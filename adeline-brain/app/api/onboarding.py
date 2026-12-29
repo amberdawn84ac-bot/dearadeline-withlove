@@ -12,7 +12,7 @@ from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Header
-from pydantic import BaseModel, validator
+from pydantic import BaseModel, field_validator
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/onboarding", tags=["onboarding"])
@@ -95,7 +95,8 @@ class OnboardingRequest(BaseModel):
     parentEmail: str
     inviteCode: Optional[str] = None  # required in Founder Alpha; optional once open
 
-    @validator("name")
+    @field_validator("name")
+    @classmethod
     def validate_name(cls, v):
         if not v or not v.strip():
             raise ValueError("name is required")
@@ -103,41 +104,47 @@ class OnboardingRequest(BaseModel):
             raise ValueError("name must be <= 200 characters")
         return v.strip()
 
-    @validator("gradeLevel")
+    @field_validator("gradeLevel")
+    @classmethod
     def validate_grade(cls, v):
         valid_grades = ["K"] + [str(i) for i in range(1, 13)]
         if v not in valid_grades:
             raise ValueError("gradeLevel must be K or 1-12")
         return v
 
-    @validator("learningStyle")
+    @field_validator("learningStyle")
+    @classmethod
     def validate_learning_style(cls, v):
         if v not in ["EXPEDITION", "CLASSIC"]:
             raise ValueError("learningStyle must be EXPEDITION or CLASSIC")
         return v
 
-    @validator("state")
+    @field_validator("state")
+    @classmethod
     def validate_state(cls, v):
         if v not in _VALID_STATES:
             raise ValueError(f"'{v}' is not a valid US state")
         return v
 
-    @validator("targetGraduationYear")
+    @field_validator("targetGraduationYear")
+    @classmethod
     def validate_year(cls, v):
         current_year = datetime.now().year
         if v < current_year or v > current_year + 20:
             raise ValueError(f"targetGraduationYear must be between {current_year} and {current_year + 20}")
         return v
 
-    @validator("interests")
+    @field_validator("interests")
+    @classmethod
     def validate_interests(cls, v):
         if not v or len(v) == 0:
             raise ValueError("interests must include at least one item")
-        if any(not s or not isinstance(s, str) for s in v):
+        if any(not isinstance(s, str) or not s.strip() for s in v):
             raise ValueError("interests must be non-empty strings")
         return v
 
-    @validator("coppaConsent")
+    @field_validator("coppaConsent")
+    @classmethod
     def validate_coppa(cls, v):
         if not v:
             raise ValueError("coppaConsent must be true")
@@ -157,64 +164,71 @@ class SettingsUpdateRequest(BaseModel):
     state: Optional[str] = None
     targetGraduationYear: Optional[int] = None
 
-    @validator("gradeLevel", pre=True, always=False)
+    @field_validator("gradeLevel", mode="before")
+    @classmethod
     def validate_grade(cls, v):
         if v is None:
             return v
         valid_grades = ["K"] + [str(i) for i in range(1, 13)]
-        if v not in valid_grades:
+        if not isinstance(v, str) or v not in valid_grades:
             raise ValueError("gradeLevel must be K or 1-12")
         return v
 
-    @validator("learningStyle", pre=True, always=False)
+    @field_validator("learningStyle", mode="before")
+    @classmethod
     def validate_learning_style(cls, v):
         if v is None:
             return v
-        if v not in ["EXPEDITION", "CLASSIC"]:
+        if not isinstance(v, str) or v not in ["EXPEDITION", "CLASSIC"]:
             raise ValueError("learningStyle must be EXPEDITION or CLASSIC")
         return v
 
-    @validator("state", pre=True, always=False)
+    @field_validator("state", mode="before")
+    @classmethod
     def validate_state(cls, v):
         if v is None:
             return v
-        if v not in _VALID_STATES:
+        if not isinstance(v, str) or v not in _VALID_STATES:
             raise ValueError(f"'{v}' is not a valid US state")
         return v
 
-    @validator("targetGraduationYear", pre=True, always=False)
+    @field_validator("targetGraduationYear", mode="before")
+    @classmethod
     def validate_year(cls, v):
         if v is None:
             return v
         current_year = datetime.now().year
-        if v < current_year or v > current_year + 20:
+        if type(v) is not int or v < current_year or v > current_year + 20:
             raise ValueError(f"targetGraduationYear must be between {current_year} and {current_year + 20}")
         return v
 
-    @validator("interests", pre=True, always=False)
+    @field_validator("interests", mode="before")
+    @classmethod
     def validate_interests(cls, v):
         if v is None:
             return v
-        if not v or len(v) == 0:
+        if not isinstance(v, list) or not v:
             raise ValueError("interests must include at least one item")
-        if any(not s or not isinstance(s, str) for s in v):
+        if any(not isinstance(s, str) or not s.strip() for s in v):
             raise ValueError("interests must be non-empty strings")
         return v
 
-    @validator("mathLevel", "elaLevel", "scienceLevel", "historyLevel", pre=True, always=False)
+    @field_validator("mathLevel", "elaLevel", "scienceLevel", "historyLevel", mode="before")
+    @classmethod
     def validate_subject_level(cls, v):
         if v is None:
             return v
-        if not isinstance(v, int) or v < 0 or v > 12:
+        if type(v) is not int or v < 0 or v > 12:
             raise ValueError("Subject level must be 0-12 (0=K, 12=12th grade)")
         return v
 
-    @validator("pacingMultiplier", pre=True, always=False)
+    @field_validator("pacingMultiplier", mode="before")
+    @classmethod
     def validate_pacing(cls, v):
         if v is None:
             return v
         valid = [1.0, 1.25, 1.5, 2.0]
-        if v not in valid:
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or v not in valid:
             raise ValueError(f"pacingMultiplier must be one of {valid}")
         return v
 
