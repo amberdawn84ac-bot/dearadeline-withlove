@@ -199,3 +199,27 @@ were blocked by missing GitHub Actions OPENAI_API_KEY and GEMINI_API_KEY; no
 provider request was made. Production sign-in requires an authorized test
 household. Do not downgrade these gates or infer instructional effectiveness
 from coverage metrics.
+
+### Validation and ratchet release (PR #180)
+All eight checks green. 1153 ordinary backend tests plus three real pgvector
+tests, 21 intentional skips, 63 core and 358 UI tests. Backend 65.34% line /
+54.90% branch coverage; 99 warnings rather than 114. Core and UI increased
+non-regression floors pass. This does not close the production or learning gates.
+
+## GenUI identity and formative evidence
+Review of the database warnings uncovered legacy GenUI routes that accepted a
+client-supplied learner identifier without the shared durable account-role
+check, a missing old Prisma client import in telemetry, and widget callbacks
+that could report success without a durable record. Apply learner-author
+authorization to all learner-originated writes, and household access to
+remediation. Widget correctness and claimed concept IDs are unverified
+formative signals: preserve the legacy immediate feedback estimate, but do not
+persist them as assessed mastery, spaced-repetition mastery, or transcript
+credit. Preserve completion events separately without a grade or score.
+Do not log arbitrary learner response state to logs or the telemetry context.
+Use actual asyncpg telemetry inserts and a versioned, additive schema repair
+from the existing component-interaction schema. Normalize recorded timestamps
+to UTC in the existing TIMESTAMP column. Real database tests assert both
+records and the absence of mastery/credit, not merely HTTP success. They
+also exercise unrelated-learner and parent-write denial, and owned parent
+remediation.

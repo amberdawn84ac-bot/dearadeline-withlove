@@ -156,7 +156,7 @@ async def record_learning(
 
     async with _get_conn() as conn:
         for stmt in payload.statements:
-            ts = _parse_ts(stmt.timestamp)
+            ts = _parse_ts(stmt.timestamp).astimezone(timezone.utc).replace(tzinfo=None)
             try:
                 await conn.execute(
                     """

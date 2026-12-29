@@ -1,19 +1,18 @@
 """
 GenUI API — Callback endpoints for dynamic stateful components.
 
-Provides real-time BKT/ZPD updates when students interact with GENUI_ASSEMBLY components.
+Provides formative feedback and records interactions when students use GENUI_ASSEMBLY components.
 """
 import logging
 import uuid
 from datetime import datetime, timezone
 from typing import Optional
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, BackgroundTasks, Cookie
 from pydantic import BaseModel
 
 from app.algorithms.zpd_engine import bkt_update, BKTParams
-from app.api.middleware import get_current_user_id, _extract_role, _decode_jwt, _extract_bearer_token, _extract_user_id
-from app.models.student import load_student_state, invalidate_student_state_cache
-from app.schemas.api_models import UserRole
+from app.api.middleware import verify_learner_author, verify_student_access
+from app.models.student import load_student_state
 from fastapi import Header, HTTPException
 
 logger = logging.getLogger(__name__)
@@ -49,62 +48,26 @@ class GenuiCallbackResponse(BaseModel):
 async def genui_callback(
     request: GenuiCallbackRequest,
     authorization: Optional[str] = Header(default=None),
+    auth_token: Optional[str] = Cookie(default=None),
 ):
     """
     Handle GENUI component callbacks and update BKT/ZPD in real time.
 
     Events:
-    - onAnswer: Update BKT based on quiz answer correctness
+    - onAnswer: Return a formative BKT estimate; never store client claims as mastery
     - onComplete: Preserve a completion event; never award mastery or credit
     - onHint: Log hint usage (may affect mastery decay)
     - onStruggle: Detect struggle and trigger scaffolding
 
-    All callbacks are authenticated and ownership-checked via JWT.
+    All callbacks require the signed learner identity and durable learner role.
+    Browser-supplied correctness is a formative estimate, not mastery evidence.
     """
-    # Security: Verify JWT and extract user info
-    try:
-        token = _extract_bearer_token(authorization)
-        payload = _decode_jwt(token)
-        current_user_id = _extract_user_id(payload)
-        current_role = _extract_role(payload)
-    except Exception as e:
-        logger.error(f"[GENUI] Auth failed: {e}")
-        raise HTTPException(status_code=401, detail="Authentication failed")
-
-    # Security: Student ownership check
-    # Students can only access their own data, parents can access their children's data, admins can access all
-    if current_role != UserRole.ADMIN.value:
-        if current_user_id != request.student_id:
-            # Check if this is a parent accessing their child's data
-            from app.config import get_db_conn
-            conn = await get_db_conn()
-            try:
-                row = await conn.fetchrow(
-                    'SELECT id FROM "User" WHERE id = $1 AND "parentId" = $2',
-                    request.student_id, current_user_id,
-                )
-                is_parent_of_child = row is not None
-            except Exception as e:
-                logger.warning(f"[GENUI] Parent-child check failed: {e}")
-                is_parent_of_child = False
-            finally:
-                await conn.close()
-
-            if not is_parent_of_child:
-                logger.warning(
-                    f"[GENUI] Unauthorized access attempt: user={current_user_id} "
-                    f"role={current_role} target_student={request.student_id}"
-                )
-                raise HTTPException(
-                    status_code=403,
-                    detail="Not authorized to access this student's data"
-                )
-
-    # Audit logging for compliance and portfolio tracking
+    # Browser callbacks are learner-authored, not trusted evaluations.
+    await verify_learner_author(request.student_id, authorization, auth_token)
     logger.info(
-        f"[GENUI_AUDIT] Callback: student={request.student_id}, "
-        f"lesson={request.lesson_id}, component={request.component_type}, "
-        f"event={request.event}, block_id={request.block_id}, state={request.state}"
+        "[GENUI_AUDIT] student=%s lesson=%s component=%s event=%s block=%s",
+        request.student_id, request.lesson_id, request.component_type,
+        request.event, request.block_id,
     )
 
     updated_mastery = None
@@ -117,7 +80,7 @@ async def genui_callback(
     scaffold_props = None
 
     if request.event == "onAnswer":
-        is_correct = request.state.get("isCorrect", False)
+        is_correct = request.state.get("isCorrect") is True
         # Fetch real BKT params from student state; fall back to defaults
         try:
             student_state = await load_student_state(request.student_id)
@@ -130,35 +93,21 @@ async def genui_callback(
         updated_mastery = bkt_update(params, is_correct)
         logger.info(f"[GENUI] BKT update: correct={is_correct}, pL={pL:.3f}, new_mastery={updated_mastery:.3f}")
 
-        # PERSIST: Save BKT mastery update to database and invalidate cache
-        try:
-            await _persist_mastery_update(
-                student_id=request.student_id,
-                track=request.track or "TRUTH_HISTORY",
-                mastery_score=updated_mastery,
-                component_type=request.component_type,
-                block_id=request.block_id,
-                concept_id=request.concept_id,
-                is_correct=is_correct,
-            )
-        except Exception as e:
-            logger.warning(f"[GENUI] Failed to persist mastery update (non-fatal): {e}")
+        # Retain the legacy feedback field, but do not treat client-reported
+        # correctness (or a client-supplied concept ID) as independent evidence.
+        await _record_widget_observation(
+            student_id=request.student_id, lesson_id=request.lesson_id,
+            track=request.track or "TRUTH_HISTORY",
+            component_type=request.component_type, block_id=request.block_id,
+            concept_id=request.concept_id, event="onAnswer",
+        )
 
     elif request.event == "onComplete":
-        # Preserve completion as evidence. Completion is not mastery or credit.
-        logger.info(f"[GENUI] Component completed: {request.component_type}")
-        # Award CASE credit and emit xAPI statement for the interactive widget
-        try:
-            await _record_widget_completion(
-                student_id=request.student_id,
-                lesson_id=request.lesson_id,
-                track=request.track or "TRUTH_HISTORY",
-                component_type=request.component_type,
-                block_id=request.block_id,
-            )
-            logger.info(f"[GENUI] Completion evidence recorded for {request.component_type}")
-        except Exception as e:
-            logger.warning(f"[GENUI] Failed to record completion evidence (non-fatal): {e}")
+        await _record_widget_completion(
+            student_id=request.student_id, lesson_id=request.lesson_id,
+            track=request.track or "TRUTH_HISTORY",
+            component_type=request.component_type, block_id=request.block_id,
+        )
 
     elif request.event == "onHint":
         # Log hint usage
@@ -185,8 +134,7 @@ async def genui_callback(
         correct_answer = request.state.get("correctAnswer", "")
         question = request.state.get("question", "")
         logger.info(
-            f"[GENUI] Wrong answer: component={request.component_type} "
-            f"wrong='{wrong_answer}' correct='{correct_answer}'"
+            "[GENUI] Wrong answer: component=%s", request.component_type
         )
         overlay_props = await _synthesize_corrective_overlay(
             question=question,
@@ -226,7 +174,7 @@ async def genui_callback(
     return GenuiCallbackResponse(
         success=True,
         updated_mastery=updated_mastery,
-        message=f"Processed {request.event} event for {request.component_type}",
+        message=f"Processed formative {request.event} event for {request.component_type}",
         should_re_render=should_re_render,
         new_state=new_state,
         new_props=new_props,
@@ -253,23 +201,23 @@ class TelemetryEvent(BaseModel):
 @router.post("/telemetry", status_code=202)
 async def genui_telemetry(
     request: TelemetryEvent,
-    current_user_id: str = Depends(get_current_user_id),
+    background_tasks: BackgroundTasks,
+    authorization: Optional[str] = Header(default=None),
+    auth_token: Optional[str] = Cookie(default=None),
 ):
     """
     Fire-and-forget telemetry sink for GenUI component interactions.
 
     Accepts completion, struggle, interaction, hint, and timeout events.
-    Persists to LearningRecord and updates mastery cache without blocking the UI.
+    Persists formative observations without changing durable mastery.
     Returns 202 Accepted immediately.
     """
+    await verify_learner_author(request.student_id, authorization, auth_token)
     logger.info(
         f"[GENUI_TELEMETRY] event={request.event} component={request.component_type} "
         f"student={request.student_id} lesson={request.lesson_id} "
         f"duration_ms={request.duration_ms} block_id={request.block_id}"
     )
-
-    # Persist interaction asynchronously
-    import asyncio
 
     # For temporal_friction events, build the scaffold recommendation eagerly
     # so we can return it in the 202 response body — the client uses it to
@@ -292,58 +240,27 @@ async def genui_telemetry(
         }
 
     async def _persist_telemetry():
+        # Framework-owned background work: no orphaned task on request-loop
+        # teardown. Accepted is not a record of success or earned credit.
         try:
-            # ── Log to ComponentInteractionLog for ML training ─────────────────
             await _log_component_interaction(request)
-
-            # ── Existing BKT/mastery logic ───────────────────────────────────────
             if request.event == "completion":
                 await _record_widget_completion(
-                    student_id=request.student_id,
-                    lesson_id=request.lesson_id,
+                    student_id=request.student_id, lesson_id=request.lesson_id,
                     track=request.track or "TRUTH_HISTORY",
-                    component_type=request.component_type,
-                    block_id=request.block_id,
+                    component_type=request.component_type, block_id=request.block_id,
                 )
-            elif request.event == "struggle":
-                # Log struggle for adaptive routing — update BKT with negative signal
-                student_state = await load_student_state(request.student_id)
-                track_mastery = student_state.tracks.get(request.track or "TRUTH_HISTORY")
-                pL = track_mastery.mastery_score if track_mastery else 0.5
-                params = BKTParams(pL=pL, pT=0.15, pS=0.05, pG=0.25)
-                updated = bkt_update(params, observed_correct=False)
-                await _persist_mastery_update(
-                    student_id=request.student_id,
+            else:
+                await _record_widget_observation(
+                    student_id=request.student_id, lesson_id=request.lesson_id,
                     track=request.track or "TRUTH_HISTORY",
-                    mastery_score=updated,
-                    component_type=request.component_type,
-                    block_id=request.block_id,
-                    is_correct=False,
+                    component_type=request.component_type, block_id=request.block_id,
+                    event=request.event,
                 )
-            elif request.event == "temporal_friction":
-                # Apply a soft BKT slip signal — not a full failure, just friction
-                try:
-                    student_state = await load_student_state(request.student_id)
-                    track_mastery = student_state.tracks.get(request.track or "TRUTH_HISTORY")
-                    pL = track_mastery.mastery_score if track_mastery else 0.5
-                except Exception:
-                    pL = 0.5
-                # Soft slip: use elevated slip rate (0.15 vs default 0.05) to model stalling
-                params = BKTParams(pL=pL, pT=0.10, pS=0.15, pG=0.20)
-                updated = bkt_update(params, observed_correct=False)
-                await _persist_mastery_update(
-                    student_id=request.student_id,
-                    track=request.track or "TRUTH_HISTORY",
-                    mastery_score=updated,
-                    component_type=request.component_type,
-                    block_id=request.block_id,
-                    is_correct=None,  # Not a correctness signal — friction only
-                )
-            # For "interaction", "hint", "timeout" — just log, no mastery update
-        except Exception as e:
-            logger.warning(f"[GENUI_TELEMETRY] Background persist failed (non-fatal): {e}")
+        except Exception:
+            logger.exception("[GENUI_TELEMETRY] Background persistence failed")
 
-    asyncio.ensure_future(_persist_telemetry())
+    background_tasks.add_task(_persist_telemetry)
 
     response_body: dict = {"status": "accepted"}
     if scaffold_recommendation:
@@ -376,7 +293,7 @@ async def _log_component_interaction(request: TelemetryEvent) -> None:
     """
     from app.algorithms.component_selector import COMPONENT_REGISTRY
     from app.algorithms.ml_component_selector import get_ml_selector
-    from app.db import prisma
+    from app.config import get_db_conn
 
     component_id = request.component_type
     component_config = COMPONENT_REGISTRY.get(component_id)
@@ -411,38 +328,39 @@ async def _log_component_interaction(request: TelemetryEvent) -> None:
         interaction_type = "scaffold_triggered"
 
     # Extract performance metrics from state
-    struggle_count = request.state.get("wrongAttempts", 0) if request.event == "struggle" else 0
-    hints_used = request.state.get("hintsUsed", 0) if request.event == "hint" else 0
+    def nonnegative_count(value):
+        return min(value, 10000) if type(value) is int and value >= 0 else 0
+
+    struggle_count = nonnegative_count(request.state.get("wrongAttempts")) if request.event == "struggle" else 0
+    hints_used = nonnegative_count(request.state.get("hintsUsed")) if request.event == "hint" else 0
     completed = request.event == "completion"
 
     # Get student's preferred modality from state or profile
     student_modality = request.state.get("preferredModality")
+    if student_modality not in ("visual", "auditory", "kinesthetic", "text", "reading"):
+        student_modality = None
+    duration = max(0, min(request.duration_ms, 86400000)) / 1000.0 if request.duration_ms is not None else None
 
-    # Log to Prisma
+    # Store only bounded interaction metadata, not arbitrary learner text.
+    # The former Prisma client no longer exists in the asyncpg application.
+    conn = await get_db_conn()
     try:
-        await prisma.componentinteractionlog.create({
-            "data": {
-                "studentId": request.student_id,
-                "componentId": component_id,
-                "componentType": component_category,
-                "lessonId": request.lesson_id,
-                "aluUnitSlug": request.state.get("unitSlug"),
-                "track": request.track or "TRUTH_HISTORY",
-                "interactionType": interaction_type,
-                "studentModality": student_modality,
-                "componentModalities": component_modalities,
-                "difficulty": component_difficulty,
-                "durationSecs": (request.duration_ms or 0) / 1000.0 if request.duration_ms else None,
-                "completed": completed,
-                "struggleCount": struggle_count,
-                "hintsUsed": hints_used,
-                "masteryBefore": mastery_before,
-                "masteryAfter": None,  # Will be updated on next interaction
-                "context": request.state,
-            }
-        })
-    except Exception as e:
-        logger.warning(f"[GENUI_TELEMETRY] Failed to log component interaction: {e}")
+        await conn.execute(
+            """
+            INSERT INTO "ComponentInteractionLog" (
+                id,"studentId","componentId","componentType","lessonId",
+                track,"interactionType","studentModality","componentModalities",
+                difficulty,"durationSecs",completed,"struggleCount","hintsUsed",
+                "masteryBefore"
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+            """,
+            str(uuid.uuid4()), request.student_id, component_id, component_category,
+            request.lesson_id, request.track or "TRUTH_HISTORY", interaction_type,
+            student_modality, component_modalities, component_difficulty, duration,
+            completed, struggle_count, hints_used, mastery_before,
+        )
+    finally:
+        await conn.close()
 
     # Also log to in-memory ML selector for immediate collaborative filtering
     try:
@@ -455,7 +373,7 @@ async def _log_component_interaction(request: TelemetryEvent) -> None:
             student_modality=student_modality,
             component_modalities=component_modalities,
             difficulty=component_difficulty,
-            duration_secs=(request.duration_ms or 0) / 1000.0 if request.duration_ms else None,
+            duration_secs=duration,
             completed=completed,
             struggle_count=struggle_count,
             hints_used=hints_used,
@@ -468,144 +386,60 @@ async def _log_component_interaction(request: TelemetryEvent) -> None:
         logger.warning(f"[GENUI_TELEMETRY] Failed to log to ML selector: {e}")
 
 
-async def _persist_mastery_update(
-    student_id: str,
-    track: str,
-    mastery_score: float,
-    component_type: str,
-    block_id: Optional[str] = None,
-    concept_id: Optional[str] = None,
-    is_correct: Optional[bool] = None,
+async def _record_widget_observation(
+    student_id: str, lesson_id: str, track: str, component_type: str,
+    block_id: Optional[str] = None, concept_id: Optional[str] = None,
+    event: str = "interaction",
 ) -> None:
-    """
-    Persist BKT mastery update to LearningRecord (xAPI) and invalidate student cache.
-    Creates a synthetic 'assessed' xAPI statement for the mastery update.
-    """
+    """Preserve an untrusted formative observation without a score or mastery."""
     from app.api.learning_records import RecordLearningRequest, XAPIStatementIn, record_learning
 
-    statement_id = str(uuid.uuid4())
-    now_iso = datetime.now(timezone.utc).isoformat()
-
-    xapi_stmt = XAPIStatementIn(
-        id=statement_id,
-        student_id=student_id,
-        lesson_id=block_id or "genui-interactive",
-        block_id=block_id,
-        verb="assessed",
+    statement = XAPIStatementIn(
+        id=str(uuid.uuid4()), student_id=student_id, lesson_id=lesson_id,
+        block_id=block_id, verb="interacted", track=track,
         object_id=f"https://adeline.app/genui/{component_type}",
-        object_name=f"Interactive {component_type}",
-        track=track,
-        agent_name="BKT_ENGINE",
-        block_type=component_type,
-        score_raw=mastery_score,
+        object_name=f"Interactive {component_type}", block_type=component_type,
         statement_json={
-            "actor": {
-                "objectType": "Agent",
-                "account": {"homePage": "https://adeline.app", "name": student_id}
-            },
-            "verb": {
-                "id": "http://adlnet.gov/expapi/verbs/assessed",
-                "display": {"en-US": "assessed"}
-            },
-            "object": {
-                "id": f"https://adeline.app/genui/{component_type}",
-                "definition": {"name": {"en-US": f"Interactive {component_type}"}}
-            },
-            "result": {"score": {"raw": mastery_score, "scaled": mastery_score}},
-            "timestamp": now_iso,
+            "actor": {"objectType": "Agent", "account": {"homePage": "https://adeline.app", "name": student_id}},
+            "verb": {"id": "http://adlnet.gov/expapi/verbs/interacted"},
+            "object": {"id": f"https://adeline.app/genui/{component_type}"},
+            "context": {"extensions": {
+                "https://adeline.app/evidence/formative-only": True,
+                "https://adeline.app/evidence/client-event": event,
+                "https://adeline.app/evidence/client-concept-id": concept_id,
+            }},
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         },
     )
-
-    await record_learning(RecordLearningRequest(statements=[xapi_stmt]))
-
-    # Update SpacedRepetitionCard so BKT blend in load_student_state picks up interaction evidence
-    try:
-        from app.algorithms.bkt_tracker import update_bkt
-        # Use the observed correctness when available; only fall back to the
-        # posterior-mastery heuristic if the caller could not supply it. Inferring
-        # correctness from mastery_score misclassifies early/low-mastery learners
-        # (a first correct answer can yield a posterior < 0.5).
-        observed_correct = is_correct if is_correct is not None else mastery_score >= 0.5
-        if concept_id:
-            await update_bkt(student_id, concept_id, track, observed_correct)
-        else:
-            logger.info(
-                "[GENUI] Assessment recorded without concept mastery: no exact concept_id"
-            )
-
-        # The same assessed interaction also updates the ephemeral live-state
-        # layer. No lesson generation or additional model call is involved.
-        from app.agents.cognitive_twin import update_from_response
-        await update_from_response(
-            student_id=student_id,
-            response_text=f"Assessed response in {component_type}",
-            was_correct=observed_correct,
-            zpd_zone="IN_ZPD" if observed_correct else "FRUSTRATED",
-            track=track,
-        )
-    except Exception as e:
-        logger.warning(f"[GENUI] bkt_tracker.update_bkt failed (non-fatal): {e}")
-
-    # Invalidate student state cache so next load picks up new mastery
-    await invalidate_student_state_cache(student_id)
-
-    logger.info(f"[GENUI] Mastery persisted: student={student_id}, track={track}, score={mastery_score:.3f}")
+    result = await record_learning(RecordLearningRequest(statements=[statement]))
+    if result.recorded != 1:
+        raise HTTPException(status_code=503, detail="Interaction could not be saved. Please retry.")
 
 
 async def _record_widget_completion(
-    student_id: str,
-    lesson_id: str,
-    track: str,
-    component_type: str,
+    student_id: str, lesson_id: str, track: str, component_type: str,
     block_id: Optional[str] = None,
 ) -> None:
-    """
-    Preserve xAPI completion evidence for an interactive widget.
+    """Preserve completion, never independently award mastery or credit."""
+    from app.api.learning_records import RecordLearningRequest, XAPIStatementIn, record_learning
 
-    Clicking through a widget cannot independently prove mastery and therefore
-    cannot create transcript credit. Scored responses are handled separately by
-    the mastery evidence path above.
-    """
-    from app.api.learning_records import (
-        RecordLearningRequest, XAPIStatementIn, record_learning,
-    )
-
-    statement_id = str(uuid.uuid4())
-    now_iso = datetime.now(timezone.utc).isoformat()
-
-    # 1. Emit xAPI 'completed' statement
-    xapi_stmt = XAPIStatementIn(
-        id=statement_id,
-        student_id=student_id,
-        lesson_id=lesson_id,
-        block_id=block_id,
-        verb="completed",
+    statement = XAPIStatementIn(
+        id=str(uuid.uuid4()), student_id=student_id, lesson_id=lesson_id,
+        block_id=block_id, verb="completed", track=track,
         object_id=f"https://adeline.app/genui/{component_type}",
-        object_name=f"Interactive {component_type}",
-        track=track,
-        agent_name="REGISTRAR",
-        block_type=component_type,
-        completion=True,
-        statement_json={
-            "actor": {
-                "objectType": "Agent",
-                "account": {"homePage": "https://adeline.app", "name": student_id}
-            },
-            "verb": {
-                "id": "http://adlnet.gov/expapi/verbs/completed",
-                "display": {"en-US": "completed"}
-            },
-            "object": {
-                "id": f"https://adeline.app/genui/{component_type}",
-                "definition": {"name": {"en-US": f"Interactive {component_type}"}}
-            },
+        object_name=f"Interactive {component_type}", block_type=component_type,
+        completion=True, statement_json={
+            "actor": {"objectType": "Agent", "account": {"homePage": "https://adeline.app", "name": student_id}},
+            "verb": {"id": "http://adlnet.gov/expapi/verbs/completed"},
+            "object": {"id": f"https://adeline.app/genui/{component_type}"},
             "result": {"completion": True},
-            "timestamp": now_iso,
+            "context": {"extensions": {"https://adeline.app/evidence/formative-only": True}},
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         },
     )
-    await record_learning(RecordLearningRequest(statements=[xapi_stmt]))
-
-    logger.info("[GENUI] Completion evidence recorded: student=%s track=%s", student_id, track)
+    result = await record_learning(RecordLearningRequest(statements=[statement]))
+    if result.recorded != 1:
+        raise HTTPException(status_code=503, detail="Completion could not be saved. Please retry.")
 
 
 # ── Bidirectional Remediation SSE Endpoint ────────────────────────────────────
@@ -625,7 +459,8 @@ class RemediationRequest(BaseModel):
 @router.post("/remediate")
 async def genui_remediate(
     request: RemediationRequest,
-    current_user_id: str = Depends(get_current_user_id),
+    authorization: Optional[str] = Header(default=None),
+    auth_token: Optional[str] = Cookie(default=None),
 ):
     """
     Bidirectional remediation loop — SSE endpoint.
@@ -644,13 +479,14 @@ async def genui_remediate(
     This keeps the connection conversational — the student sees the
     remediation component appear smoothly in the same stream context.
     """
+    await verify_student_access(request.student_id, authorization, auth_token)
     from app.api.stream_protocol import DataStreamWriter
     from fastapi.responses import StreamingResponse
 
     logger.info(
         f"[GENUI_REMEDIATE] student={request.student_id} "
         f"source={request.source_component_id} type={request.component_type} "
-        f"event={request.event} state={request.student_state}"
+        f"event={request.event}"
     )
 
     async def _remediation_stream():
