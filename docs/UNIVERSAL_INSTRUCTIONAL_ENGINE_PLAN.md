@@ -204,7 +204,7 @@ Vercel and Railway served its matching main commit.
 
 The new-classroom authoring contract now supplies exact per-scene review target
 IDs from the server's existing curriculum allowlist. A targeted classroom must
-have a fresh open project independent check, because a selected answer cannot
+have a fresh open project independent check or application, because a selected answer cannot
 independently demonstrate a skill under the existing evidence contract. Review
 target IDs are validated for exact membership, uniqueness and task purpose.
 Independent application bindings also require an open project. Actual

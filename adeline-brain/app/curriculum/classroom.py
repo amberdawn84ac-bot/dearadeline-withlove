@@ -564,8 +564,9 @@ is concept exploration: do not invent curriculum identities. Treat the track_str
 as a suggested instructional pattern, not an obligation to force a mismatched visual.
 When skill_binding_contract is supplied, review_targets contains only exact supplied
 curriculum target IDs this scene's actual evidence can assess. Leave unrelated
-scenes unbound. A targeted lesson must use a project/open demonstration (pbl)
-as its fresh independent_check and assign its real target IDs to that scene;
+scenes unbound. A targeted lesson must include a fresh open demonstration (pbl)
+in its independent_check or apply stage and assign its real target IDs to that
+scene. A quiz can remain a useful check but cannot carry independent bindings;
 a multiple-choice selection cannot show full understanding. Use additional
 independent application projects when different objectives need different
 demonstrations. Do not bind a target merely because its words occur in the topic.

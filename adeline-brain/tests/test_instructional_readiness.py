@@ -93,7 +93,7 @@ async def test_new_targeted_classroom_plans_with_server_context_and_persists_sna
         return {"id": "experience", "title": data["title"], "metadata": data["metadata"]}
 
     planned = valid_plan()
-    next(b for b in planned["scenes"] if b["purpose"] == "independent_check")["review_targets"] = ["actual-skill"]
+    next(b for b in planned["scenes"] if b["purpose"] in {"independent_check","apply"} and b["type"] == "pbl")["review_targets"] = ["actual-skill"]
     with (
         patch("app.services.rate_limit.enforce_rate_limit", AsyncMock()),
         patch.object(api, "get_db_conn", AsyncMock(return_value=conn)),
