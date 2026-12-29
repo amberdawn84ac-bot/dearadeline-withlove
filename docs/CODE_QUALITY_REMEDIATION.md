@@ -58,3 +58,24 @@ a new DB constraint on independent writers). The same URL and exact chunk may
 legitimately be indexed for more than one track. Existing rows are not rewritten.
 Relevance scores are retrieval gates, not evidence that a claim is true, and an
 archive search snippet is not an inspected primary-source document.
+
+## Second remediation release (PR #175)
+All seven checks green: 1128 ordinary backend tests plus 3 real pgvector tests,
+21 skipped, no historical exclusion or deselection left unexercised.
+
+## Maintainability and lint release
+- Move static planner track labels, interest map and grade-band starter content
+  to a data-only module, preserving existing imports and values.
+- Restore working frontend lint scripts for core/UI and run a narrow TS AST
+  correctness gate (debugger and unconditional TS suppressions) using the pinned
+  TypeScript dependency; it is not ESLint or a comprehensive React ruleset.
+- Expand Ruff with a small set of correctness-oriented Bugbear rules; avoid
+  mass formatting changes. Vercel deployment remains the real frontend build
+  check; independent CI build with offline font assets and production-like
+  configuration remains a separate infrastructure task.
+- Keep project response types honest: starting a project is authorization, not
+  durable completion; a blank reflection is not evidence.
+- Further refactors remain: classrooms orchestration and renderer component
+  decomposition, learning plan service/model extraction, typed frontend adapter
+  contracts, comprehensive React linting and coverage thresholds. These are
+  incremental work, not a reason to rewrite a stable production engine.

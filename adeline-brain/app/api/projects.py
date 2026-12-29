@@ -92,7 +92,7 @@ async def start_project(
 ):
     """
     Student starts a project.
-    Records project initiation in the journal and returns a ProjectStartResponse.
+    Authorizes entry and returns a ProjectStartResponse. Starting is not a journal record.
     """
     if body.student_id != student_id:
         raise HTTPException(status_code=403, detail="Only the learner may submit their own project.")
@@ -134,6 +134,9 @@ async def seal_project(
     project = PROJECTS.get(project_id)
     if not project:
         raise HTTPException(status_code=404, detail=f"Project '{project_id}' not found.")
+
+    if len(body.reflection.strip()) < 20:
+        raise HTTPException(status_code=422, detail="Describe what you made or learned in at least 20 characters.")
 
     credit_type  = "CREATIVE" if project.track == Track.CREATIVE_ECONOMY else "HOMESTEAD"
     lesson_id    = f"project-{project_id}"

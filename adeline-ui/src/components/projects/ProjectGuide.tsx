@@ -5,7 +5,7 @@
  *
  * Phases: materials → steps → done
  * Fetches project from /projects/{projectId} on mount.
- * Seal button calls onSeal and records credit via sealProject().
+ * Seal saves portfolio work via sealProject(); no automatic academic credit.
  */
 
 import { useState, useEffect } from "react";
@@ -100,7 +100,7 @@ export function ProjectGuide({ projectId, studentId, onSeal }: ProjectGuideProps
     try {
       await startProject(projectId, studentId);
     } catch {
-      // Best-effort — not fatal if the start endpoint is not live yet
+      // Entry is not an academic record. The save endpoint still checks identity.
     }
     setPhase("steps");
   }

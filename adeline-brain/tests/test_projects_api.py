@@ -44,6 +44,7 @@ async def test_project_submission_is_learner_owned_and_never_awards_credit(quali
         assert (await a.client.post(path, headers=headers_for(a.parent), json={**body, "student_id": a.parent})).status_code == 403
         assert (await a.client.post(path, headers=h, json={**body, "student_id": a.sibling})).status_code == 403
         assert (await a.client.post(path, headers=h, json={**body, "project_id": "other-project"})).status_code == 422
+    assert (await a.client.post(seal, headers=h, json={**body, "reflection": " " * 40})).status_code == 422
     assert (await a.client.post(start, headers=h, json=body)).status_code == 200
     assert await a.conn.fetchval('SELECT count(*) FROM student_journal WHERE student_id = $1', a.learner) == 0
     for _ in range(2):

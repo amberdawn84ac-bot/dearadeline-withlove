@@ -1,7 +1,7 @@
-# Keep the blocking correctness rules stable across Ruff releases. Broader style
+# Blocking correctness rules include narrowly selected bugbear checks. Broader style
 # cleanup (including import order and annotation modernization) is tracked
 # separately rather than blocking the service-backed tests.
 target-version = "py312"
 
 [lint]
-select = ["E4", "E7", "E9", "F"]
+select = ["E4", "E7", "E9", "F", "B006", "B015", "B018", "B025", "B029"]
