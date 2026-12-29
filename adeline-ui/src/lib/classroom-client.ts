@@ -63,7 +63,13 @@ export type DraftChannel = 'work' | 'question';
 export type ClassroomDraftValue = { submission_key: string; base_submission_key: string | null; text: string; activity: ActivityWork | null };
 export type ClassroomDraftSlot = { revision: number; value: ClassroomDraftValue | null };
 export type ClassroomDrafts = Record<string, Partial<Record<DraftChannel, ClassroomDraftSlot>>>;
-export type ClassroomState = { id?: string; request?: ClassroomRequest; phase: 'planned' | 'building' | 'ready' | 'failed'; position?: ClassroomPosition; drafts_available?: boolean; title: string; built_scenes?: number; error?: string; retry_at?: number | null; plan?: Blueprint; classroom?: { blueprint: Blueprint; scenes: ClassroomScene[] }; responses?: Record<string, { text: string; feedback: Feedback; activity?: SavedActivity }>; dialogue?: Record<string, ClassroomTurn[]> };
+export type InstructionalContext = {
+  revision: string; scope: 'targeted' | 'unmapped';
+  targets: ReadinessItem[]; foundations: ReadinessItem[];
+  unresolved_targets: string[]; additional_foundations: number; graph_incomplete: boolean;
+};
+export type ReadinessItem = { id: string; title: string; status: 'unknown' | 'developing' | 'demonstrated' | 'secure'; action: 'diagnose_then_teach' | 'reinforce' | 'reteach' | 'retrieve' | 'transfer' };
+export type ClassroomState = { instructional_context?: InstructionalContext; id?: string; request?: ClassroomRequest; phase: 'planned' | 'building' | 'ready' | 'failed'; position?: ClassroomPosition; drafts_available?: boolean; title: string; built_scenes?: number; error?: string; retry_at?: number | null; plan?: Blueprint; classroom?: { blueprint: Blueprint; scenes: ClassroomScene[] }; responses?: Record<string, { text: string; feedback: Feedback; activity?: SavedActivity }>; dialogue?: Record<string, ClassroomTurn[]> };
 
 export class ClassroomRequestError extends Error {
   constructor(message: string, readonly retryAt?: number, readonly status?: number) {

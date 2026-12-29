@@ -1,0 +1,165 @@
+# Dear Adeline universal instructional engine — execution plan
+Baseline: main b7850a339115fd698a4f255aac720a4919ab9818 (2026-12-29).
+This plan supersedes the tactic of manually authoring a new standalone lab for
+each possible topic; it does not replace PLATFORM_NORTH_STAR, the canonical
+curriculum contract, source policy, ten-track enum, or evidence ledger.
+
+## Product outcome
+A broad family question opens a coherent, editable investigation map. Parents
+select chapters, four-day pacing and real-life resources. Each learner receives
+a readiness-appropriate path through the same shared question, with substantive
+different work. Adeline chooses the best available representation and a real
+action; the learner demonstrates understanding independently. Evidence changes
+the next lesson, not the learner's identity or the historical record. A parent
+can inspect and approve course equivalency. No busywork, time-based awards,
+invented standards, or forced ten-track connections.
+
+The ten tracks remain Creation Science, Health/Naturopathy, Homesteading,
+Government/Economics, Justice/Changemaking, Discipleship, Truth/History,
+English/Literature, Applied Mathematics, and Creative Economy. A relevant
+cross-track task may integrate more than one; no lesson must check all ten boxes.
+
+## Current implementation audit (code, not marketing)
+| Layer | Found in repository | Remaining gap |
+|---|---|---|
+| Knowledge map | unit_maps.py has editable on-demand maps, a 31-question Energy example, prerequisite references, grades, guide and family assignment; learning_plan and curriculum graph hold progression | Generated maps are not necessarily complete or anchored to the same verified curriculum graph as the plan; topic-map edges are proposed, not official prerequisites. |
+| Readiness | curriculum_state, skill_path, unit-map alignment, classroom review and plan refresh are present | Direct classroom/library paths previously passed descriptions but did not uniformly read transitive learner-owned evidence-backed readiness before authoring. Separate unit-map prerequisite query could treat a state label as proof. |
+| Instructional design | Blueprint, scene briefs, independent attempts, rubrics, source router, quality review and repair exist | No empirical assurance of design effectiveness; need actual target-to-independent-task coverage validation, not just plausible prose. |
+| Visual delivery | 16 code-owned mechanisms, native chart/number line/fraction/process/timeline/image renderers, controlled predictions/trials and narration | Existing authoring can select these, but real provider outputs and accessibility/grade suitability need measured tests; unsupported phenomena should use source/task, not fictitious simulation. |
+| Family differentiation | Guide lanes and assigned learner-specific maps; classroom roles and structured grades | Shared investigation and independent contribution must be executable with one shared canonical and individual readiness; avoid grade assumptions; verify parent-to-siblings flow. |
+| Adaptation | reviewed skill state, concrete practice, adaptive/next, and a due-review indicator | No universal cross-unit revisit scheduler or reliable automatic misconception diagnosis for every entry point. |
+| Evidence/credit | append-only attempt/evaluation ledger, course scope and transactional parent approval | Not all older experiences converge on these paths; authentic learner end-to-end acceptance and transcript export/coverage still necessary. |
+| Sources | supplied resource IDs, rights policy, reviewed citations, primary-source/Scripture rules | No blind trust in model or provider; stronger claim-level traceability, opening/access checks, source-limited claims. |
+| Operations | CI, resumable scene checkpoints, provider fallback, deployments | Live provider, signed-in learner and family acceptance, generation latency/cost, quality monitoring and recovery need verified baselines. |
+
+## Delivery sequence and acceptance gates
+No phase is marked complete merely because a schema, button, or prompt exists.
+Each release is on a tested branch from main, with the relevant commit verified
+in production; no deletion of historical records.
+
+1. **Audit and unify the instructional context.** Identify all active entry points
+   (Today, library, mapping, follow-up, direct exploration, parent assignment,
+   older experience routes). Establish a single server-side readiness snapshot
+   for new classroom generation at the exact target IDs. Verify that no sibling
+   sees another's evidence or canonical prewritten to their readiness. Use only
+   actual reviewed prerequisite edges and ledger-backed state. Unknown is not
+   failure; diagnose then teach. Developing calls for a different representation,
+   demonstrated for retrieval/transfer. Keep saved versions unchanged. This
+   release implements the fresh-classroom context, reuses it in unit alignment,
+   adds cycle validation and a compact plan explanation; older experience routes
+   and all authenticated journeys remain to be inventoried/tested.
+
+2. **Connect broad topics to real learning sequences.** Retrieve actual graph and
+   library candidates (grade bands, related concepts, sources, verified relations)
+   for the requested topic across ten tracks. Build a map with chapter question,
+   intended understanding, relevant standards/concepts, source and independent
+   demonstration. Mark inferred pedagogical edges vs reviewed prerequisite edges
+   distinctly. Require exact ID allowlist; do not equate semantic relevance with
+   official standard coverage. Validate DAGs, missing/duplicate nodes, selected
+   prerequisites, branch expansion, and partial units. Preserve parent choice.
+   Test Energy plus previously unseen broad topics (water, civil rights, food
+   production, money, storytelling, Scripture and art), short/long study lengths,
+   and all ten tracks. No giant one-lesson response. Existing generic outline is
+   a starting point; grounding and its coverage test are not yet complete.
+
+3. **Plan instruction from understanding backward.** Use actual target and
+   readiness context and one common investigation. Explicitly map each selected
+   target to a fresh independent demonstration, suitable representation, source
+   and revision path. Enforce actual scene/task IDs, not keywords. If a target
+   cannot be genuinely integrated, provide an individual mini-unit. For unscoped
+   explorations, propose candidate mappings using the actual planned task and
+   evidence; leave uncertain targets unmapped. No guessed awards. Validate
+   dense prerequisites, open disciplines, differing learner levels, and
+   accessibility. Avoid making a new lesson engine beside the existing one.
+
+4. **Representation and activity composition.** Use the installed capability
+   registry with its actual parameter domains/assumptions; choose appropriate
+   native charts, models, manipulatives, source comparisons, hands-on work,
+   discussion or construction. Prefer a reusable typed mechanism where valid;
+   no arbitrary generated JS, unsupported simulations, or decorative visuals.
+   Add narrowly scoped mechanisms only when real teaching coverage requires them.
+   For every track test a fresh generated lesson for conceptual accuracy,
+   fit of representation, keyboard/touch usability, exact labeling, alternative
+   text, and independent task not spoiled by narration. Review content against
+   primary sources or independently computed model results. Optional narration
+   and later animation must teach, not just decorate.
+
+5. **Family and learner delivery.** Parent sees shared four-day inquiry, materials,
+   selected chapters and separate learner work (not four duplicated lesson plans).
+   Each child's identity, working level, accessibility, prerequisite needs,
+   saved revisions and individual evidence remain separate. Same-grade siblings
+   can need different scaffolding. Support authentic cooperative work and
+   individual demonstrations; never treat group completion as individual mastery.
+   Test 1st/6th/11th grade, siblings with different state and two same-grade
+   learners, missed days, parent edits and interrupted sessions. No private
+   profile information in shared source content or another learner's canonical.
+
+6. **Evidence, remediation and retrieval loop.** Review actual independent
+   artifact/response against exact target; distinguish unknown, developing,
+   demonstrated, secure, and awaiting review. Check misconceptions with a neutral
+   probe; select a different representation, guide practice, then a fresh
+   independent task. Schedule spaced retrieval based on evidence/due state across
+   units; preserve shared dated family work. Show why a recommendation changed;
+   retry provider outages without losing evidence. Test initial attempt → review →
+   missed prerequisite → reteach → fresh transfer → next plan → delayed review,
+   including no credit for clicks or elapsed time.
+
+7. **Curriculum coverage and records.** Audit official and internal objective
+   coverage across PK–12 and ten tracks, not just row counts. Show unmapped and
+   untested requirements. Maintain ordered math/reading and separate science
+   foundations. Portfolio projects, real-life work and learner evidence feed
+   review. Parent scope approval reserves objectives exactly once, with traceable
+   transcript; no automatic grade, course award or guarantee of external
+   acceptance. Test learner and parent access, idempotency, competing awards,
+   inability to award from completion, and evidence after revision. Do not
+   manufacture missing graph edges or credits.
+
+8. **Source quality, rights and safety.** Each external assertion must trace to
+   supplied relevant material when source-dependent; distinguish source, inference,
+   translation, tradition and uncertain fact. Support primary-source comparisons
+   and original-language Scripture policy. Respect link-only rights, no invented
+   quotation or provider capability. Health and practical work must be safe for
+   age and setting; do not substitute instruction for diagnosis. Validate source
+   provenance and inaccessible material behavior across tracks.
+
+9. **Reliability, release and accessibility.** Track generation at each persisted
+   phase, provider retry/fallback, cost/latency, rate limits, duplicate prevention,
+   responsive presentation and screen-reader modes. Test current production
+   parent/student authentication and route matrix using authorized test accounts;
+   verify source access, saved work and records across reopen/device. Existing
+   static references should remain accessible when providers are down. Verify
+   production API/UI matched commit and recovery. Gate on CI, not demonstration
+   screenshots. Include failure and rollback tests.
+
+10. **Educational validation.** Pilot real, newly generated lessons with consent
+    from families: initial readiness attempt, assessment of fresh transfer,
+    later retrieval, time-to-understanding, errors and engagement. Sample every
+    track, varied ages and supports. Compare against baseline instruction and
+    inspect failures; revise recipes/catalog and test again. Never label the
+    engine a proven gold standard from software tests or a model's own rubric.
+    This step requires actual learner participation, not fabricated outcomes.
+
+## Release 1 acceptance
+- One readiness query of verified graph edges and current evidence-backed state,
+  including child ownership of the exact last attempt and evaluation; no mastery
+  writes. Unsupported and unknown mappings remain explicit.
+- Context passed to blueprint, scene authoring and repair/review; new canonical
+  hashes include context and targeted authoring remains per learner. Old
+  saved plans reopen without reauthoring.
+- All ten tracks have suggested representation/task strategies; no forced
+  mechanism and no invented target. Unit map and follow-up reuse the readiness
+  query. Illegal cycles rejected; display reordering permitted.
+- Focused unit and actual PostgreSQL integration tests for review-backed graph,
+  siblings, unreviewed edges, missing target, retrieval, bounded traversal and
+  canonical isolation. Software verification does not prove provider quality.
+- Pending: automated task-to-curriculum alignment for every unscoped exploration,
+  reliable live provider generation, full older-path convergence, and phases 2–10
+  acceptance above. Update this ledger after each verified release.
+
+## Constraints and progress policy
+Do not silently change the user’s original ten tracks, reauthor their saved
+lessons, alter real students' grades or delete evidence, or burn paid model
+credits to generate speculative lessons in bulk. Use controlled fixtures in CI,
+then bounded provider and authentic acceptance runs separately. A phase that
+requires a real signed-in test account or a learning pilot remains open rather
+than falsely marked complete.
