@@ -1,7 +1,9 @@
 """Editable, account-owned unit maps. Author only the selected investigation on demand."""
 import asyncio
 import json
+import logging
 import re
+from typing import Literal
 from uuid import uuid5, NAMESPACE_URL
 from contextlib import asynccontextmanager
 
@@ -12,10 +14,13 @@ from app.api.classrooms import ClassroomRequest, generate_json
 from app.api.middleware import get_current_user_id
 from app.config import get_db_conn
 from app.services.rate_limit import enforce_rate_limit
+from app.services.unit_grounding import CurriculumCandidate, candidates_for_outline
+from app.schemas.api_models import Track
 
 router = APIRouter(prefix="/brain/unit-maps")
 _lock = asyncio.Lock()
 _ready = False
+logger = logging.getLogger(__name__)
 
 ENERGY = """Foundations|What is energy?|What changes when you rub your hands together?|
 Foundations|Forms of energy|What can a moving ball, a lamp and a warm cup tell us?|1
@@ -55,6 +60,10 @@ class Node(BaseModel):
     title: str = Field(min_length=2, max_length=150)
     question: str = Field(min_length=5, max_length=300)
     needs: list[int] = Field(default_factory=list, max_length=12)
+    understanding: str = Field(default="", max_length=400)
+    independent_evidence: str = Field(default="", max_length=400)
+    curriculum_candidates: list[CurriculumCandidate] = Field(default_factory=list, max_length=5)
+    mapping_status: Literal["not_checked", "candidates", "no_match", "unavailable"] = "not_checked"
 
 
 class Outline(BaseModel):
@@ -79,13 +88,36 @@ def energy():
 class MapRequest(BaseModel):
     topic: str = Field(min_length=2, max_length=500)
     branch: str = Field(default="", max_length=150)
+    track: Track | None = None
+    level: str = Field(default="", max_length=100)
+
+
+async def ground_outline(result, track):
+    # Generated suggestions are untrusted. A model may describe an intended task
+    # but may never supply its own catalog identities. Replace, don't merge them.
+    for node in result.nodes:
+        node.curriculum_candidates = []
+        node.mapping_status = "unavailable"
+    try:
+        conn = await get_db_conn()
+        try:
+            groups = await candidates_for_outline(conn, result.nodes, track.value if track else None)
+        finally:
+            await conn.close()
+    except Exception:
+        logger.warning("Unit map drafted but curriculum catalog lookup was unavailable", exc_info=True)
+        return result
+    for node, candidates in zip(result.nodes, groups):
+        node.curriculum_candidates = candidates
+        node.mapping_status = "candidates" if candidates else "no_match"
+    return result
 
 
 @router.post("/outline")
 async def outline(body: MapRequest, uid: str = Depends(get_current_user_id)):
     await enforce_rate_limit("unit-map", uid, limit=15)
     if not body.branch and re.fullmatch(r"(?:all about |the study of )?energy[.!?]?", body.topic.strip(), re.I):
-        return energy()
+        return await ground_outline(energy(), body.track)
     for attempt in range(2):
         try:
             result = await generate_json(
@@ -94,11 +126,22 @@ async def outline(body: MapRequest, uid: str = Depends(get_current_user_id)):
                 "misconceptions and a family project. Never reduce a broad subject to one example. "
                 "If branch is supplied, explore ONLY that branch in depth. Use short distinct investigation "
                 "titles grouped by section and a tangible child-friendly question for each. "
-                "needs lists direct prerequisite numbers from earlier rows, starting at 1. No self links. "
-                + ("Give 5 to 12 subtopics." if body.branch else "Give 16 to 32 investigations."),
+                "For each node write the transferable understanding and a fresh independent evidence task. "
+                "Use varied causal, spatial, quantitative, textual and practical reasoning as relevant. "
+                "The stated learner level sets reading load and responsibility, not mastery. "
+                "The starting track is context, not a restriction on authentic cross-track connections. "
+                "needs lists PROPOSED teaching-order prerequisites from earlier rows, starting at 1. No self links. "
+                "Never claim those are verified curriculum graph edges. "
+                "Return curriculum_candidates=[] and mapping_status=not_checked; the server will look up actual IDs. "
+                + ("Give 5 to 12 subtopics." if body.branch else "Give 16 to 32 investigations in at least five meaningful sections."),
                 Outline, body.model_dump())
-            if len(result.nodes) >= (5 if body.branch else 12):
-                return result
+            enough = len(result.nodes) >= (5 if body.branch else 16)
+            sections = {n.section.strip().casefold() for n in result.nodes}
+            substantial = all(len(n.understanding.strip()) >= 15 and len(n.independent_evidence.strip()) >= 15
+                              and n.understanding.strip().casefold() != n.independent_evidence.strip().casefold()
+                              for n in result.nodes)
+            if enough and (body.branch or len(sections) >= 5) and substantial:
+                return await ground_outline(result, body.track)
         except ValueError:
             continue
     raise HTTPException(502, "The outline was incomplete. Try mapping this subject again.")
@@ -136,7 +179,9 @@ async def guide(body: GuideRequest, uid: str = Depends(get_current_user_id)):
         raise HTTPException(422, "Shorten the grade list.")
     for _ in range(2):
         result = await generate_json(
-            "Teach the focus question directly, using the subject only as context. Start with a concrete "
+            "Teach the focus question and intended understanding directly, using the subject only as context. "
+            "Use the proposed independent evidence task as a design cue. Curriculum candidates are text-search "
+            "suggestions, not verified alignment or mastery; do not invent or assert IDs. Start with a concrete "
             "puzzle a small child can understand. Give safe, sequenced shared instructions, using available "
             "materials. Provide exactly one lane for each supplied grade label, spelling grade exactly as given. "
             "Each needs an oral prerequisite check, a direct spoken explanation with a worked example, "
@@ -386,8 +431,11 @@ async def adapt(body: Focus, uid: str = Depends(get_current_user_id)):
         manual = await known_skills(conn, [body.target]) if body.target else []
         if body.target and not manual:
             raise HTTPException(422, "Select an existing skill.")
-        catalog = await candidates(conn, body) if not manual else []
-    selected = {row["id"]: row["title"] for row in manual}
+        catalog = manual or await candidates(conn, body)
+    # A chosen curriculum ID is a proposed focus, not proof that a task
+    # actually teaches or independently demonstrates it. Apply the same gate
+    # to selected candidates and to automatic matches.
+    selected = {}
     if catalog:
         choices = {row["id"]: row["title"] for row in catalog}
         result = await generate_json(

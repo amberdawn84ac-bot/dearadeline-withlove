@@ -163,3 +163,35 @@ credits to generate speculative lessons in bulk. Use controlled fixtures in CI,
 then bounded provider and authentic acceptance runs separately. A phase that
 requires a real signed-in test account or a learning pilot remains open rather
 than falsely marked complete.
+
+
+## Release 2 — curriculum-grounded map draft
+Release 1 was merged as #169 after all seven CI checks passed, including
+the family-journey fixtures with a fresh post-assessment canonical identity.
+Release 2 extends the existing outline/guide/unit builder rather than starting a
+new lesson author:
+
+- Generic comprehensive outlines require at least sixteen substantive nodes
+  across five distinct sections; every node identifies intended understanding
+  and an independent evidence task. A selected branch may be narrower. This
+  structural gate does not prove exhaustive subject coverage.
+- The original 31-node Energy reference remains a provider-free outline.
+  Both Energy and new topics now query the actual curriculum catalog using one
+  bounded lookup across the whole outline. Each node gets up to five real
+  candidate concepts or standards, labeled as suggestions (not verified
+  alignments). Generated IDs are discarded even if they look plausible.
+  Missing matches or catalog outage are explicit, and maps remain editable.
+- The starting track and learner level reach the outline authoring call. The
+  guide uses the intended understanding and independent task; individual plans
+  prioritize the actual lane proof. Manually picked candidate IDs must pass the
+  same exact-task/proof-quote alignment gate as automatic suggestions.
+  Multi-grade shared classroom generation does not promote a single proposed
+  candidate into an assessment target for everyone.
+- Proposed teaching-order edges remain distinct from verified curriculum graph
+  foundations. Scope is not mastery. Parent selection remains explicit.
+
+Still open: expert topic-coverage/reference validation and real provider probes
+for varied topics, authoritative target-to-final-scene binding, shared canonical
+delivery for siblings, universal cross-unit retrieval and existing-backend
+convergence. Do not label phase 2 exhaustive coverage or actual educational
+effectiveness verified merely from these changes.

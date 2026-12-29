@@ -471,3 +471,30 @@ async def test_instructional_readiness_reads_reviewed_graph_and_learner_owned_ev
     assert "child-work" not in json.dumps(context)
     assert await db.fetchval('SELECT COUNT(*) FROM "EvidenceEvaluation"') == 3
     assert await db.fetchval('SELECT COUNT(*) FROM "TranscriptEntry"') == 0
+
+
+@pytest.mark.asyncio
+async def test_outline_grounding_uses_real_catalog_and_labels_unmatched_nodes(db):
+    from app.api.unit_maps import Node
+    from app.services.unit_grounding import candidates_for_outline
+
+    db.query("""
+        ALTER TABLE "CurriculumConcept" ADD COLUMN "gradeBand" text DEFAULT '6-8';
+        ALTER TABLE "OASStandard" ADD COLUMN grade integer DEFAULT 6;
+        INSERT INTO "CurriculumConcept" VALUES
+            ('photosynthesis','Photosynthesis','Explain how a plant stores light energy.','CREATION_SCIENCE','6-8'),
+            ('market','Market decisions','Compare prices for agricultural produce.','GOVERNMENT_ECONOMICS','9-12');
+        INSERT INTO "OASStandard" VALUES
+            ('SCI.PHOTOSYNTHESIS','Explain photosynthesis in plants.','CREATION_SCIENCE',6);
+        """, exec=True)
+    nodes = [
+        Node(section="Life",title="Photosynthesis",question="How do plants use light energy?"),
+        Node(section="Economics",title="Market prices",question="Compare market prices for produce."),
+        Node(section="Other",title="Zyphron",question="Zyphron flarble krindle?"),
+    ]
+    groups = await candidates_for_outline(db,nodes,"CREATION_SCIENCE")
+    assert {c.id for c in groups[0]} == {"photosynthesis","SCI.PHOTOSYNTHESIS"}
+    assert "market" in {c.id for c in groups[1]}
+    assert {c.id for c in groups[1]} <= {"market","ratio-1"}
+    assert groups[2] == []
+    assert await db.fetchval('SELECT COUNT(*) FROM "StudentSkillState"') == 0

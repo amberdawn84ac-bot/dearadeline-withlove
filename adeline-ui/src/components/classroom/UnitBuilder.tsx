@@ -6,7 +6,8 @@ import Link from 'next/link';
 import {useEffect,useState} from 'react';
 import {getClassroom,listSavedClassroomWork,type SavedClassroomRecord,prepareClassroom,type ClassroomRequest} from '@/lib/classroom-client';
 
-type Topic={section:string; title:string; question:string; needs:number[]};
+type CurriculumCandidate={id:string;title:string;track:string;level:string;kind:string};
+type Topic={section:string; title:string; question:string; needs:number[]; understanding?:string; independent_evidence?:string; curriculum_candidates?:CurriculumCandidate[]; mapping_status?:'not_checked'|'candidates'|'no_match'|'unavailable'};
 type Lane={grade:string;check:string;teach:string;task:string;hint:string;proof:string};
 type Guide={opening:string;materials:string[];steps:string[];lanes:Lane[];together:string};
 type Adaptation={labels:string[];targets:string[];checks:string[];instruction:string};
@@ -75,13 +76,13 @@ export function UnitShelf({student=""}:{student?:string}){
   if(error)return <p>Could not load saved units. Refresh to retry.</p>;
   return <><ProgressPanel student={student}/>{units.length?<section className="space-y-2"><h2 className="font-serif text-3xl">My units</h2>{units.map(u=><Link className="block rounded-xl border bg-white p-4 [overflow-wrap:anywhere]" key={u.item} href={path(u.item)}>{u.topic} · {u.count} investigations →</Link>)}</section>:null}</>;
 }
-async function outline(topic:string,branch='',parent='',family=false){
-  const {nodes}=await unitApi<{nodes:Topic[]}>('/outline',{topic,branch},'POST',family);
+async function outline(request:ClassroomRequest,branch='',parent='',family=false){
+  const {nodes}=await unitApi<{nodes:Topic[]}>('/outline',{topic:request.topic,branch,track:request.track,level:request.level},'POST',family);
   const ids=nodes.map(()=>uuid());
   return nodes.map((node,i):Part=>({...node,key:ids[i],needs_keys:node.needs.map(n=>ids[n-1]),parent,selected:!parent,complete:false,lesson:''}));
 }
 export async function makeUnit(request:ClassroomRequest,item:string,family=false){
-  const unit:Unit={request,parts:await outline(request.topic,'','',family),depth:'Comprehensive mastery',revision:0,foundations:true,options:[choices[0],choices[5],choices[6],choices[7]]};
+  const unit:Unit={request,parts:await outline(request,'','',family),depth:'Comprehensive mastery',revision:0,foundations:true,options:[choices[0],choices[5],choices[6],choices[7]]};
   unit.revision=(await unitApi<{revision:number}>('/'+item,unit,'PUT',family)).revision;
   return unit;
 }
@@ -115,7 +116,11 @@ function SkillPicker({part,choose,family}:{part:Part;family:boolean;choose:(id:s
     return ()=>{active=false;clearTimeout(timer);};
   },[q,family]);
   return <details><summary className="cursor-pointer font-semibold">Review target · {part.target||'Automatic for individual work'}</summary>
-    <p>Individual lessons match skills automatically. Select one here to override matching. Shared lessons with multiple grades need a manual target.</p>
+    <p>Individual lessons check the task and evidence against curriculum objectives. Choosing a possible target does not establish alignment or mastery.</p>
+    {part.curriculum_candidates?.length ? <div className="space-y-2 py-2">
+      <strong>Possible curriculum connections</strong>
+      {part.curriculum_candidates.map(c=><button key={c.id} className={btn+' block text-left'} onClick={()=>choose(c.id)}>{c.title} · {TRACKS[c.track as ClassroomTrack]||c.track}{c.level?' · '+c.level:''}</button>)}
+    </div> : part.mapping_status==='unavailable' ? <p>Curriculum lookup was unavailable. Search the catalog or retry matching when preparing the investigation.</p> : part.mapping_status==='no_match' ? <p>No catalog suggestion found. This does not prevent exploration.</p> : null}
     <input className={field} maxLength={100} aria-label="Search skills" placeholder="Skill or standard code" value={q} onChange={e=>type(e.target.value)}/>
     <p role="status">{status}</p>
     {part.target&&<button className={btn} onClick={()=>choose('')}>Clear target</button>}
@@ -157,7 +162,9 @@ export default function UnitBuilder({initial,item,student,family=false}:{initial
   }
   async function start(p:Part,guideOnly=false){
     const request={...u.request,level:levels};
-    const guide=p.guide||await unitApi<Guide>('/guide',{subject:request,focus:p,grades,depth:u.depth,options:u.options},'POST',family);
+    const savedGuide=p.guide;
+    const guide=(savedGuide&&(p.lesson||JSON.stringify(savedGuide.lanes.map(l=>l.grade).sort())===JSON.stringify([...grades].sort())))?savedGuide:
+      await unitApi<Guide>('/guide',{subject:request,focus:p,grades,depth:u.depth,options:u.options},'POST',family);
     if(guideOnly){await save({...u,parts:replace(p,{guide})});return;}
     let adaptation=p.adaptation;
     if(!adaptation&&!p.lesson&&guide.lanes.length===1){
@@ -172,8 +179,8 @@ export default function UnitBuilder({initial,item,student,family=false}:{initial
     const lesson=p.lesson||'new-'+uuid();
     await save({...u,parts:replace(p,{guide,lesson,adaptation})});
     msg('Teaching guide saved. Planning your interactive lesson…');
-    await prepareClassroom(student,lesson,{...request,targets:adaptation?.targets??(p.target?[p.target]:request.targets),topic:(request.topic+' — '+p.title).slice(0,500),action:'plan',
-      learning_need:[p.question,...(adaptation?[adaptation.instruction]:[]),u.depth,u.options.join(', '),guide.lanes.length===1?'Teach only grade '+guide.lanes[0].grade:'Teach each grade separately after a common hook.',guide.opening,...guide.lanes.map(l=>l.grade+' — '+l.task+' Evidence: '+l.proof)].join('\n').slice(0,2000)});
+    await prepareClassroom(student,lesson,{...request,targets:adaptation?.targets??(guide.lanes.length===1?(p.target?[p.target]:request.targets):[]),topic:(request.topic+' — '+p.title).slice(0,500),action:'plan',
+      learning_need:[p.question,...guide.lanes.map(l=>l.grade+' — '+l.task+' Evidence: '+l.proof),...(adaptation?[adaptation.instruction]:[]),p.understanding||'',p.independent_evidence||'',u.depth,u.options.join(', '),guide.lanes.length===1?'Teach only grade '+guide.lanes[0].grade:'Teach each grade separately after a common hook.',guide.opening].join('\n').slice(0,2000)});
     msg('Your guide and interactive lesson are ready to open.');
   }
   const move=(i:number,step:number)=>{const parts=[...u.parts];parts.splice(i+step,0,...parts.splice(i,1));update({parts});};
@@ -203,10 +210,10 @@ export default function UnitBuilder({initial,item,student,family=false}:{initial
         <small>{p.parent?u.parts.find(t=>t.key===p.parent)?.title+' → ':''}{p.section}</small>
         <label className="block py-2 text-lg font-semibold"><input type="checkbox" checked={p.selected} onChange={e=>update({parts:replace(p,{selected:e.target.checked})})}/> {p.title}</label>
         <p>{p.question}</p>
-        {!!p.needs_keys.length&&<p className="my-2 text-sm">Builds on {p.needs_keys.map(k=>u.parts.find(t=>t.key===k)?.title).join(', ')}</p>}
+        {!!p.needs_keys.length&&<p className="my-2 text-sm">Suggested teaching order: builds on {p.needs_keys.map(k=>u.parts.find(t=>t.key===k)?.title).join(', ')}</p>}
         {p.lesson&&work.filter(w=>w.item_id===p.lesson).slice(0,1).map(w=><p key={w.id}>Latest saved work · {w.review_status||'Awaiting review'} {w.next_steps.join(' ')}</p>)}
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          {!u.parts.some(t=>t.parent===p.key)&&<button className={btn} onClick={()=>void run(async()=>{const more=await outline(u.request.topic,p.title,p.key,family);const parts=[...u.parts];parts.splice(i+1,0,...more);search('');await save({...u,parts});})}>Expand</button>}
+          {!u.parts.some(t=>t.parent===p.key)&&<button className={btn} onClick={()=>void run(async()=>{const more=await outline({...u.request,level:levels},p.title,p.key,family);const parts=[...u.parts];parts.splice(i+1,0,...more);search('');await save({...u,parts});})}>Expand</button>}
           <button className={btn} disabled={!i} aria-label={'Move up '+p.title} onClick={()=>move(i,-1)}>↑</button>
           <button className={btn} disabled={i===u.parts.length-1} aria-label={'Move down '+p.title} onClick={()=>move(i,1)}>↓</button>
           <label><input type="checkbox" checked={p.complete} onChange={e=>update({parts:replace(p,{complete:e.target.checked})})}/> Already covered</label>
@@ -222,6 +229,8 @@ export default function UnitBuilder({initial,item,student,family=false}:{initial
         return <article className="space-y-3 rounded-2xl border bg-white p-5" key={p.key}>
           <small>Day {first}{last>first?'–'+last:''} · {p.selected?p.section:'Prerequisite'}</small>
           <h2 className="font-serif text-2xl">{p.title}</h2><p>{p.question}</p>
+          {p.understanding&&<p><b>Understand:</b> {p.understanding}</p>}
+          {p.independent_evidence&&<p><b>Show independently:</b> {p.independent_evidence}</p>}
           {p.adaptation&&<div className="rounded-xl bg-[#f5f7ec] p-3">
             <strong>{p.adaptation.labels.length?'Planned skills':'No confident match · work will be saved without automatic credit'}</strong>
             {p.adaptation.labels.map(x=><p key={x}>{x}</p>)}
