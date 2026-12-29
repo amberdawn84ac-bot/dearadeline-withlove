@@ -78,3 +78,18 @@ describe("EvidenceFooter evidence contracts", () => {
     expect(() => render(<PrimaryEvidenceRecords evidence={undefined} />)).not.toThrow();
   });
 });
+
+describe("Per-record citation dates", () => {
+  it("does not attach the first record's date to another source", () => {
+    render(<EvidenceFooter evidence={[
+      { source_title: "First source", source_url: "https://example.org/first", date: "1890" },
+      { source_title: "Second source", source_url: "https://example.org/second", date: "1912" },
+      { source_title: "Undated source", source_url: "https://example.org/undated" },
+    ]} />);
+    const secondBadge = screen.getByTitle("Second source").parentElement;
+    const undatedBadge = screen.getByTitle("Undated source").parentElement;
+    expect(secondBadge).toHaveTextContent("1912");
+    expect(secondBadge).not.toHaveTextContent("1890");
+    expect(undatedBadge).not.toHaveTextContent("1890");
+  });
+});
