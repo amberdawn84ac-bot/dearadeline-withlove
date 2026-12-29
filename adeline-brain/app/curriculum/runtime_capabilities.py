@@ -12,7 +12,7 @@ from typing import get_args
 from app.curriculum.classroom import Scene, Simulation, Speech
 from app.curriculum.interactive_models import Interaction
 
-CAPABILITY_REVISION = "native-teaching-v5"
+CAPABILITY_REVISION = "native-teaching-v6"
 
 _MECHANISMS = {
     "proportional": ("simulation", "Two nonnegative inputs; output is x*y."),
@@ -76,6 +76,72 @@ _MECHANISMS = {
 }
 
 
+# Decisions are tied to the reasoning the learner must do, not to a subject
+# keyword. These are examples for authoring, not a mandatory visual per track.
+REPRESENTATION_RECIPES = {
+    "CREATION_SCIENCE": {
+        "reasoning": "Explain a mechanism and distinguish observations from inferred causes.",
+        "representations": ["native_activity", "process", "layer_stack", "table"],
+        "task": "Predict, vary one factor in a supported model or real observation, compare results and explain the model's limits.",
+        "avoid": "Do not offer a supposed simulation outside a model's actual domain.",
+    },
+    "HEALTH_NATUROPATHY": {
+        "reasoning": "Compare evidence quality and explain a biological relationship safely.",
+        "representations": ["table", "process", "native_activity", "worked_example"],
+        "task": "Compare two supplied claims and their evidence, explain an uncertainty and choose a safe general action in a fictional scenario.",
+        "avoid": "No personal diagnosis, dosing, invented trial data or unsupported cure claims.",
+    },
+    "HOMESTEADING": {
+        "reasoning": "Plan a feasible procedure or layout within materials and measurable constraints.",
+        "representations": ["process", "layer_stack", "table", "chart"],
+        "task": "Draw or build a feasible plan, measure one result, explain a trade-off and check safety.",
+        "avoid": "No dangerous practical procedure, unsafe real wiring or invented equipment.",
+    },
+    "GOVERNMENT_ECONOMICS": {
+        "reasoning": "Compare options, trace incentives and evaluate consequences.",
+        "representations": ["table", "chart", "process", "worked_example"],
+        "task": "Allocate a fixed fictional budget or compare sourced rules, justify a decision and account for the opportunity cost.",
+        "avoid": "Label fictional figures as illustrative; do not present them as actual public statistics.",
+    },
+    "JUSTICE_CHANGEMAKING": {
+        "reasoning": "Distinguish a claim, supporting evidence, affected perspectives and inference.",
+        "representations": ["table", "timeline", "native_activity", "worked_example"],
+        "task": "Compare attributed excerpts or a clearly fictional case, make a reasoned recommendation and identify missing evidence.",
+        "avoid": "No fabricated testimony, forced agreement or decorative imagery in place of evidence.",
+    },
+    "DISCIPLESHIP": {
+        "reasoning": "Follow textual structure, compare translation choices and separate text from interpretation.",
+        "representations": ["table", "process", "native_activity", "worked_example"],
+        "task": "Use the supplied passage to justify an interpretation, then explain an application to a different situation.",
+        "avoid": "Do not invent original-language quotations or present interpretive traditions as the text itself.",
+    },
+    "TRUTH_HISTORY": {
+        "reasoning": "Establish sequence, source provenance and competing explanations.",
+        "representations": ["timeline", "table", "native_activity", "image"],
+        "task": "Compare two sourced accounts, identify agreement and uncertainty, then explain a causal claim using evidence.",
+        "avoid": "No uncited dates on timelines; chronological order alone does not establish cause.",
+    },
+    "ENGLISH_LITERATURE": {
+        "reasoning": "Analyze structure, language, argument or a character's development.",
+        "representations": ["table", "process", "native_activity", "worked_example"],
+        "task": "Mark features in an authorized excerpt, explain their effect, then compose or analyze a new example independently.",
+        "avoid": "Do not invent quotes or use a generic diagram instead of reading the passage.",
+    },
+    "APPLIED_MATHEMATICS": {
+        "reasoning": "Connect concrete quantities, visual relationships and symbolic reasoning.",
+        "representations": ["number_line", "fraction_area", "native_activity", "chart", "table"],
+        "task": "Predict a result, make a representation, justify the invariant or calculation, then solve a fresh case.",
+        "avoid": "Do not imply equal partitions when the wholes differ, or omit units and constraints.",
+    },
+    "CREATIVE_ECONOMY": {
+        "reasoning": "Design, evaluate and revise a product under real constraints.",
+        "representations": ["table", "process", "chart", "worked_example"],
+        "task": "Prototype an original product or pitch, compare alternatives with a rubric or budget and justify a revision.",
+        "avoid": "No copied designs or fictitious market research passed off as real.",
+    },
+}
+
+
 def authoring_capabilities() -> dict:
     """Return a fresh, JSON-safe description of the installed delivery contract."""
     numeric = set(get_args(Simulation.model_fields["model"].annotation))
@@ -86,6 +152,15 @@ def authoring_capabilities() -> dict:
         )
     data = {
         "revision": CAPABILITY_REVISION,
+        "representation_selection": {
+            "decision_rule": (
+                "Choose by the relationship or decision the learner must reason about. Use these "
+                "examples across tracks, not a checklist. An alternative worked example is appropriate "
+                "when text is the actual object of study. Show labels, units, provenance and a usable "
+                "text equivalent; after supported practice require a new independent demonstration."
+            ),
+            "track_recipes": REPRESENTATION_RECIPES,
+        },
         "scene_types": list(get_args(Scene.model_fields["type"].annotation)),
         "mechanisms": [
             {"id": name, "scene_field": field, "behavior": behavior}
@@ -124,7 +199,6 @@ def authoring_capabilities() -> dict:
             "code_execution",
             "3d_scene_renderer",
             "pre_generated_audio_or_video",
-            "automatic_cross_unit_revisit_scheduler",
         ],
     }
     # Include shapes as well as prose, so changing supported fields cannot reuse

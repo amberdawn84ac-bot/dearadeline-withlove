@@ -78,3 +78,14 @@ export const resolveLibraryTarget = (student:string,target:string) =>
   request<{item_id:string;request:import('./classroom-client').ClassroomRequest}>(
     `/students/${encodeURIComponent(student)}/library/target?target=${encodeURIComponent(target)}`
   );
+
+export type CoverageCell = {
+  grade:number;label:string;published:number;subskills:number;contextual:number;local:number;
+  not_assignable:number;missing_source_metadata:number;no_allocated_objective:boolean;
+};
+export type CatalogCoverage = {
+  tracks:{id:string;title:string;flexible_concepts:number;grades:CoverageCell[]}[];
+  unallocated_or_unknown_track:Record<string,number>;nonterminal_containers:number;
+  dangling_reviewed_edges:number;scope:string;
+};
+export const getCatalogCoverage = () => request<CatalogCoverage>('/library/coverage');

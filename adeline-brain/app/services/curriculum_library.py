@@ -220,7 +220,10 @@ async def annotate_progress(conn, student_id: str, entries: list[dict]) -> None:
         return
     ids = [entry["id"] for entry in entries]
     states = await conn.fetch(
-        'SELECT "skillId",status FROM "StudentSkillState" WHERE "studentId"=$1 AND "skillId"=ANY($2::text[])',
+        """SELECT s."skillId",s.status FROM "StudentSkillState" s
+           JOIN "EvidenceAttempt" a ON a.id=s."lastEvidenceId" AND a."studentId"=s."studentId"
+           JOIN "EvidenceEvaluation" ev ON ev."attemptId"=a.id AND ev."skillId"=s."skillId" AND ev.result=s.status
+           WHERE s."studentId"=$1 AND s."skillId"=ANY($2::text[])""",
         student_id, ids,
     )
     status = {r["skillId"]: r["status"] for r in states}
@@ -248,14 +251,20 @@ async def annotate_progress(conn, student_id: str, entries: list[dict]) -> None:
             if isinstance(ident, str) and ident in ids:
                 found.setdefault(ident, {"item_id": key[len(CLASSROOM_VERSION) + 1:], "phase": row["phase"]})
     foundations = await conn.fetch(
-        """SELECT r."toStandardId" AS target, COUNT(*) AS missing
-           FROM "OASStandardRelation" r
-           WHERE r."toStandardId"=ANY($2::text[]) AND r."relationType"='PREREQUISITE_FOR'
-             AND r."reviewStatus"='VERIFIED'
+        """WITH edges AS (
+             SELECT "toStandardId" AS target,"fromStandardId" AS foundation FROM "OASStandardRelation"
+             WHERE "relationType"='PREREQUISITE_FOR' AND "reviewStatus"='VERIFIED'
+             UNION SELECT "conceptId","prerequisiteId" FROM "CurriculumConceptPrerequisite"
+             WHERE "reviewStatus" IN ('INTERNAL_CURATED','VERIFIED')
+           )
+           SELECT r.target, COUNT(*) AS missing FROM edges r
+           WHERE r.target=ANY($2::text[])
              AND NOT EXISTS (SELECT 1 FROM "StudentSkillState" s
-                 WHERE s."studentId"=$1 AND s."skillId"=r."fromStandardId"
+                 JOIN "EvidenceAttempt" a ON a.id=s."lastEvidenceId" AND a."studentId"=s."studentId"
+                 JOIN "EvidenceEvaluation" ev ON ev."attemptId"=a.id AND ev."skillId"=s."skillId" AND ev.result=s.status
+                 WHERE s."studentId"=$1 AND s."skillId"=r.foundation
                  AND s.status IN ('demonstrated','secure'))
-           GROUP BY r."toStandardId" """,
+           GROUP BY r.target""",
         student_id, ids,
     )
     missing = {r["target"]: int(r["missing"]) for r in foundations}

@@ -1,4 +1,5 @@
 'use client';
+import { guideGradeLabels, sameGradeLanes } from '@/lib/grade-labels';
 import { accountFetch } from '@/lib/account-session';
 import { scopedBearerToken } from '@/lib/account-auth';
 import {TRACKS,type ClassroomTrack} from '@/lib/classroom-client';
@@ -145,7 +146,7 @@ export default function UnitBuilder({initial,item,student,family=false}:{initial
   const [filter,search]=useState('');
   const [show,preview]=useState(false);
   const [levels,change]=useState(initial.request.level);
-  const grades=Array.from(new Set(levels.match(/\b(?:1[0-2]|[0-9]|K|PK)(?=st|nd|rd|th|\b)/gi)||[levels.trim()||'Family']));
+  const grades=guideGradeLabels(levels,u.request.learner_context);
   const order=sequence(u);
   const selected=u.parts.filter(p=>p.selected);
   const days=({'Quick introduction':1,'Individual investigation':1,'One week':4,'Four weeks':16,'Semester':72} as Record<string,number>)[u.depth]||Number(u.depth)||Math.max(1,order.length);
@@ -163,10 +164,10 @@ export default function UnitBuilder({initial,item,student,family=false}:{initial
   async function start(p:Part,guideOnly=false){
     const request={...u.request,level:levels};
     const savedGuide=p.guide;
-    const guide=(savedGuide&&(p.lesson||JSON.stringify(savedGuide.lanes.map(l=>l.grade).sort())===JSON.stringify([...grades].sort())))?savedGuide:
+    const guide=(savedGuide&&(p.lesson||sameGradeLanes(savedGuide.lanes,grades)))?savedGuide:
       await unitApi<Guide>('/guide',{subject:request,focus:p,grades,depth:u.depth,options:u.options},'POST',family);
-    if(guideOnly){await save({...u,parts:replace(p,{guide})});return;}
-    let adaptation=p.adaptation;
+    if(guideOnly){await save({...u,request,parts:replace(p,{guide,adaptation:null})});return;}
+    let adaptation=savedGuide===guide?p.adaptation:null;
     if(!adaptation&&!p.lesson&&guide.lanes.length===1){
       msg('Checking curriculum targets and earlier work…');
       try{
@@ -177,7 +178,7 @@ export default function UnitBuilder({initial,item,student,family=false}:{initial
       }
     }
     const lesson=p.lesson||'new-'+uuid();
-    await save({...u,parts:replace(p,{guide,lesson,adaptation})});
+    await save({...u,request,parts:replace(p,{guide,lesson,adaptation})});
     msg('Teaching guide saved. Planning your interactive lesson…');
     await prepareClassroom(student,lesson,{...request,targets:adaptation?.targets??(guide.lanes.length===1?(p.target?[p.target]:request.targets):[]),topic:(request.topic+' — '+p.title).slice(0,500),action:'plan',
       learning_need:[p.question,...guide.lanes.map(l=>l.grade+' — '+l.task+' Evidence: '+l.proof),...(adaptation?[adaptation.instruction]:[]),p.understanding||'',p.independent_evidence||'',u.depth,u.options.join(', '),guide.lanes.length===1?'Teach only grade '+guide.lanes[0].grade:'Teach each grade separately after a common hook.',guide.opening].join('\n').slice(0,2000)});
@@ -237,7 +238,8 @@ export default function UnitBuilder({initial,item,student,family=false}:{initial
             {p.adaptation.checks.map(x=><p key={x}>{x}</p>)}
           </div>}
           {!p.lesson&&<SkillPicker family={family} part={p} choose={target=>update({parts:replace(p,{target})})}/>}
-          {family&&!p.guide&&<button className={btn} onClick={()=>void run(()=>start(p,true))}>Prepare family guide for assignment</button>}
+          {family&&(!p.guide||(!p.lesson&&!sameGradeLanes(p.guide.lanes,grades)))&&<button className={btn} onClick={()=>void run(()=>start(p,true))}>{p.guide?'Update family guide for changed grades':'Prepare family guide for assignment'}</button>}
+          {family&&p.guide&&!p.lesson&&!sameGradeLanes(p.guide.lanes,grades)&&<p role="status">The saved guide uses the previous grade levels. Updating it will not change any child's existing assigned work.</p>}
           {p.guide&&<><strong>Try this together</strong><p>{p.guide.opening}</p>
             <p>Gather {p.guide.materials.join(', ')||'no special materials'}</p>
             <ol className="list-decimal pl-5">{p.guide.steps.map((step,j)=><li key={j}>{step}</li>)}</ol>

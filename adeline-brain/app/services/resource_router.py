@@ -74,6 +74,8 @@ def _grade_number(value: str | None) -> int:
     if value is None:
         return -1  # Unknown audience: do not select a grade-gated game.
     normalized = str(value).strip().upper()
+    if normalized in {"PK", "PRE-K", "PRESCHOOL"}:
+        return -1  # No verified preschool grade-gated resource selection.
     if normalized in {"K", "KINDERGARTEN", "K-2", "PLACEMENT"}:
         return 0
     try:

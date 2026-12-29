@@ -19,7 +19,7 @@ export type LearnerContext = {
 export type ClassroomRequest = { topic: string; track: ClassroomTrack; level: string; targets: string[]; materials: string; learning_need?: string; learner_context?: LearnerContext | null; action: 'plan' | 'build' };
 export type SceneType = 'slide' | 'interactive' | 'quiz' | 'pbl';
 type Variable = { label: string; unit: string; minimum: number; maximum: number; initial: number; step: number };
-export type SceneMaterial = { id: string; kind: 'text' | 'link' | 'image'; title: string; content?: string; url?: string; image_url?: string; attribution?: string; license_url?: string; supports?: string };
+export type SceneMaterial = { id: string; kind: 'text' | 'link' | 'image'; evidence_scope?: 'link_metadata' | 'image_description' | 'illustrative_example'; title: string; content?: string; url?: string; image_url?: string; attribution?: string; license_url?: string; supports?: string };
 export type VisualElement = {
   id: string; type: 'text' | 'image' | 'shape' | 'line' | 'table' | 'formula' | 'chart' | 'layer_stack' | 'number_line' | 'fraction_area' | 'process' | 'timeline';
   text?: string; alt?: string; url?: string | null; labels?: string[]; values?: number[];
@@ -149,4 +149,13 @@ export async function submitClassroomResponse(student: string, item: string, sce
   const feedback = await saveClassroomResponse(student, item, scene_id, text, submission_key, activity, draft_revision);
   clearStudentDataCaches(student);
   return feedback;
+}
+
+export type ScheduledReview = { item_id: string; title: string; action: 'reteach' | 'retrieve'; request: ClassroomRequest };
+export async function listScheduledReviews(): Promise<ScheduledReview[]> {
+  const response = await accountFetch('/brain/unit-maps/adaptive/reviews', { credentials: 'same-origin', cache: 'no-store' });
+  if (!response.ok) throw new ClassroomRequestError('Your review queue is temporarily unavailable.');
+  const rows = await response.json();
+  if (!Array.isArray(rows)) throw new ClassroomRequestError('Your review queue could not be loaded.');
+  return rows;
 }

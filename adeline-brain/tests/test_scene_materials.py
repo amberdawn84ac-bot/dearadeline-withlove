@@ -112,3 +112,17 @@ async def test_missing_or_retired_experience_cannot_generate_materials(monkeypat
         )
     assert error.value.status_code == 409
     generate.assert_not_awaited()
+
+
+def test_sources_separate_link_metadata_from_actual_examples_and_visual_descriptions():
+    sources = available_sources([{
+        "id": "external", "title": "An article", "url": "https://example.test/article",
+        "description": "A catalog summary, not the document itself.",
+    }])
+    assert sources["external"]["evidence_scope"] == "link_metadata"
+    assert sources["shakespeare-julius-caesar"]["evidence_scope"] == "link_metadata"
+    assert sources["roman-republic-44bc"]["evidence_scope"] == "image_description"
+    result = resolve_materials(MaterialDraft(examples=[{
+        "title":"Practice case","text":"An original practice case for comparing two decisions."
+    }]), sources)
+    assert result[0]["evidence_scope"] == "illustrative_example"

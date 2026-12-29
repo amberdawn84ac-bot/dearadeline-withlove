@@ -268,6 +268,10 @@ def scene_delivery_rules(context):
         rules += "An image must use one exact supplied image_url and cite its supplied source_id. "
     else:
         rules += "No source image is supplied. Never use type=image or invent an image URL; use a native table, chart, layer stack, or worked example instead. "
+    rules += ("A source with evidence_scope=link_metadata supplies a link and description, not the original text. "
+              "Cite only what its actual supplied metadata establishes. Do not invent exact quotations, "
+              "statistics or dates; if the task needs the original, direct the learner to inspect it and "
+              "provide an explicitly illustrative practice case if it cannot be opened. ")
     if brief.get("purpose") == "explain":
         rules += "Include a separate worked-through example (conceptual or numerical) distinct from the main explanation and learner task. "
     if mechanism in INTERACTION_AUTHORING_FIELDS:
@@ -1324,6 +1328,23 @@ async def prepare_classroom(
             topic=reference.title, track=reference.track, level=reference.level,
             targets=list(reference.targets),
         )
+    if plan_item_id.startswith("review-") and body.action == "plan" and not doc:
+        from app.services.review_queue import scheduled_reviews
+
+        conn = await get_db_conn()
+        try:
+            card = next((row for row in await scheduled_reviews(conn, student_id)
+                         if row["item_id"] == plan_item_id), None)
+        finally:
+            await conn.close()
+        if not card:
+            raise HTTPException(409, "This review is no longer in your queue. Return to Today.")
+        # This is a learner-specific scheduled review, not an arbitrary topic.
+        # Keep the server's current exact objective and review strategy.
+        body = body.model_copy(update={
+            **{key: card["request"][key] for key in ("topic", "targets", "learning_need")},
+            "track": Track(card["request"]["track"]),
+        })
     if plan_item_id.startswith("library-") and body.action == "plan" and not doc:
         from app.services.curriculum_library import library_item_id, library_target
 

@@ -59,3 +59,27 @@ def test_context_changes_identity_without_cross_learner_private_reuse():
     assert classroom_slug(private, "one") != classroom_slug(private, "two")
     age_context = request.model_copy(update={"level": "Family ages 11–16"})
     assert classroom_slug(age_context, "one") != classroom_slug(age_context, "two")
+
+
+@pytest.mark.parametrize(("label", "mode", "grades"), [
+    ("1, 6, 11", "family", ["1", "6", "11"]),
+    ("1st, 6th, 11th", "family", ["1", "6", "11"]),
+    ("Family grades K, 6 and 11", "family", ["K", "6", "11"]),
+    ("grades 6, 6", "family", ["6"]),
+    ("Age 11, grade 5", "individual", ["5"]),
+    ("Family ages 11–16", "family", []),
+    ("ages 11, 12", "unspecified", []),
+    ("grade 6, age 11", "unspecified", []),
+    ("1, 16", "unspecified", []),
+])
+def test_grade_list_has_explicit_boundaries(label, mode, grades):
+    actual = from_legacy_level(label)
+    assert actual.mode == mode
+    assert actual.declared_grades == grades
+
+
+def test_preschool_is_distinct_from_kindergarten():
+    family = from_legacy_level("PK, K")
+    assert family.declared_grades == ["PK", "K"]
+    assert family.resource_grade() == "PK"
+    assert _grade_number("PK") == -1
