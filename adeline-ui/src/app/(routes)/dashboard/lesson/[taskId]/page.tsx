@@ -151,7 +151,7 @@ function StudentExperience({ student, itemId }: { student: NonNullable<ReturnTyp
         <summary className="font-semibold cursor-pointer">Objectives that need a separate demonstration</summary>
         <p className="mt-2 text-sm">This lesson is not claiming independent coverage of every selected objective.</p>
         <ul className="list-disc pl-5 mt-2">{state.unbound_curriculum_targets.map(t=><li key={t.id}>{t.title}</li>)}</ul>
-      </details>
+      </details>}
       {custom&&state?.phase==='planned'&&<button className="mr-5 underline min-h-11" disabled={busy} onClick={()=>void mapUnit()}>Map this as a full unit</button>}
       {state?.phase === 'planned' && <button onClick={() => void act('build')} disabled={busy || waitingToRetry} className="mt-7 min-h-12 rounded-xl bg-[#183d32] px-6 py-3 text-white disabled:opacity-50">{busy ? 'Starting…' : 'Let’s explore'}</button>}
       {state?.phase === 'building' && <p role="status" className="mt-7 rounded-xl bg-[#f2ead7] p-5">Adeline is preparing your exploration. {state.built_scenes ?? 0} scenes saved. You can return to this page.</p>}
