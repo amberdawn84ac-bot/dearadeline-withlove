@@ -12,7 +12,7 @@ from typing import get_args
 from app.curriculum.classroom import Scene, Simulation, Speech
 from app.curriculum.interactive_models import Interaction
 
-CAPABILITY_REVISION = "native-teaching-v6"
+CAPABILITY_REVISION = "native-teaching-v7"
 
 _MECHANISMS = {
     "proportional": ("simulation", "Two nonnegative inputs; output is x*y."),
@@ -180,7 +180,7 @@ def authoring_capabilities() -> dict:
             },
             "project": "Materials, ordered steps and saved text work; no file/audio upload is provided by this player.",
             "quiz": "One single-choice question per scene, with server-side answer and explanation.",
-            "sources": "Attached text, source links and images; do not promise an attachment unless actually provided.",
+            "sources": "Attached texts, source links and images; distinguish an invitation to inspect the source from exact metadata evidence. A metadata excerpt is never proof the full original was read.",
         },
         "narration": {
             "fields": list(Speech.model_fields),

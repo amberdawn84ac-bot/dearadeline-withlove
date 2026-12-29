@@ -299,3 +299,25 @@ audit, a mastery report, or proof that every objective has a good lesson.
 Source-linked material visibly distinguishes metadata/links from the original
 source and from authored illustrative examples; the author must not claim it
 read an original document just because a title and description were supplied.
+
+## Release 5 — source baseline and authentic acceptance harness
+
+Compare exact live catalog objective identifiers to the shipped, hash-anchored
+reviewed primary-source seed, with per-subject missing IDs and grade/track
+allocation differences surfaced in coverage. No new official objectives or
+automatic corrections are invented. A missing seed is an unavailable audit,
+not a 100% result. The seed is a documented historical source baseline, not
+a new external review.
+
+For new scene source uses, distinguish an invitation to inspect the original
+from a metadata-supported claim. The latter must carry an exact substring
+verified against supplied title or description; visible UI labels that quote
+as metadata, never the full original. This is an exact-text gate, not proof
+that the excerpt entails the claim; the independent quality reviewer and
+human review remain necessary.
+
+The [instructional acceptance runbook](INSTRUCTIONAL_ACCEPTANCE_RUNBOOK.md)
+and a manual, bounded per-track workflow provide reproducible live provider
+and production acceptance steps. No synthetic run claims authentic student
+learning. Actual provider credentials, a signed-in authorized test household
+and consenting learners are needed to finish those remaining gates.

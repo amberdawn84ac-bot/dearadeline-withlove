@@ -351,6 +351,16 @@ class Sorting(BaseModel):
 class SourceUse(BaseModel):
     source_id: str = Field(min_length=1, max_length=200)
     supports: str = Field(min_length=15, max_length=600)
+    evidence_purpose: Literal["inspect_source", "metadata_evidence"] = "inspect_source"
+    metadata_excerpt: str | None = Field(default=None, max_length=400)
+
+    @model_validator(mode="after")
+    def evidence_excerpt(self):
+        if self.evidence_purpose == "metadata_evidence" and len((self.metadata_excerpt or "").strip()) < 8:
+            raise ValueError("Metadata evidence needs a short exact excerpt from the supplied source record.")
+        if self.evidence_purpose == "inspect_source" and self.metadata_excerpt is not None:
+            raise ValueError("A source to inspect is not an evidence quotation; leave metadata_excerpt null.")
+        return self
 
 
 class Scene(BaseModel):
@@ -464,7 +474,8 @@ def public_classroom(classroom: Classroom, source_context=(), *, require_attempt
         if require_attempts and brief.purpose in {"independent_attempt", "independent_check"}:
             scene["response_required"] = True
         scene["resources"] = [
-            {**sources[use["source_id"]], "supports": use["supports"]}
+            {**sources[use["source_id"]], "supports": use["supports"],
+             "evidence_purpose": use["evidence_purpose"], "metadata_excerpt": use["metadata_excerpt"]}
             for use in scene.pop("source_uses")
             if use["source_id"] in sources
         ] or attached_sources(scene)

@@ -234,3 +234,19 @@ async def test_new_reference_labs_open_and_save_privately(item, title, track, ki
         provider.assert_not_called()
     visible = public_classroom(factory())
     assert "answer" not in visible["scenes"][-1]["question"]
+
+
+def test_source_evidence_excerpt_must_come_from_actual_supplied_metadata():
+    lesson = fraction_classroom()
+    brief = lesson.blueprint.scenes[1].model_dump()
+    scene = lesson.scenes[1].model_dump()
+    supplied = [{"id":"reference", "title":"Equal wholes",
+                 "content":"The two strips show equal-sized wholes."}]
+    scene["source_uses"] = [{"source_id":"reference","supports":"Compare equal-sized wholes before comparing fractions.",
+                             "evidence_purpose":"metadata_evidence","metadata_excerpt":"show equal-sized wholes"}]
+    validate_teaching_scene(Scene(**scene),brief,[],supplied)
+    scene["source_uses"][0]["metadata_excerpt"] = "The source proves something it did not say."
+    with pytest.raises(ValueError, match="occur exactly"):
+        validate_teaching_scene(Scene(**scene),brief,[],supplied)
+    scene["source_uses"][0].update(evidence_purpose="inspect_source", metadata_excerpt=None)
+    validate_teaching_scene(Scene(**scene),brief,[],supplied)
