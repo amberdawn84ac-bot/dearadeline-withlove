@@ -18,7 +18,8 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
-from app.api.middleware import get_current_user_id, verify_student_access, require_internal_key
+from app.api.middleware import get_current_user_id, verify_student_access, require_internal_key, require_role
+from app.schemas.api_models import Track, UserRole
 from pydantic import BaseModel, Field
 
 from app.algorithms.spaced_repetition import sm2, overdue_days
@@ -85,9 +86,10 @@ class SealTranscriptResponse(BaseModel):
 
 
 class SM2ReviewSubmit(BaseModel):
-    concept_id: str
-    quality:    int          # 0-5 per SM-2 spec
-    track:      str = "TRUTH_HISTORY"
+    student_id: str | None = None  # legacy clients may include it; never trust it
+    concept_id: str = Field(min_length=1, max_length=256)
+    quality:    int = Field(ge=0, le=5)
+    track:      Track = Track.TRUTH_HISTORY
 
 class SM2ReviewResponse(BaseModel):
     concept_id:   str
@@ -319,7 +321,7 @@ async def get_transcript(
 @router.get("/reviews/{student_id}", response_model=DueReviewsResponse)
 async def get_due_reviews(
     student_id: str,
-    limit: int = Query(20, le=50),
+    limit: int = Query(20, ge=1, le=50),
     _user_id: str = Depends(verify_student_access),
 ):
     """
@@ -327,8 +329,7 @@ async def get_due_reviews(
     Ordered by most overdue first.
     """
     try:
-        from datetime import datetime as _dt
-        now = _dt.utcnow()  # naive UTC — matches DB TIMESTAMP without timezone
+        now = datetime.now(timezone.utc).replace(tzinfo=None)  # DB TIMESTAMP is naive UTC
 
         async with _get_conn() as conn:
             rows = await conn.fetch(
@@ -357,13 +358,13 @@ async def get_due_reviews(
         return DueReviewsResponse(reviews=reviews, total=len(reviews))
     except Exception as e:
         logger.error(f"[Reviews] Failed to fetch due reviews for {student_id}: {e}")
-        # Return empty list instead of 500 error
-        return DueReviewsResponse(reviews=[], total=0)
+        # An unavailable store must not masquerade as a completed review queue.
+        raise HTTPException(status_code=503, detail="Review schedule is temporarily unavailable.") from e
 
 
 # ── POST /learning/reviews ────────────────────────────────────────────────────
 
-@router.post("/reviews", response_model=SM2ReviewResponse)
+@router.post("/reviews", response_model=SM2ReviewResponse, dependencies=[Depends(require_role(UserRole.STUDENT))])
 async def submit_review(
     payload: SM2ReviewSubmit,
     student_id: str = Depends(get_current_user_id),
@@ -373,8 +374,8 @@ async def submit_review(
     Updates the card's interval, ease factor, repetitions, and due date.
     Creates the card if it doesn't exist yet (first review auto-seeds it).
     """
-    if not 0 <= payload.quality <= 5:
-        raise HTTPException(status_code=422, detail="quality must be 0–5")
+    if payload.student_id is not None and payload.student_id != student_id:
+        raise HTTPException(status_code=403, detail="Only the learner may submit their own review.")
 
     now  = datetime.now(timezone.utc)
 
@@ -394,9 +395,9 @@ async def submit_review(
 
         result = sm2(
             quality=payload.quality,
-            interval=current_interval,
-            ease_factor=current_ease,
-            repetitions=current_repetitions,
+            prev_interval=current_interval,
+            prev_ease=current_ease,
+            prev_reps=current_repetitions,
         )
 
         await conn.execute(
@@ -422,8 +423,8 @@ async def submit_review(
             str(uuid.uuid4()), student_id, payload.concept_id,
             payload.concept_id,   # conceptName defaults to id until explicitly set
             result.interval, result.ease_factor, result.repetitions,
-            payload.quality, result.next_due_at.isoformat(), now.isoformat(),
-            payload.track,
+            payload.quality, result.next_due_at.replace(tzinfo=None), now.replace(tzinfo=None),
+            payload.track.value,
         )
 
     logger.info(

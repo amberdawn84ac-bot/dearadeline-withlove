@@ -1,104 +1,61 @@
-"""
-Tests for Projects API endpoints.
-"""
-from fastapi.testclient import TestClient
-from app.main import app
+"""Mounted project lifecycle: identity, catalog, portfolio and no unearned credit."""
+import json
+import pytest
 
-client = TestClient(app)
+from app.connections.journal_store import journal_store
+from tests.fixtures_quality_accounts import quality_accounts, headers_for, requires_db  # noqa: F401
 
-
-def test_list_projects():
-    """Test listing all projects."""
-    response = client.get("/projects")
-    
-    assert response.status_code == 200
-    data = response.json()
-    assert "total" in data
-    assert "projects" in data
-    assert data["total"] >= 0
+pytestmark = [requires_db, pytest.mark.asyncio]
 
 
-def test_list_projects_filter_by_track():
-    """Test filtering projects by track."""
-    response = client.get("/projects?track=CREATIVE_ECONOMY")
-    
-    assert response.status_code == 200
-    data = response.json()
-    assert all(p["track"] == "CREATIVE_ECONOMY" for p in data["projects"])
+async def test_project_catalog_filters_are_nonvacuous(quality_accounts):
+    a = quality_accounts
+    assert (await a.client.get("/projects")).status_code == 401
+    assert (await a.client.get("/projects", headers=headers_for(a.parent))).status_code == 403
+    h = headers_for(a.learner)
+    r = await a.client.get("/projects", headers=h)
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["total"] == len(data["projects"]) > 0
+    for param, expected in [("track", "CREATIVE_ECONOMY"), ("difficulty", 1)]:
+        r = await a.client.get("/projects", params={param: expected}, headers=h)
+        assert r.status_code == 200, r.text
+        matches = r.json()["projects"]
+        assert matches and all(item[param] == expected for item in matches)
+    project_id = data["projects"][0]["id"]
+    r = await a.client.get(f"/projects/{project_id}", headers=h)
+    assert r.status_code == 200, r.text
+    assert r.json()["id"] == project_id
+    assert r.json()["steps"] and r.json()["materials"]
+    assert (await a.client.get("/projects/does-not-exist", headers=h)).status_code == 404
 
 
-def test_list_projects_filter_by_difficulty():
-    """Test filtering projects by difficulty."""
-    response = client.get("/projects?difficulty=1")
-    
-    assert response.status_code == 200
-    data = response.json()
-    assert all(p["difficulty"] == 1 for p in data["projects"])
-
-
-def test_get_project_by_id():
-    """Test getting a single project."""
-    # First get list to find a valid project ID
-    list_response = client.get("/projects")
-    projects = list_response.json()["projects"]
-    
-    if len(projects) > 0:
-        project_id = projects[0]["id"]
-        response = client.get(f"/projects/{project_id}")
-        
-        assert response.status_code == 200
-        data = response.json()
-        assert data["id"] == project_id
-        assert "steps" in data
-        assert "materials" in data
-
-
-def test_get_project_not_found():
-    """Test getting non-existent project."""
-    response = client.get("/projects/nonexistent-project-id")
-    
-    assert response.status_code == 404
-
-
-def test_start_project():
-    """Test starting a project."""
-    # Get a valid project ID
-    list_response = client.get("/projects")
-    projects = list_response.json()["projects"]
-    
-    if len(projects) > 0:
-        project_id = projects[0]["id"]
-        payload = {
-            "student_id": "test-student-123",
-            "project_id": project_id,
-        }
-        
-        response = client.post(f"/projects/{project_id}/start", json=payload)
-        
-        assert response.status_code == 200
-        data = response.json()
-        assert data["project_id"] == project_id
-
-
-def test_seal_project():
-    """Test sealing a completed project."""
-    # Get a valid project ID
-    list_response = client.get("/projects")
-    projects = list_response.json()["projects"]
-    
-    if len(projects) > 0:
-        project_id = projects[0]["id"]
-        payload = {
-            "student_id": "test-student-123",
-            "project_id": project_id,
-            "reflection": "I documented what I made, what changed, and the evidence I observed.",
-        }
-        
-        response = client.post(f"/projects/{project_id}/seal", json=payload)
-        
-        assert response.status_code == 200
-        data = response.json()
-        assert "credit_hours" in data
-        assert "credit_type" in data
-        assert data["credit_hours"] == 0
-        assert data["learning_status"] == "EVIDENCE_RECORDED"
+async def test_project_submission_is_learner_owned_and_never_awards_credit(quality_accounts):
+    a = quality_accounts
+    await journal_store.connect(retries=1)
+    project_id = "proj-beeswax-lip-balm"
+    h = headers_for(a.learner)
+    body = {"student_id": a.learner, "project_id": project_id,
+            "reflection": "I measured ingredients, made a labeled trial, and compared the cost."}
+    start, seal = (f"/projects/{project_id}/{action}" for action in ("start", "seal"))
+    for path in (start, seal):
+        assert (await a.client.post(path, json=body)).status_code == 401
+        assert (await a.client.post(path, headers=headers_for(a.parent), json={**body, "student_id": a.parent})).status_code == 403
+        assert (await a.client.post(path, headers=h, json={**body, "student_id": a.sibling})).status_code == 403
+        assert (await a.client.post(path, headers=h, json={**body, "project_id": "other-project"})).status_code == 422
+    assert (await a.client.post(start, headers=h, json=body)).status_code == 200
+    assert await a.conn.fetchval('SELECT count(*) FROM student_journal WHERE student_id = $1', a.learner) == 0
+    for _ in range(2):
+        r = await a.client.post(seal, headers=h, json=body)
+        assert r.status_code == 200, r.text
+        assert r.json()["credit_hours"] == 0
+        assert r.json()["learning_status"] == "EVIDENCE_RECORDED"
+    rows = await a.conn.fetch(
+        'SELECT completed_blocks, sources_json, student_id FROM student_journal WHERE student_id = ANY($1::text[])',
+        [a.learner, a.sibling, a.parent],
+    )
+    assert len(rows) == 1 and rows[0]["student_id"] == a.learner
+    assert rows[0]["completed_blocks"] == 0
+    assert json.loads(rows[0]["sources_json"])[0]["content"] == body["reflection"]
+    assert await a.conn.fetchval('SELECT count(*) FROM "TranscriptEntry" WHERE "studentId" = $1', a.learner) == 0
+    assert await a.conn.fetchval('SELECT count(*) FROM "StandardMastery" WHERE "studentId" = $1', a.learner) == 0
