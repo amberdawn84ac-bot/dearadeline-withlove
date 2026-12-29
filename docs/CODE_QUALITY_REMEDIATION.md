@@ -167,4 +167,35 @@ The first browser run built successfully but failed real learner registration:
 the disposable schema had omitted the existing August username/PIN migrations.
 Use those versioned migrations in the common CI database bootstrap (not a
 fake user or a mocked sign-in). Production uses the Prisma deployment entrypoint;
-the CI finding does not prove a production registration failure. 
+the CI finding does not prove a production registration failure.
+
+### Browser acceptance release (PR #179)
+All eight checks green, including the independent built-app Chromium test.
+1130 ordinary backend tests plus three isolated pgvector tests; 21 opt-in
+skips; 63 core tests and 358 UI tests. Backend 65.03% lines / 54.22% branches.
+Core 99.09% lines / 100% branches / 100% functions / 99.10% statements.
+UI 34.20% lines / 30.85% branches / 29.99% functions / 33.99% statements.
+Browser artifacts contain five passed checks, including signed identity, private
+draft persistence across reload, unrelated-account denial, and logout/relogin
+restoration. The CI test database registration migrations are restored.
+This is not evidence of paid generation or production family sign-in.
+
+### Validation and ratchet follow-up
+Raise the shared-schema and UI non-regression floors to the measured results
+(rounded down). Move onboarding and settings validators onto Pydantic v2 and
+exercise malformed request data, consent, required fields, kindergarten,
+interest limits and invalid subject/pacing values. This intentionally rejects
+malformed JSON types at the request boundary before persistence. Keep valid
+wire fields and consent rules intact.
+
+Remaining debt: the frontend ESLint baseline still needs incremental reduction;
+the UI and backend coverage totals are not comprehensive. In particular the
+backend suite reports unawaited asyncpg pool maintenance and deprecated UTC
+datetime calls; investigate fixture event-loop ownership and persistence
+failures before concealing or suppressing those warnings. Expand the independent
+browser gate to the parent and family portfolio/credit journeys, and complete
+the paid and consented gates below. The two paid math attempts on 2026-12-29
+were blocked by missing GitHub Actions OPENAI_API_KEY and GEMINI_API_KEY; no
+provider request was made. Production sign-in requires an authorized test
+household. Do not downgrade these gates or infer instructional effectiveness
+from coverage metrics.

@@ -45,7 +45,7 @@ class AddStudentRequest(BaseModel):
     username: str = Field(..., min_length=3, max_length=20, pattern=r"^[a-z0-9_]+$")
     pin: str = Field(..., min_length=4, max_length=4, pattern=r"^[0-9]{4}$")
     grade_level: str = Field(default="8")
-    interests: List[str] = Field(default_factory=list, max_items=20)
+    interests: List[str] = Field(default_factory=list, max_length=20)
     privacy_consent: bool
     privacy_notice_version: str = Field(default="2026-08-23", pattern=r"^\d{4}-\d{2}-\d{2}$")
     
