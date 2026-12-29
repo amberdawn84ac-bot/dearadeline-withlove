@@ -1038,6 +1038,7 @@ async def test_unit_map(monkeypatch):
             root = "/brain/unit-maps"
             nodes = (await client.post(root+"/outline", json={"topic":"Energy"})).json()["nodes"]
             assert len(nodes) == 31
+            assert all(node["mapping_status"] in {"candidates","no_match"} for node in nodes)
             assert all(0 < n < i for i, node in enumerate(nodes, 1) for n in node["needs"])
             subject = dict(topic="Energy", level="1,6,11", track="CREATION_SCIENCE")
             grades = ["1","6","11"]
@@ -1093,6 +1094,10 @@ async def test_unit_map(monkeypatch):
                 assert match["checks"] == ["Check first • Temperature"]
             matches.matches = [alignment(skill,"Missing quotation"),alignment(skill,"Describe the change.",0.4)]
             assert checked(await client.post(root+"/adaptive/plan",json=focus,headers=kid))["targets"] == []
+            assert checked(await client.post(root+"/adaptive/plan",json={**focus,"target":skill},headers=kid))["targets"] == []
+            matches.matches = [alignment(skill,"Describe the change.")]
+            chosen = checked(await client.post(root+"/adaptive/plan",json={**focus,"target":skill},headers=kid))
+            assert chosen["targets"] == [skill]
             assert checked(await client.get(root+"/adaptive/progress",headers=kid))["credits"] == 0
             assert (await client.get(root+"/skills/search",params={"q":skill})).json()[0]["id"] == skill
             assert (await client.get(root+"/family/children",headers=adult)).json()[0]["id"] == child
