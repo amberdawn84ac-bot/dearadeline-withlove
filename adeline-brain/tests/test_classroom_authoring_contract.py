@@ -216,6 +216,8 @@ async def test_full_launch_probe_generates_all_scenes_and_reviews_without_studen
     ("matter_properties", {"sample"}),
     ("water_heating", set()),
     ("energy_ramp", set()),
+    ("dc_circuit", set()),
+    ("fraction_compare", set()),
     ("mass_balance", set()),
     ("air_volume", set()),
 ])

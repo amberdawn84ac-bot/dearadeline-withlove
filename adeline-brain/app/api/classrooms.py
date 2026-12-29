@@ -5,7 +5,7 @@ import hashlib
 import json
 import logging
 import time
-from typing import Literal
+from typing import Callable, Literal, NamedTuple
 from math import isfinite
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -57,6 +57,10 @@ from app.curriculum.estuary_classroom import (
 from app.curriculum.energy_classroom import ENERGY_ITEM, ENERGY_TITLE, energy_classroom
 from app.curriculum.fraction_classroom import FRACTION_ITEM, FRACTION_TITLE, FRACTION_TARGET, fraction_classroom
 from app.curriculum.interactive_models import ActivityWork, checked_work
+from app.curriculum.reference_investigations import (
+    CIRCUIT_ITEM, CIRCUIT_TITLE, EQUIVALENCE_ITEM, EQUIVALENCE_TITLE,
+    circuit_classroom, equivalence_classroom,
+)
 from app.curriculum.learner_context import (
     LearnerContext,
     private_authoring,
@@ -65,6 +69,26 @@ from app.curriculum.learner_context import (
 from app.curriculum.runtime_capabilities import authoring_capabilities
 from app.curriculum.scene_materials import available_sources
 from app.schemas.api_models import Track
+
+class ReferenceSpec(NamedTuple):
+    title: str
+    track: Track
+    level: str
+    targets: tuple[str, ...]
+    sources: tuple[dict, ...]
+    build: Callable[[], Classroom]
+
+
+# Stable reference IDs are learner-owned saved lessons. One registry holds
+# authoritative title, scope and factory; clients cannot forge these values.
+REFERENCE_CLASSROOMS = {
+    ESTUARY_ITEM: ReferenceSpec(ESTUARY_TITLE, Track.CREATION_SCIENCE, "family", (), (ESTUARY_SOURCE,), estuary_classroom),
+    FRACTION_ITEM: ReferenceSpec(FRACTION_TITLE, Track.APPLIED_MATHEMATICS, "3", (FRACTION_TARGET,), (), fraction_classroom),
+    ENERGY_ITEM: ReferenceSpec(ENERGY_TITLE, Track.CREATION_SCIENCE, "family", (), (), energy_classroom),
+    CIRCUIT_ITEM: ReferenceSpec(CIRCUIT_TITLE, Track.CREATION_SCIENCE, "family", (), (), circuit_classroom),
+    EQUIVALENCE_ITEM: ReferenceSpec(EQUIVALENCE_TITLE, Track.APPLIED_MATHEMATICS, "family", (), (), equivalence_classroom),
+}
+
 
 router = APIRouter(prefix="/classroom", tags=["classroom"])
 logger = logging.getLogger(__name__)
@@ -213,6 +237,8 @@ INTERACTION_AUTHORING_FIELDS = {
     "matter_properties": ("sample",),
     "water_heating": (),
     "energy_ramp": (),
+    "dc_circuit": (),
+    "fraction_compare": (),
     "mass_balance": (),
     "air_volume": (),
 }
@@ -1255,18 +1281,14 @@ async def prepare_classroom(
     await enforce_rate_limit("classroom-build", student_id, limit=8)
     record = await student_experience_store.get(student_id, plan_key(plan_item_id))
     doc = document_from(record)
-    is_estuary = plan_item_id == ESTUARY_ITEM
-    is_fraction = plan_item_id == FRACTION_ITEM
-    is_energy = plan_item_id == ENERGY_ITEM
-    is_reference = is_estuary or is_fraction or is_energy
-    if is_reference:
+    reference = REFERENCE_CLASSROOMS.get(plan_item_id)
+    is_reference = reference is not None
+    if reference:
         if doc:
             return public_state(record)
         body = ClassroomRequest(
-            topic=ESTUARY_TITLE if is_estuary else ENERGY_TITLE if is_energy else FRACTION_TITLE,
-            track=Track.CREATION_SCIENCE if is_estuary or is_energy else Track.APPLIED_MATHEMATICS,
-            level="family" if is_estuary or is_energy else "3",
-            targets=[] if is_estuary or is_energy else [FRACTION_TARGET],
+            topic=reference.title, track=reference.track, level=reference.level,
+            targets=list(reference.targets),
         )
     if plan_item_id.startswith("library-") and body.action == "plan" and not doc:
         from app.services.curriculum_library import library_item_id, library_target
@@ -1346,9 +1368,7 @@ async def prepare_classroom(
         ) or {}
         shared = canonical_metadata.get("classroom")
         if shared or is_reference:
-            classroom = (
-                estuary_classroom() if is_estuary else fraction_classroom() if is_fraction else energy_classroom() if is_energy else Classroom.model_validate(shared)
-            )
+            classroom = reference.build() if reference else Classroom.model_validate(shared)
             doc = {
                 **classroom.model_dump(),
                 "phase": "ready",
@@ -1357,9 +1377,7 @@ async def prepare_classroom(
                 "request": body.model_dump(mode="json"),
                 "canonical_slug": slug,
                 "responses": {},
-                "source_context": [ESTUARY_SOURCE]
-                if is_estuary
-                else [] if is_fraction or is_energy else canonical_metadata.get("source_context", []),
+                "source_context": list(reference.sources) if reference else canonical_metadata.get("source_context", []),
                 "curriculum_targets": curriculum_targets,
             }
         else:

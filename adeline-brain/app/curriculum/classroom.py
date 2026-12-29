@@ -520,6 +520,11 @@ water_heating: 100 g pure water heated from ice at -20 C at 1 atm, energy contro
 energy_ramp: sled released from rest, mass 0.5–10 kg, height 0.5–5 m, descent 0–100%,
 thermal share 0–80% of released gravitational energy. Code-owned energy accounting and speed;
 thermal share is not a friction coefficient. No timing, forces, rolling, or collision model.
+dc_circuit: two ideal resistors (10–100 ohms each), ideal 1–12 V DC source,
+series/parallel arrangements, open/closed source switch; code-owned current, voltage,
+and power. Virtual model only, not a real wiring guide or equipment ratings.
+fraction_compare: two equal wholes, each divided into 1–12 equal parts; choose 0
+to denominator shaded. Exact equivalent fractions and comparison; not a general calculator.
 mass_balance: baking soda + 5%-by-mass vinegar, adjustable amounts and reaction
 progress, open or flexible gas collector, stoichiometric CO2 and full mass accounting.
 diagram: 2–10 linked nodes with short labels, detailed explanations and relationships;
@@ -613,7 +618,7 @@ while speaking. Use activity only when this scene has a simulation or sorting ta
 """
 
 SCENE_POLICY += """
-For interaction.kind water_heating, energy_ramp or mass_balance, use the fixed supported model
+For interaction.kind water_heating, energy_ramp, dc_circuit or mass_balance, use the fixed supported model
 and state its conditions and limitations; do not supply generated constants.
 A model illustrates its assumptions; never say running it proves a physical law.
 Water vapor is invisible; visible mist is condensed droplets. Wind is moving air;

@@ -18,6 +18,24 @@ export function energyRamp(inputs: ActivityInputs) {
   return { initial, potential: initial - released, kinetic, thermal, total: initial,
     speed: Math.sqrt(2 * kinetic / mass), remainingHeight: height * (1 - descent / 100) };
 }
+export function dcCircuit(inputs: ActivityInputs) {
+  const voltage = Number(inputs.voltage_v), a = Number(inputs.resistance_a), b = Number(inputs.resistance_b);
+  const series = inputs.topology === 'series', closed = inputs.switch_state === 'closed';
+  const load = series ? a + b : a * b / (a + b);
+  const sourceCurrent = closed ? voltage / load : 0;
+  const currentA = series ? sourceCurrent : closed ? voltage / a : 0;
+  const currentB = series ? sourceCurrent : closed ? voltage / b : 0;
+  return { load, sourceCurrent, currentA, currentB, voltageA: currentA * a, voltageB: currentB * b,
+    sourcePower: voltage * sourceCurrent, powerA: currentA ** 2 * a, powerB: currentB ** 2 * b };
+}
+function gcd(a: number, b: number): number { return b === 0 ? a : gcd(b, a % b); }
+export function fractionCompare(inputs: ActivityInputs) {
+  const na = Number(inputs.numerator_a), da = Number(inputs.denominator_a);
+  const nb = Number(inputs.numerator_b), db = Number(inputs.denominator_b);
+  const common = da * db / gcd(da, db);
+  const left = na * (common / da), right = nb * (common / db);
+  return { common, left, right, relation: left < right ? 'less' : left > right ? 'greater' : 'equal' } as const;
+}
 export function massBalance(inputs: ActivityInputs) {
   const soda = Number(inputs.soda_g), vinegar = Number(inputs.vinegar_g), progress = Number(inputs.progress);
   const gas = Math.min(soda / 84.0066, vinegar * 0.05 / 60.052) * 44.0095 * progress;
@@ -44,6 +62,8 @@ export const matterSamples = {
 export function initialInputs(scene: ClassroomScene): ActivityInputs {
   if (scene.simulation) return { x: scene.simulation.x.initial, y: scene.simulation.y.initial };
   switch (scene.interaction?.kind) {
+    case 'dc_circuit': return { voltage_v: 6, resistance_a: 30, resistance_b: 30, topology: 'series', switch_state: 'closed' };
+    case 'fraction_compare': return { numerator_a: 1, denominator_a: 2, numerator_b: 2, denominator_b: 4 };
     case 'energy_ramp': return { mass_kg: 2, height_m: 2, descent_pct: 0, thermal_pct: 0 };
     case 'water_heating': return { energy_kj: 0 };
     case 'mass_balance': return { soda_g: 5, vinegar_g: 50, progress: 0, system: 'open' };

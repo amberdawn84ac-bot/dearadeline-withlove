@@ -88,6 +88,8 @@ class Interaction(BaseModel):
     kind: Literal[
         "water_heating",
         "energy_ramp",
+        "dc_circuit",
+        "fraction_compare",
         "mass_balance",
         "diagram",
         "molecule_builder",
@@ -254,6 +256,42 @@ def energy_ramp(mass_kg, height_m, descent_pct, thermal_pct):
     }
 
 
+def dc_circuit(voltage_v, resistance_a, resistance_b, topology, switch_state):
+    """Two ideal resistors, ideal DC source and one switch in the source path."""
+    load = (resistance_a + resistance_b if topology == "series"
+            else resistance_a * resistance_b / (resistance_a + resistance_b))
+    current = voltage_v / load if switch_state == "closed" else 0.0
+    if topology == "series":
+        current_a = current_b = current
+    else:
+        current_a = voltage_v / resistance_a if switch_state == "closed" else 0.0
+        current_b = voltage_v / resistance_b if switch_state == "closed" else 0.0
+    return {
+        "load_ohms": load,
+        "source_current_a": current,
+        "resistor_a_current_a": current_a,
+        "resistor_b_current_a": current_b,
+        "resistor_a_voltage_v": current_a * resistance_a,
+        "resistor_b_voltage_v": current_b * resistance_b,
+        "source_power_w": voltage_v * current,
+        "resistor_a_power_w": current_a ** 2 * resistance_a,
+        "resistor_b_power_w": current_b ** 2 * resistance_b,
+    }
+
+
+def fraction_compare(numerator_a, denominator_a, numerator_b, denominator_b):
+    """Exact rational comparison, using cross products rather than rounded decimals."""
+    common = math.lcm(denominator_a, denominator_b)
+    left = numerator_a * (common // denominator_a)
+    right = numerator_b * (common // denominator_b)
+    return {
+        "common_denominator": common,
+        "equivalent_numerator_a": left,
+        "equivalent_numerator_b": right,
+        "relation": "less" if left < right else "greater" if left > right else "equal",
+    }
+
+
 def mass_balance(soda_g, vinegar_g, progress, system):
     # 5% acetic acid by mass; NaHCO3 + CH3COOH -> CH3COONa + H2O + CO2.
     gas = min(soda_g / 84.0066, vinegar_g * 0.05 / 60.052) * 44.0095 * progress
@@ -302,6 +340,28 @@ def evaluate_interaction(spec: Interaction, inputs: dict) -> dict:
             bounded(inputs, "descent_pct", 0, 100),
             bounded(inputs, "thermal_pct", 0, 80),
         )
+    if spec.kind == "dc_circuit":
+        if (set(inputs) != {"voltage_v", "resistance_a", "resistance_b", "topology", "switch_state"}
+                or inputs.get("topology") not in {"series", "parallel"}
+                or inputs.get("switch_state") not in {"open", "closed"}):
+            raise ValueError("Circuit needs voltage_v, resistance_a, resistance_b, series/parallel topology and open/closed switch_state")
+        return dc_circuit(
+            bounded(inputs, "voltage_v", 1, 12),
+            bounded(inputs, "resistance_a", 10, 100),
+            bounded(inputs, "resistance_b", 10, 100),
+            inputs["topology"], inputs["switch_state"],
+        )
+    if spec.kind == "fraction_compare":
+        if set(inputs) != {"numerator_a", "denominator_a", "numerator_b", "denominator_b"}:
+            raise ValueError("Fraction comparison needs the two numerators and denominators only")
+        values = []
+        for suffix in ("a", "b"):
+            d = bounded(inputs, f"denominator_{suffix}", 1, 12)
+            n = bounded(inputs, f"numerator_{suffix}", 0, d)
+            if n != int(n) or d != int(d):
+                raise ValueError("Partition counts must be whole numbers")
+            values.extend((int(n), int(d)))
+        return fraction_compare(*values)
     if spec.kind == "mass_balance":
         if set(inputs) != {"soda_g", "vinegar_g", "progress", "system"} or inputs.get(
             "system"

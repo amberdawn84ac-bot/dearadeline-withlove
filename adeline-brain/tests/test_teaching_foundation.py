@@ -21,8 +21,8 @@ def test_catalog_is_json_safe_and_returns_isolated_snapshots():
     assert len(first["fingerprint"]) == 20
     first["mechanisms"].clear()
     mechanisms = authoring_capabilities()["mechanisms"]
-    assert len(mechanisms) == 14
-    assert any(item["id"] == "energy_ramp" and item["scene_field"] == "interaction" for item in mechanisms)
+    assert len(mechanisms) == 16
+    assert {"energy_ramp", "dc_circuit", "fraction_compare"} <= {item["id"] for item in mechanisms if item["scene_field"] == "interaction"}
     assert "generated_html_or_javascript_execution" in first["not_available"]
     assert first["delivery"]["slide"].startswith("Responsive prose")
     assert "parent" in first["evidence"]["credit"]
