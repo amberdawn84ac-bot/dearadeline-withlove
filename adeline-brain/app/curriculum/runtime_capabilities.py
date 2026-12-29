@@ -12,7 +12,7 @@ from typing import get_args
 from app.curriculum.classroom import Scene, Simulation, Speech
 from app.curriculum.interactive_models import Interaction
 
-CAPABILITY_REVISION = "native-teaching-v4"
+CAPABILITY_REVISION = "native-teaching-v5"
 
 _MECHANISMS = {
     "proportional": ("simulation", "Two nonnegative inputs; output is x*y."),
@@ -32,6 +32,14 @@ _MECHANISMS = {
     "energy_ramp": (
         "interaction",
         "Sled released from rest; mass 0.5–10 kg, height 0.5–5 m, descent 0–100%, and 0–80% of released gravitational energy transferred to thermal energy. Shows potential, kinetic, thermal, total energy (J) and speed (m/s). Fixed g=9.8 m/s²; prescribed thermal share, not a friction coefficient or time simulation.",
+    ),
+    "dc_circuit": (
+        "interaction",
+        "Two ideal resistors, each 10–100 ohms; ideal 1–12 V DC source; series/parallel wiring and one source-path open/closed switch. Shows equivalent load resistance, source/branch currents, resistor voltage drops and power. Virtual model; no short circuit, real wiring, transients, batteries' internal resistance, or component ratings.",
+    ),
+    "fraction_compare": (
+        "interaction",
+        "Two equal-sized wholes, each partitioned into 1–12 equal parts with 0 to denominator shaded; learners adjust both fractions, compare strips and exact equivalent numerators using a common denominator. Only fractions between zero and one.",
     ),
     "mass_balance": (
         "interaction",

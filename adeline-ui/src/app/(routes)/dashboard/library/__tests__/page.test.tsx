@@ -31,6 +31,8 @@ describe('curriculum library',()=>{
   it('browses chapter and links saved and new lessons for the selected learner',async()=>{
     render(<CurriculumLibrary studentId="learner-one"/>);
     expect(screen.getByRole('link',{name:'Try the energy investigation'})).toHaveAttribute('href','/dashboard/lesson/reference-energy-ramp');
+    expect(screen.getByRole('link',{name:'Explore electric circuits'})).toHaveAttribute('href','/dashboard/lesson/reference-electric-circuit');
+    expect(screen.getByRole('link',{name:'Build equivalent fractions'})).toHaveAttribute('href','/dashboard/lesson/reference-fraction-equivalence');
     const subject=await screen.findByRole('button',{name:/Science & Creation/});
     expect(screen.queryByText('Energy transfer')).toBeNull();
     fireEvent.click(subject);

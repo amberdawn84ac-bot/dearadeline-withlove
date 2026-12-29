@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { airVolume, energyRamp, massBalance, waterHeating } from '../classroom-models';
+import { airVolume, dcCircuit, energyRamp, fractionCompare, massBalance, waterHeating } from '../classroom-models';
 
 describe('Classroom model invariants', () => {
   it('has ice warming, melting, liquid warming, boiling and vapor warming', () => {
@@ -49,5 +49,34 @@ describe('Energy ramp', () => {
       expect(m.kinetic).toBeCloseTo(mass_kg * m.speed ** 2 / 2);
     }
     expect(energyRamp({ mass_kg: 2, height_m: 2, descent_pct: 100, thermal_pct: 50 }).kinetic).toBeCloseTo(19.6);
+  });
+});
+
+
+describe('Native electricity and fraction models', () => {
+  it('preserves current relationships and power balance', () => {
+    for (const voltage_v of [1, 6, 12]) for (const resistance_a of [10, 30, 100]) for (const resistance_b of [10, 60, 100]) for (const topology of ['series', 'parallel']) for (const switch_state of ['open', 'closed']) {
+      const m = dcCircuit({ voltage_v, resistance_a, resistance_b, topology, switch_state });
+      expect(m.powerA + m.powerB).toBeCloseTo(m.sourcePower);
+      if (switch_state === 'open') expect(m.sourceCurrent + m.currentA + m.currentB).toBe(0);
+      else if (topology === 'series') {
+        expect(m.currentA).toBe(m.currentB);
+        expect(m.voltageA + m.voltageB).toBeCloseTo(voltage_v);
+      } else {
+        expect(m.currentA + m.currentB).toBeCloseTo(m.sourceCurrent);
+        expect(m.voltageA).toBeCloseTo(voltage_v);
+        expect(m.voltageB).toBeCloseTo(voltage_v);
+      }
+    }
+  });
+  it('compares every supported fraction pair using integer equivalents', () => {
+    for (let da = 1; da <= 12; da++) for (let na = 0; na <= da; na++)
+      for (let db = 1; db <= 12; db++) for (let nb = 0; nb <= db; nb++) {
+        const m = fractionCompare({ numerator_a: na, denominator_a: da, numerator_b: nb, denominator_b: db });
+        const difference = na * db - nb * da;
+        expect(m.relation).toBe(difference < 0 ? 'less' : difference > 0 ? 'greater' : 'equal');
+        expect(m.left * da).toBe(na * m.common);
+        expect(m.right * db).toBe(nb * m.common);
+      }
   });
 });

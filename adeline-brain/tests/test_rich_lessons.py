@@ -151,7 +151,7 @@ def test_matching_rejects_partial_work_and_hides_keys():
 def test_catalog_lists_the_new_mechanisms_without_promising_html():
     catalog = authoring_capabilities()
     ids = {item["id"] for item in catalog["mechanisms"]}
-    assert {"air_volume", "graph_compare", "sequence", "matching", "matter_properties", "energy_ramp"} <= ids
-    assert len(ids) == 14
+    assert {"air_volume", "graph_compare", "sequence", "matching", "matter_properties", "energy_ramp", "dc_circuit", "fraction_compare"} <= ids
+    assert len(ids) == 16
     assert "generated_html_or_javascript_execution" in catalog["not_available"]
     assert catalog["delivery"]["slide"].startswith("Responsive prose")

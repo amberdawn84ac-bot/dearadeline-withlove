@@ -15,6 +15,10 @@ from app.curriculum.classroom_quality import validate_teaching_scene
 from app.curriculum.energy_classroom import ENERGY_ITEM, ENERGY_TITLE, energy_classroom
 from app.curriculum.fraction_classroom import FRACTION_ITEM, FRACTION_TARGET, FRACTION_TITLE, fraction_classroom
 from app.curriculum.runtime_capabilities import authoring_capabilities
+from app.curriculum.reference_investigations import (
+    CIRCUIT_ITEM, CIRCUIT_TITLE, EQUIVALENCE_ITEM, EQUIVALENCE_TITLE,
+    circuit_classroom, equivalence_classroom,
+)
 from app.schemas.api_models import Track
 
 
@@ -186,3 +190,47 @@ async def test_reference_energy_opens_without_generation_for_each_learner():
         assert second["responses"] == {}
         skips.assert_not_called()
     assert "answer" not in public_classroom(energy_classroom())["scenes"][-1]["question"]
+
+
+@pytest.mark.parametrize("item,title,track,kind,factory", [
+    (CIRCUIT_ITEM, CIRCUIT_TITLE, "CREATION_SCIENCE", "dc_circuit", circuit_classroom),
+    (EQUIVALENCE_ITEM, EQUIVALENCE_TITLE, "APPLIED_MATHEMATICS", "fraction_compare", equivalence_classroom),
+])
+@pytest.mark.asyncio
+async def test_new_reference_labs_open_and_save_privately(item, title, track, kind, factory):
+    records = {}
+
+    async def get(student_id, item_id):
+        return records.get((student_id, item_id))
+
+    async def save(student_id, item_id, **data):
+        record = {"id": student_id, "title": data["title"], "metadata": deepcopy(data["metadata"])}
+        records[student_id, item_id] = record
+        return record
+
+    provider = AsyncMock()
+    with (
+        patch("app.services.rate_limit.enforce_rate_limit", AsyncMock()),
+        patch("app.services.learning_loop.known_skills", AsyncMock(return_value=[])),
+        patch.object(api, "get_db_conn", AsyncMock(return_value=AsyncMock())),
+        patch.object(api.student_experience_store, "get", side_effect=get),
+        patch.object(api.student_experience_store, "claim", AsyncMock(return_value=SimpleNamespace(claimed=True))),
+        patch.object(api.student_experience_store, "save_ready", side_effect=save),
+        patch.object(api, "generate_json", provider),
+    ):
+        request = api.ClassroomRequest(topic="Forged topic", track=Track.DISCIPLESHIP, targets=["fake"])
+        first = await api.prepare_classroom("one", item, request)
+        assert first["phase"] == "ready"
+        assert first["title"] == title
+        assert first["request"]["track"] == track
+        assert first["request"]["targets"] == []
+        assert first["classroom"]["scenes"][2]["interaction"]["kind"] == kind
+        key = first["classroom"]["scenes"][0]["id"]
+        records["one", api.plan_key(item)]["metadata"]["responses"][key] = {"text": "My own prediction."}
+        reopened = await api.get_classroom("one", item)
+        second = await api.prepare_classroom("two", item, request)
+        assert reopened["responses"][key]["text"] == "My own prediction."
+        assert second["responses"] == {}
+        provider.assert_not_called()
+    visible = public_classroom(factory())
+    assert "answer" not in visible["scenes"][-1]["question"]

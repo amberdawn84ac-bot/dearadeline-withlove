@@ -98,3 +98,51 @@ it('records and restores an energy ramp trial with the original prediction', asy
   expect(screen.getByLabelText('Released energy transferred to thermal')).toHaveValue('50');
   expect(screen.getByLabelText('Your observations')).toHaveValue('The two stores share the energy.');
 });
+
+
+it('explores circuit topology, records results, and restores the switch state', async () => {
+  const lab: ClassroomScene = { ...scene, interaction: { ...scene.interaction!, kind: 'dc_circuit' } };
+  const saved = { text: prediction, activity: { stage: 'prediction' as const, prediction, inputs: {}, trials: [] } };
+  const save = vi.fn().mockResolvedValue(undefined);
+  const { unmount } = render(<ActivityLab scene={lab} saved={saved} saving={false} onSave={save} onDirty={vi.fn()} />);
+  fireEvent.click(screen.getByLabelText('Parallel'));
+  fireEvent.click(screen.getByText('Record this result'));
+  expect(screen.getByRole('list', { name: 'Recorded trials' })).toHaveTextContent('source 400 mA, A 200 mA, B 200 mA');
+  fireEvent.click(screen.getByLabelText('Open switch'));
+  fireEvent.click(screen.getByText('Record this result'));
+  expect(screen.getByRole('list', { name: 'Recorded trials' })).toHaveTextContent('source 0 mA');
+  fireEvent.change(screen.getByLabelText('Your observations'), { target: { value: 'Open switch stops the current.' } });
+  fireEvent.click(screen.getByText('Save observations and results'));
+  const inputs = { voltage_v: 6, resistance_a: 30, resistance_b: 30, topology: 'parallel', switch_state: 'open' };
+  const activity = { stage: 'observation' as const, prediction, inputs, trials: [{ ...inputs, switch_state: 'closed' }, inputs] };
+  await waitFor(() => expect(save).toHaveBeenCalledWith('Open switch stops the current.', activity));
+  unmount();
+  render(<ActivityLab scene={lab} saved={{ text: 'Open switch stops the current.', activity }} saving={false} onSave={vi.fn()} onDirty={vi.fn()} />);
+  expect(screen.getByLabelText('Parallel')).toBeChecked();
+  expect(screen.getByLabelText('Open switch')).toBeChecked();
+  expect(screen.getByLabelText('Your observations')).toHaveValue('Open switch stops the current.');
+});
+
+it('adjusts fraction partitions atomically, compares exact amounts and restores trials', async () => {
+  const lab: ClassroomScene = { ...scene, interaction: { ...scene.interaction!, kind: 'fraction_compare' } };
+  const saved = { text: prediction, activity: { stage: 'prediction' as const, prediction, inputs: {}, trials: [] } };
+  const save = vi.fn().mockResolvedValue(undefined);
+  const { unmount } = render(<ActivityLab scene={lab} saved={saved} saving={false} onSave={save} onDirty={vi.fn()} />);
+  expect(screen.getByLabelText('Fraction A is equal to fraction B')).toHaveTextContent('1/2 = 2/4');
+  fireEvent.change(screen.getByLabelText('Shaded parts in B'), { target: { value: '4' } });
+  fireEvent.change(screen.getByLabelText('Equal parts in B'), { target: { value: '3' } });
+  expect(screen.getByLabelText('Shaded parts in B')).toHaveValue('3');
+  expect(screen.getByLabelText('Fraction A is less than fraction B')).toHaveTextContent('1/2 < 3/3');
+  fireEvent.click(screen.getByText('Record this result'));
+  expect(screen.getByRole('list', { name: 'Recorded trials' })).toHaveTextContent('equivalent numerators 3 and 6 over 6');
+  fireEvent.change(screen.getByLabelText('Your observations'), { target: { value: 'B is now a whole.' } });
+  fireEvent.click(screen.getByText('Save observations and results'));
+  const inputs = { numerator_a: 1, denominator_a: 2, numerator_b: 3, denominator_b: 3 };
+  const activity = { stage: 'observation' as const, prediction, inputs, trials: [inputs] };
+  await waitFor(() => expect(save).toHaveBeenCalledWith('B is now a whole.', activity));
+  unmount();
+  render(<ActivityLab scene={lab} saved={{ text: 'B is now a whole.', activity }} saving={false} onSave={vi.fn()} onDirty={vi.fn()} />);
+  expect(screen.getByLabelText('Equal parts in B')).toHaveValue('3');
+  expect(screen.getByLabelText('Shaded parts in B')).toHaveValue('3');
+  expect(screen.getByLabelText('Your observations')).toHaveValue('B is now a whole.');
+});

@@ -306,3 +306,79 @@ def test_energy_ramp_server_recomputes_trials_and_rejects_forgery():
     assert result["results"][0]["output"]["thermal_j"] == pytest.approx(19.6)
     with pytest.raises(ValueError):
         evaluate_interaction(spec("energy_ramp"), {**expected, "total_j": 100})
+
+
+def test_dc_circuit_conserves_current_and_power():
+    circuit = spec("dc_circuit")
+    for voltage in (1, 6, 12):
+        for a in (10, 30, 100):
+            for b in (10, 60, 100):
+                for topology in ("series", "parallel"):
+                    for switch in ("open", "closed"):
+                        inputs = {"voltage_v": voltage, "resistance_a": a, "resistance_b": b,
+                                  "topology": topology, "switch_state": switch}
+                        r = evaluate_interaction(circuit, inputs)
+                        assert r["source_power_w"] == pytest.approx(r["resistor_a_power_w"] + r["resistor_b_power_w"])
+                        if switch == "open":
+                            assert r["source_current_a"] == r["resistor_a_current_a"] == r["resistor_b_current_a"] == 0
+                        elif topology == "series":
+                            assert r["load_ohms"] == a + b
+                            assert r["source_current_a"] == r["resistor_a_current_a"] == r["resistor_b_current_a"]
+                            assert r["resistor_a_voltage_v"] + r["resistor_b_voltage_v"] == pytest.approx(voltage)
+                        else:
+                            assert r["load_ohms"] == pytest.approx(1 / (1 / a + 1 / b))
+                            assert r["source_current_a"] == pytest.approx(r["resistor_a_current_a"] + r["resistor_b_current_a"])
+                            assert r["resistor_a_voltage_v"] == pytest.approx(voltage)
+                            assert r["resistor_b_voltage_v"] == pytest.approx(voltage)
+
+
+@pytest.mark.parametrize("key,bad", [
+    ("voltage_v", 0), ("voltage_v", float("inf")), ("resistance_a", 0),
+    ("resistance_b", True), ("resistance_b", "30"), ("topology", "short"), ("switch_state", "maybe"),
+])
+def test_dc_circuit_rejects_bad_settings(key, bad):
+    inputs = {"voltage_v": 6, "resistance_a": 30, "resistance_b": 30,
+              "topology": "series", "switch_state": "closed", key: bad}
+    with pytest.raises(ValueError):
+        evaluate_interaction(spec("dc_circuit"), inputs)
+
+
+def test_fraction_compare_exact_for_every_supported_pair():
+    from fractions import Fraction
+
+    fractions = [(n, d) for d in range(1, 13) for n in range(d + 1)]
+    mechanism = spec("fraction_compare")
+    for na, da in fractions:
+        for nb, db in fractions:
+            r = evaluate_interaction(mechanism, {"numerator_a": na, "denominator_a": da,
+                                                 "numerator_b": nb, "denominator_b": db})
+            a, b = Fraction(na, da), Fraction(nb, db)
+            assert r["relation"] == ("less" if a < b else "greater" if a > b else "equal")
+            assert Fraction(r["equivalent_numerator_a"], r["common_denominator"]) == a
+            assert Fraction(r["equivalent_numerator_b"], r["common_denominator"]) == b
+
+
+@pytest.mark.parametrize("key,bad", [
+    ("denominator_a", 0), ("denominator_b", 13), ("numerator_a", 3),
+    ("numerator_b", 1.5), ("numerator_a", True), ("denominator_a", float("nan")),
+])
+def test_fraction_compare_rejects_invalid_partitions(key, bad):
+    inputs = {"numerator_a": 1, "denominator_a": 2, "numerator_b": 2, "denominator_b": 4, key: bad}
+    with pytest.raises(ValueError):
+        evaluate_interaction(spec("fraction_compare"), inputs)
+
+
+@pytest.mark.parametrize("kind,inputs,result_field,expected", [
+    ("dc_circuit", {"voltage_v": 6, "resistance_a": 30, "resistance_b": 30,
+                    "topology": "parallel", "switch_state": "closed"}, "source_current_a", 0.4),
+    ("fraction_compare", {"numerator_a": 2, "denominator_a": 3, "numerator_b": 4,
+                          "denominator_b": 6}, "common_denominator", 6),
+])
+def test_new_mechanisms_recompute_and_reject_forged_trial_results(kind, inputs, result_field, expected):
+    prediction = "I will compare the two settings."
+    work = ActivityWork(stage="observation", prediction=prediction, inputs=inputs, trials=[inputs])
+    result = checked_work(model_scene(kind), work, {"stage": "prediction", "prediction": prediction})
+    assert result["output"][result_field] == pytest.approx(expected)
+    assert result["results"][0]["output"][result_field] == pytest.approx(expected)
+    with pytest.raises(ValueError):
+        evaluate_interaction(spec(kind), {**inputs, result_field: 999})

@@ -1,8 +1,9 @@
 'use client';
 
 import { useState } from 'react';
+import { CircuitView, FractionCompareView } from './InvestigationModels';
 import type { ActivityInputs, ActivityWork, ClassroomDraftValue, ClassroomScene, SavedActivity } from '@/lib/classroom-client';
-import { initialInputs, airVolume, energyRamp, massBalance, matterMenu, matterSamples, moleculeTargets, waterHeating } from '@/lib/classroom-models';
+import { initialInputs, airVolume, dcCircuit, energyRamp, fractionCompare, massBalance, matterMenu, matterSamples, moleculeTargets, waterHeating } from '@/lib/classroom-models';
 
 const button = 'min-h-11 rounded-xl border border-[#bba978] px-4 py-2 disabled:opacity-50';
 const primary = 'min-h-11 rounded-xl bg-[#183d32] px-5 py-3 text-white disabled:opacity-50';
@@ -203,6 +204,14 @@ function NumericView({ scene, inputs, change }: { scene: ClassroomScene; inputs:
 
 function describeTrial(scene: ClassroomScene, trial: ActivityInputs) {
   if (scene.interaction?.kind === 'water_heating') { const m = waterHeating(Number(trial.energy_kj)); return `${number(Number(trial.energy_kj))} kJ → ${number(m.temperature)}°C; ice ${number(m.solid * 100)}%, liquid ${number(m.liquid * 100)}%, vapor ${number(m.gas * 100)}%`; }
+  if (scene.interaction?.kind === 'dc_circuit') {
+    const m = dcCircuit(trial), show = (v: number) => v.toLocaleString(undefined, { maximumFractionDigits: 3 });
+    return `${trial.topology}, switch ${trial.switch_state}; ${trial.voltage_v} V, A ${trial.resistance_a} Ω, B ${trial.resistance_b} Ω → load ${show(m.load)} Ω; source ${show(m.sourceCurrent * 1000)} mA, A ${show(m.currentA * 1000)} mA, B ${show(m.currentB * 1000)} mA; drops ${show(m.voltageA)} V and ${show(m.voltageB)} V; source power ${show(m.sourcePower)} W`;
+  }
+  if (scene.interaction?.kind === 'fraction_compare') {
+    const m = fractionCompare(trial);
+    return `${trial.numerator_a}/${trial.denominator_a} ${m.relation === 'less' ? '<' : m.relation === 'greater' ? '>' : '='} ${trial.numerator_b}/${trial.denominator_b}; equivalent numerators ${m.left} and ${m.right} over ${m.common}`;
+  }
   if (scene.interaction?.kind === 'energy_ramp') {
     const m = energyRamp(trial);
     return `${trial.mass_kg} kg, ${trial.height_m} m, ${trial.descent_pct}% descended, ${trial.thermal_pct}% thermal share → potential ${number(m.potential)} J; kinetic ${number(m.kinetic)} J; thermal ${number(m.thermal)} J; total ${number(m.total)} J; speed ${number(m.speed)} m/s`;
@@ -232,10 +241,11 @@ export default function ActivityLab({ scene, saved, saving, onSave, onDirty, dra
     onDirty(true);
     onDraft?.(nextText, { stage: 'observation', prediction, inputs: nextInputs, trials: nextTrials });
   }
-  function change(key: string, value: number | string) {
-    const next = { ...inputs, [key]: value };
+  function changeInputs(patch: ActivityInputs) {
+    const next = { ...inputs, ...patch };
     setInputs(next); observationDraft(next);
   }
+  function change(key: string, value: number | string) { changeInputs({ [key]: value }); }
   async function submit(stage: ActivityWork['stage']) {
     setError('');
     try {
@@ -252,6 +262,8 @@ export default function ActivityLab({ scene, saved, saving, onSave, onDirty, dra
       <fieldset disabled={saving} className="min-w-0 space-y-4">
         {scene.simulation && <NumericView scene={scene} inputs={inputs} change={change} />}
         {scene.interaction?.kind === 'water_heating' && <WaterView energy={Number(inputs.energy_kj)} change={v => change('energy_kj', v)} />}
+        {scene.interaction?.kind === 'dc_circuit' && <CircuitView inputs={inputs} change={changeInputs} />}
+        {scene.interaction?.kind === 'fraction_compare' && <FractionCompareView inputs={inputs} change={changeInputs} />}
         {scene.interaction?.kind === 'energy_ramp' && <EnergyRampView inputs={inputs} change={change} />}
         {scene.interaction?.kind === 'mass_balance' && <MassView inputs={inputs} change={change} />}
         {scene.interaction?.kind === 'diagram' && <DiagramView scene={scene} inputs={inputs} change={change} narratedNode={narratedNode} />}

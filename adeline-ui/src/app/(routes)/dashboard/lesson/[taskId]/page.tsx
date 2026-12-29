@@ -7,7 +7,8 @@ import { useEffect, useState } from 'react';
 import ClassroomPlayer from '@/components/classroom/ClassroomPlayer';
 import LearnerPreferences from '@/components/classroom/LearnerPreferences';
 import { getSavedTodayPlan, getLearningPlan } from '@/lib/brain-client';
-import { ClassroomRequestError, ESTUARY_ITEM, ESTUARY_TITLE, FRACTION_ITEM, FRACTION_TITLE, ENERGY_ITEM, ENERGY_TITLE, getClassroom, prepareClassroom, TRACKS, ClassroomRequest, ClassroomState, ClassroomTrack } from '@/lib/classroom-client';
+import { ClassroomRequestError, getClassroom, prepareClassroom, TRACKS, ClassroomRequest, ClassroomState, ClassroomTrack } from '@/lib/classroom-client';
+import { REFERENCE_LESSONS } from '@/lib/reference-lessons';
 import { useStudent } from '@/lib/useStudent';
 import { resolveLibraryTarget } from '@/lib/curriculum-client';
 import { selectPlannedTask } from './select-planned-task';
@@ -31,10 +32,8 @@ function StudentExperience({ student, itemId }: { student: NonNullable<ReturnTyp
   const retryTime = Math.max(retryAt, (state?.retry_at ?? 0) * 1000);
   const [clock, setClock] = useState(() => Date.now());
   const waitingToRetry = retryTime > clock;
-  const isEstuary = itemId === ESTUARY_ITEM;
-  const isFraction = itemId === FRACTION_ITEM;
-  const isEnergy = itemId === ENERGY_ITEM;
-  const isReference = isEstuary || isFraction || isEnergy;
+  const reference = Object.prototype.hasOwnProperty.call(REFERENCE_LESSONS, itemId) ? REFERENCE_LESSONS[itemId] : undefined;
+  const isReference = !!reference;
   const isLibrary = itemId.startsWith('library-');
   useEffect(() => {
     if (!waitingToRetry) return;
@@ -50,8 +49,8 @@ function StudentExperience({ student, itemId }: { student: NonNullable<ReturnTyp
         const saved = await getClassroom(student.id, itemId);
         if (!active) return;
         if (saved) { setState(saved); if (saved.request) setRequest(saved.request); return; }
-        if (isReference) {
-          setRequest({ topic: isEstuary ? ESTUARY_TITLE : isEnergy ? ENERGY_TITLE : FRACTION_TITLE, track: isEstuary || isEnergy ? 'CREATION_SCIENCE' : 'APPLIED_MATHEMATICS', level: isEstuary || isEnergy ? 'family' : '3', targets: [], materials: '', action: 'plan' });
+        if (reference) {
+          setRequest({ topic: reference.title, track: reference.track, level: reference.level, targets: [], materials: '', action: 'plan' });
           return;
         }
         if (isLibrary) {
@@ -80,7 +79,7 @@ function StudentExperience({ student, itemId }: { student: NonNullable<ReturnTyp
       finally { if (active) setOpening(false); }
     })();
     return () => { active = false; };
-  }, [student?.id, student?.gradeLevel, itemId, isEstuary, isEnergy, isReference, isLibrary]);
+  }, [student?.id, student?.gradeLevel, itemId, reference, isLibrary]);
   useEffect(() => {
     if (state?.phase !== 'building' || !student?.id) return;
     let active = true;
@@ -124,16 +123,16 @@ function StudentExperience({ student, itemId }: { student: NonNullable<ReturnTyp
     <Link className="ml-5 inline-block min-h-11 underline" href="/dashboard">Today</Link>
   </section>;
   return <div className="min-w-0 max-w-full [overflow-wrap:anywhere] pb-12 text-[#183d32]">
-    <Link href={isLibrary || isFraction || isEnergy ? '/dashboard/library' : '/dashboard'} className="mb-6 inline-block font-semibold">{isLibrary || isFraction || isEnergy ? '← Curriculum Library' : '← Today'}</Link>
+    <Link href={isLibrary || reference?.library ? '/dashboard/library' : '/dashboard'} className="mb-6 inline-block font-semibold">{isLibrary || reference?.library ? '← Curriculum Library' : '← Today'}</Link>
     {resume&&/^[a-zA-Z0-9_-]+$/.test(resume)&&<Link className="ml-5 underline" href={'/dashboard/lesson/'+encodeURIComponent(resume)}>Return to original lesson</Link>}
     {back && /^new-[a-zA-Z0-9-]+$/.test(back)&&<Link className="ml-5 underline" href={'/dashboard/lesson/'+back}>Back to unit</Link>}
     {error && <p role="alert" className="mb-5 rounded-xl bg-red-50 p-4 text-red-800">{error}</p>}
     {waitingToRetry && <p role="status" className="mb-5">You can try again after {new Date(retryTime).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.</p>}
     {state?.phase === 'ready' && state.classroom ? <ClassroomPlayer key={`${student.id}:${itemId}`} state={state} studentId={student.id} itemId={itemId} grade={student.gradeLevel ?? '8'} /> : <section className="mx-auto max-w-3xl rounded-3xl border border-[#d9cfbc] bg-[#fffdf7] min-w-0 w-full p-4 sm:p-7 md:p-10">
-      <p className="text-xs uppercase tracking-[.2em]">Dear Adeline</p><h1 className="mt-3 text-4xl">{isEstuary ? ESTUARY_TITLE : isEnergy ? ENERGY_TITLE : isFraction ? FRACTION_TITLE : isLibrary ? request.topic || 'Curriculum lesson' : 'What do you want to explore or learn about?'}</h1>
-      {!state && isReference && <div className="mt-7 space-y-4">
-        <p>{isEstuary ? 'Investigate why water can settle into layers, then use what you find to plan an estuary field measurement.' : isEnergy ? 'Investigate a sled’s potential, kinetic and thermal energy using a working model. This ready-to-open family lab does not require AI generation.' : 'Explore equal parts using shaded fraction areas and a number line. This ready-to-open lesson does not require AI generation.'}</p>
-        <button disabled={busy || waitingToRetry} onClick={() => void act('plan')} className="min-h-12 rounded-xl bg-[#183d32] px-5 py-3 font-semibold text-white disabled:opacity-50">{busy ? 'Opening…' : isEstuary || isEnergy ? 'Open the family lab' : 'Open the visual lesson'}</button>
+      <p className="text-xs uppercase tracking-[.2em]">Dear Adeline</p><h1 className="mt-3 text-4xl">{reference?.title ?? (isLibrary ? request.topic || 'Curriculum lesson' : 'What do you want to explore or learn about?')}</h1>
+      {!state && reference && <div className="mt-7 space-y-4">
+        <p>{reference.description}</p>
+        <button disabled={busy || waitingToRetry} onClick={() => void act('plan')} className="min-h-12 rounded-xl bg-[#183d32] px-5 py-3 font-semibold text-white disabled:opacity-50">{busy ? 'Opening…' : reference.family ? 'Open the family lab' : 'Open the visual lesson'}</button>
       </div>}
       {!state && isLibrary && !request.targets.length && <p role="alert">Return to the Curriculum Library to choose an available topic.</p>}
       {!state && !isReference && (!isLibrary || request.targets.length > 0) && <form onSubmit={e => { e.preventDefault(); if(custom)void mapUnit();else void act('plan'); }} className="mt-7 grid grid-cols-[minmax(0,1fr)] [&_input]:min-w-0 [&_select]:min-w-0 [&_textarea]:min-w-0 gap-5">
