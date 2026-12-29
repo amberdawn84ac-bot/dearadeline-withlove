@@ -1,0 +1,44 @@
+# Engineering quality remediation
+Baseline: main e7bbd0553eca8812d95809d3214faffb6f6c2f55 (Release 5).
+Do not confuse a passing PR, successful deployment, deterministic service-backed test,
+and observed real learning. The capability contract remains the release truth boundary.
+
+## Priority and acceptance
+| Priority | Work | Acceptance |
+|---|---|---|
+| P0 | Recover ignored authentic identity-to-record tests (projects, reviews, bookshelf, conversation) | Real signed test identities; negative access cases; PostgreSQL persistence; no implicit mastery or credit; no external API calls. |
+| P0 | Fix legacy review route | Correct SM-2 argument names, native UTC timestamps, validated track/rating, student-only writes; parent can read owned cards; DB errors are not reported as an empty queue. |
+| P0 | Project submission identity | Durable student role, match route/body and token/body; portfolio survives repeat call without awarding credit. |
+| P1 | Restore remaining source and retrieval tests | Actual parser, source-type, duplicate-detection and Witness rules; network failures mocked at the provider boundary; no blanket ignores. |
+| P1 | Improve CI honesty | Inventory intentional live/slow skips separately, make restored tests blocking. Add production build checks and browser acceptance with isolated fixtures where credentials/dependencies allow. |
+| P1 | Capability contract reconciliation | Link each tested journey to concrete test paths; retain partial/unverified labels for missing pieces and live validation. |
+| P2 | Separate oversized API/data/logic modules | First move static project catalog without changing entries. Extract independently tested concerns from learning plan, classrooms and renderer in incremental PRs; no wholesale rewrite. |
+| P2 | Static analysis | Stable correctness gates first; add TS lint via compatible package/lockfile and baseline before expanding Ruff style. Expand rules only when fixes are reviewed and full checks pass. |
+| P2 | Provider, storage and recovery observability | Exercise real adapters in sandbox; enforce fail-closed authorization, provenance and credit invariants; report dependency availability separately from empty data. |
+| P3 | Learning quality | Run opt-in live track authoring and consented independent student transfer and delayed review. No claim of validated gold-standard teaching until evidence exists. |
+
+## Baseline caveats
+- Release 5 had 1069 passing backend tests, 21 skips (10 opt-in live authoring) and
+  one explicitly deselected ZPD case. Whole ignored files were not counted.
+- The CI database is real and migrated; global `conftest.py` replaces pgvector and
+  Redis clients for ordinary tests. The family journey tests deliberately rebind
+  selected modules to a disposable real Redis. This is not proof every adapter is
+  integrated.
+- Some Aug 2026 notes are stale: the Hippocampus client still uses SQLAlchemy;
+  its dedup key is the source URL plus chunk, not source URL plus track.
+- The legacy SM-2 card endpoint is distinct from the newer evidence-owned classroom
+  review queue. Rating a card should never independently convey mastery or credit.
+- The old product audit is historical; findings must be rechecked rather than
+  repeated as current bugs.
+
+## Remaining exclusions at first remediation PR
+- test_hippocampus_source_type.py and test_pgvector_duplicate_detection.py:
+  replace source-string and global-module mocking with live disposable DB behavior.
+- test_justice_parser.py: repair short section/metadata preservation and page markers.
+- test_search_witnesses_deep_web.py and test_witness_declassified_integration.py:
+  update provider seams, track-aware thresholds and provenance tests; avoid vacuous assertions.
+- tests/services/test_sefaria.py: isolate HTTP, verify actual version/fallback and
+  preservation of all verses and plain text (not just first verse).
+
+All restorations must pass the entire existing suite, not just selective local tests.
+Production signed-in walkthrough and paid AI validation are still separate release gates.

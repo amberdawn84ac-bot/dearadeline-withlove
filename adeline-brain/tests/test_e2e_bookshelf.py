@@ -13,6 +13,7 @@ from httpx import AsyncClient, ASGITransport
 from fastapi import FastAPI
 
 from app.api.bookshelf import router as bookshelf_router
+from tests.fixtures_quality_accounts import headers_for
 
 
 # ── Fixtures ──────────────────────────────────────────────────────────────────
@@ -38,8 +39,11 @@ def app():
 @pytest_asyncio.fixture
 async def client(app):
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as c:
-        yield c
+    role_conn = AsyncMock()
+    role_conn.fetchval.return_value = "STUDENT"
+    with patch("app.config.get_db_conn", new_callable=AsyncMock, return_value=role_conn):
+        async with AsyncClient(transport=transport, base_url="http://test", headers=headers_for("bookshelf-test")) as c:
+            yield c
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -51,7 +55,7 @@ SAMPLE_BOOK_ROW = {
     "sourceLibrary": "Standard Ebooks",
     "isDownloaded": True,
     "format": "epub",
-    "coverUrl": "https://example.com/cover.jpg",
+    "coverImageUrl": "https://example.com/cover.jpg",
     "track": "ENGLISH_LITERATURE",
     "lexile_level": 1100,
     "grade_band": "9-12",
@@ -129,7 +133,8 @@ async def test_get_book_404(client):
 async def test_add_book_success(client):
     """POST /bookshelf/add creates book record and returns 'fetching' status."""
     mock_conn = _make_mock_conn()
-    with patch("app.api.bookshelf._get_conn", new_callable=AsyncMock, return_value=mock_conn):
+    with patch("app.api.bookshelf._get_conn", new_callable=AsyncMock, return_value=mock_conn), \
+         patch("app.api.bookshelf._run_waterfall", new_callable=AsyncMock) as waterfall:
         resp = await client.post("/bookshelf/add", json={
             "title": "Moby Dick",
             "author": "Herman Melville",
@@ -141,7 +146,8 @@ async def test_add_book_success(client):
     assert data["status"] == "fetching"
     assert data["id"]
     # Verify INSERT was called
-    mock_conn.execute.assert_called_once()
+    mock_conn.execute.assert_awaited_once()
+    waterfall.assert_awaited_once_with(data["id"], "Moby Dick", "Herman Melville")
 
 
 @pytest.mark.asyncio
@@ -254,11 +260,12 @@ async def test_waterfall_falls_through_to_gutendex():
 
 @pytest.mark.asyncio
 async def test_waterfall_both_fail_returns_none():
-    """When both sources fail, waterfall returns None."""
+    """When all three sources fail, waterfall returns None."""
     from app.services.book_fetch import fetch_book_with_waterfall
 
     with patch("app.services.book_fetch.fetch_from_standard_ebooks", new_callable=AsyncMock, return_value=None), \
-         patch("app.services.book_fetch.fetch_from_gutendex", new_callable=AsyncMock, return_value=None):
+         patch("app.services.book_fetch.fetch_from_gutendex", new_callable=AsyncMock, return_value=None), \
+         patch("app.services.book_fetch.fetch_from_internet_archive", new_callable=AsyncMock, return_value=None):
         result = await fetch_book_with_waterfall("book-3", "Unknown Book", "Unknown Author")
     assert result is None
 
@@ -394,3 +401,12 @@ async def test_run_waterfall_handles_not_found():
 
     # DB should NOT have been updated (no execute call for UPDATE)
     mock_conn.execute.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_add_book_rejects_unauthenticated_request(app):
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        with patch("app.api.bookshelf._get_conn", new_callable=AsyncMock) as db:
+            response = await c.post("/bookshelf/add", json={"title": "Moby Dick", "author": "Herman Melville"})
+        assert response.status_code == 401
+        db.assert_not_awaited()

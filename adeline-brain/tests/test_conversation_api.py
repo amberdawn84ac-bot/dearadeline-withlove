@@ -1,5 +1,9 @@
 import json
+import time
+
+import jwt
 import pytest
+from app import config
 
 
 def _parse_sse(raw: bytes) -> list[dict]:
@@ -39,7 +43,7 @@ def test_conversation_stream_rejects_missing_message():
     resp = client.post(
         "/conversation/stream",
         json={"student_id": "s1", "grade_level": "8", "conversation_history": []},
-        headers={"Authorization": "Bearer fake"},
+        headers={"Authorization": f"Bearer {jwt.encode({'sub': 's1', 'aud': 'authenticated', 'exp': time.time() + 300}, config.STUDENT_JWT_SECRET, algorithm='HS256')}"},
     )
     assert resp.status_code == 422
 
