@@ -69,7 +69,7 @@ export type InstructionalContext = {
   unresolved_targets: string[]; additional_foundations: number; graph_incomplete: boolean;
 };
 export type ReadinessItem = { id: string; title: string; status: 'unknown' | 'developing' | 'demonstrated' | 'secure'; action: 'diagnose_then_teach' | 'reinforce' | 'reteach' | 'retrieve' | 'transfer' };
-export type ClassroomState = { instructional_context?: InstructionalContext; id?: string; request?: ClassroomRequest; phase: 'planned' | 'building' | 'ready' | 'failed'; position?: ClassroomPosition; drafts_available?: boolean; title: string; built_scenes?: number; error?: string; retry_at?: number | null; plan?: Blueprint; classroom?: { blueprint: Blueprint; scenes: ClassroomScene[] }; responses?: Record<string, { text: string; feedback: Feedback; activity?: SavedActivity }>; dialogue?: Record<string, ClassroomTurn[]> };
+export type ClassroomState = { instructional_context?: InstructionalContext; unbound_curriculum_targets?: {id:string;title:string}[]; id?: string; request?: ClassroomRequest; phase: 'planned' | 'building' | 'ready' | 'failed'; position?: ClassroomPosition; drafts_available?: boolean; title: string; built_scenes?: number; error?: string; retry_at?: number | null; plan?: Blueprint; classroom?: { blueprint: Blueprint; scenes: ClassroomScene[] }; responses?: Record<string, { text: string; feedback: Feedback; activity?: SavedActivity }>; dialogue?: Record<string, ClassroomTurn[]> };
 
 export class ClassroomRequestError extends Error {
   constructor(message: string, readonly retryAt?: number, readonly status?: number) {

@@ -548,7 +548,9 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
         if schema is classrooms.Blueprint:
             assert [t["id"] for t in context["curriculum_targets"]] == [skill]
             authored.append("plan")
-            return classrooms.validate_draft(schema, json.dumps(valid_plan()), context)
+            plan = valid_plan()
+            next(b for b in plan["scenes"] if b["id"] == scene.id)["review_targets"] = [skill]
+            return classrooms.validate_draft(schema, json.dumps(plan), context)
         if schema is classrooms.Scene:
             brief = context["requested_scene"]
             draft = next(s for s in reference.scenes if s.id == brief["id"])
@@ -677,9 +679,11 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
                 assert opened["built_scenes"] == len(planned_ids)
                 assert authored[0] == "plan" and set(authored[1:]) == set(planned_ids)
                 assert 1 <= len(quality) <= 3
+                bound_scene_ids = {s["id"] for s in planned["plan"]["scenes"]
+                                   if skill in s.get("review_targets", []) and s["purpose"] in ("independent_check","apply")}
                 eligible = [
                     s for s in opened["classroom"]["scenes"]
-                    if s.get("portfolio_title") and s["type"] == "pbl"
+                    if s["id"] in bound_scene_ids and s.get("portfolio_title") and s["type"] == "pbl"
                     and not s.get("question") and not s.get("sorting")
                 ]
                 assert eligible, "Live classroom must provide independent portfolio application"

@@ -30,6 +30,7 @@ from app.curriculum.classroom import (
     CLASSROOM_AUTHORING_REVISION,
     RUBRIC_CONTRACT_REVISION,
     VISUAL_CONTRACT_REVISION,
+    TARGET_BINDING_REVISION,
     CLASSROOM_VERSION,
     PLAN_POLICY,
     SCENE_POLICY,
@@ -40,7 +41,7 @@ from app.curriculum.classroom import (
 )
 from app.curriculum.classroom_quality import (
     validate_teaching_plan,
-    validate_teaching_scene, portfolio_requested,
+    validate_teaching_scene, portfolio_requested, validate_review_target_bindings, independently_bound_ids,
 )
 from app.curriculum.classroom_review import (
     QualityReview, checked_review_ids, review_and_repair,
@@ -208,6 +209,8 @@ def validate_draft(schema, content, context):
                 require_visual_plan=context.get("visual_contract") == VISUAL_CONTRACT_REVISION,
                 track=context["track"],
             )
+    if schema is Blueprint and context.get("skill_binding_contract") == TARGET_BINDING_REVISION:
+        validate_review_target_bindings(draft, context.get("curriculum_targets", []))
     if schema is QualityReview:
         checked_review_ids(
             draft, {c["id"] for c in context["class_quality_rubric"]["criteria"]},
@@ -323,6 +326,7 @@ def classroom_slug(request, learner_id=None, readiness=None):
                 RUBRIC_CONTRACT_REVISION,
                 READINESS_REVISION,
                 readiness,
+                TARGET_BINDING_REVISION,
                 authoring_capabilities()["fingerprint"],
                 request.topic.strip().lower(),
                 request.track.value,
@@ -385,6 +389,12 @@ def public_state(record):
     if doc.get("instructional_context"):
         result["instructional_context"] = doc["instructional_context"]
     blueprint = Blueprint.model_validate(doc["blueprint"])
+    if doc.get("skill_binding_contract") == TARGET_BINDING_REVISION:
+        bound = independently_bound_ids(blueprint)
+        result["unbound_curriculum_targets"] = [
+            {"id": t["id"], "title": t["title"]} for t in doc.get("curriculum_targets", [])
+            if t["id"] not in bound
+        ]
     if doc["phase"] == "ready":
         result["drafts_available"] = True
         result["classroom"] = public_classroom(
@@ -465,6 +475,14 @@ def authoring_contract(schema, context):
         and context.get("authoring_revision") == CLASSROOM_AUTHORING_REVISION
     ):
         brief = contract["$defs"]["SceneBrief"]
+        binding = context.get("skill_binding_contract") == TARGET_BINDING_REVISION
+        skill_ids = [target["id"] for target in context.get("curriculum_targets", [])]
+        if binding:
+            brief["properties"]["review_targets"] = {
+                "type": "array", "items": {"type": "string", **({"enum": skill_ids} if skill_ids else {})},
+                "maxItems": min(4,len(skill_ids)),
+                "description": "Exact supplied curriculum IDs assessed by this scene's planned evidence. Independent_check/apply must use pbl to bind IDs; quiz or slide must leave this empty.",
+            }
         brief["properties"]["evidence"] = {
             "type": "string", "minLength": 1, "maxLength": 600,
             "description": "Concrete learner output for THIS scene, including introductions, explanations and reflections; never null or just participation.",
@@ -497,6 +515,10 @@ def authoring_contract(schema, context):
             variant["properties"]["type"] = {"type": "string", "enum": types}
             variant["properties"]["purpose"] = {"type": "string", "enum": list(purposes)}
             variant["properties"]["mechanism"] = mechanism
+            if binding:
+                targets = variant["properties"]["review_targets"]
+                if not set(purposes).intersection({"independent_attempt","practice","independent_check","apply"}):
+                    targets["maxItems"] = 0
             if "pbl" not in types or not set(purposes).intersection({"independent_check", "apply"}):
                 variant["properties"]["portfolio_title"] = {"type": "null"}
             definitions[name] = variant
@@ -509,9 +531,9 @@ def authoring_contract(schema, context):
         for name, multiple, purposes in AUTHORING_SCENE_GROUPS:
             prefix = "".join(part.title() for part in name.split("_"))
             independent = name in {"initial_attempt", "independent_check"}
+            regular_types = ["quiz", "pbl"] if independent else ["slide", "quiz", "pbl"]
             regular = scene_variant(
-                prefix + "SceneBrief", ["quiz", "pbl"] if independent else ["slide", "quiz", "pbl"],
-                purposes, {"type": "null"},
+                prefix + "SceneBrief", regular_types, purposes, {"type": "null"},
             )
             shape = regular if independent else {
                 "anyOf": [
@@ -1151,6 +1173,7 @@ async def build_document(student_id, item_id):
                     "supplied_resources": sources,
                     "curriculum_targets": doc.get("curriculum_targets", []),
                     "instructional_context": doc.get("instructional_context", {}),
+                    "skill_binding_contract": doc.get("skill_binding_contract"),
                     "runtime_capabilities": authoring_capabilities(),
                     "authoring_revision": doc.get("authoring_revision"),
                     "rubric_contract": doc.get("rubric_contract"),
@@ -1185,6 +1208,7 @@ async def build_document(student_id, item_id):
                     "supplied_resources": sources,
                     "curriculum_targets": doc.get("curriculum_targets", []),
                     "instructional_context": doc.get("instructional_context", {}),
+                    "skill_binding_contract": doc.get("skill_binding_contract"),
                     "runtime_capabilities": authoring_capabilities(),
                     "authoring_revision": doc.get("authoring_revision"),
                     "rubric_contract": doc.get("rubric_contract"),
@@ -1204,6 +1228,7 @@ async def build_document(student_id, item_id):
                     "learner_context": learner_ctx,
                     "curriculum_targets": doc.get("curriculum_targets", []),
                     "instructional_context": doc.get("instructional_context", {}),
+                    "skill_binding_contract": doc.get("skill_binding_contract"),
                     "supplied_resources": sources,
                 },
             )
@@ -1224,6 +1249,7 @@ async def build_document(student_id, item_id):
                     {
                         "metadata": {
                             "classroom": classroom.model_dump(),
+                            "skill_binding_contract": doc.get("skill_binding_contract"),
                             "source_context": doc.get("source_context", []),
                         }
                     }
@@ -1404,6 +1430,8 @@ async def prepare_classroom(
                 "source_context": list(reference.sources) if reference else canonical_metadata.get("source_context", []),
                 "curriculum_targets": curriculum_targets,
                 **({} if is_reference else {"instructional_context": instructional_context}),
+                **({"skill_binding_contract": TARGET_BINDING_REVISION}
+                   if not is_reference and canonical_metadata.get("skill_binding_contract") == TARGET_BINDING_REVISION else {}),
             }
         else:
             from app.services.resource_router import ResourceQuery, resource_router
@@ -1437,6 +1465,7 @@ async def prepare_classroom(
                         ),
                         "curriculum_targets": curriculum_targets,
                         "instructional_context": instructional_context,
+                        "skill_binding_contract": TARGET_BINDING_REVISION,
                         "runtime_capabilities": authoring_capabilities(),
                         "authoring_revision": CLASSROOM_AUTHORING_REVISION,
                         "rubric_contract": RUBRIC_CONTRACT_REVISION,
@@ -1444,6 +1473,7 @@ async def prepare_classroom(
                     },
                 )
             )
+            validate_review_target_bindings(blueprint, curriculum_targets)
             if not shared_plan and blueprint.teaching_design is None:
                 raise ValueError("New classrooms require an explicit teaching design")
             if not blueprint.class_quality_rubric or not blueprint.mastery_rubric:
@@ -1463,6 +1493,7 @@ async def prepare_classroom(
                 "learner_context": learners.authoring_context(),
                 "curriculum_targets": curriculum_targets,
                 "instructional_context": instructional_context,
+                "skill_binding_contract": TARGET_BINDING_REVISION,
                 "runtime_capabilities": authoring_capabilities(),
                 "canonical_slug": slug,
                 "responses": {},
@@ -1478,7 +1509,8 @@ async def prepare_classroom(
                         "blocks": [
                             {
                                 "metadata": {
-                                    "classroom_blueprint": blueprint.model_dump()
+                                    "classroom_blueprint": blueprint.model_dump(),
+                                    "skill_binding_contract": TARGET_BINDING_REVISION,
                                 }
                             }
                         ],

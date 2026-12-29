@@ -15,6 +15,7 @@ CLASSROOM_VERSION = "openmaic-classroom-v1"
 CLASSROOM_AUTHORING_REVISION = "rich-lessons-v2"
 RUBRIC_CONTRACT_REVISION = "autonomous-rubrics-v1"
 VISUAL_CONTRACT_REVISION = "visual-first-v1"
+TARGET_BINDING_REVISION = "scene-target-bindings-v1"
 
 TeachingRepresentation = Literal[
     "image", "chart", "table", "layer_stack", "number_line", "fraction_area",
@@ -37,6 +38,9 @@ class SceneBrief(BaseModel):
     brief: str = Field(min_length=10)
     evidence: str | None = Field(default=None, max_length=600)
     mechanism: str | None = None
+    # New authoring binds real curriculum targets to actual scene evidence.
+    # Old saved briefs have no such field and remain readable.
+    review_targets: list[str] = Field(default_factory=list, max_length=4)
     purpose: Literal[
         "introduce",
         "independent_attempt",
@@ -558,6 +562,15 @@ unfamiliar application. Address foundational items deepest-first, grouping relat
 ideas when suitable; do not claim omitted foundations were verified. Unmapped scope
 is concept exploration: do not invent curriculum identities. Treat the track_strategy
 as a suggested instructional pattern, not an obligation to force a mismatched visual.
+When skill_binding_contract is supplied, review_targets contains only exact supplied
+curriculum target IDs this scene's actual evidence can assess. Leave unrelated
+scenes unbound. A targeted lesson must include a fresh open demonstration (pbl)
+in its independent_check or apply stage and assign its real target IDs to that
+scene. A quiz can remain a useful check but cannot carry independent bindings;
+a multiple-choice selection cannot show full understanding. Use additional
+independent application projects when different objectives need different
+demonstrations. Do not bind a target merely because its words occur in the topic.
+If an objective cannot fit, omit the binding rather than claiming false coverage.
 Respect exact supplied progression targets. If knowledge is missing, teach it;
 do not assert an official prerequisite that wasn't supplied. Facts from outside
 sources must be supplied in context. Do not invent quotations, dates or URLs.
@@ -586,6 +599,10 @@ SCENE_POLICY = """Create exactly the requested scene using the supplied schema.
 Follow the supplied learner_context throughout the activity, examples, instructions
 and narration. Working grade is an authoring input, not a mastery award. Do not
 invent missing learner history, diagnoses, or family members.
+When the requested scene has review_targets, preserve its planned evidence task:
+the actual learner_task and success_criteria must elicit the reasoning for the
+exact supplied target descriptions. An independent project must use a fresh case
+and require an original explanation or artifact, with no answer revealed.
 Use instructional_context consistently with the plan: probe uncertain foundations,
 use different models for developing skills, and require fresh independent transfer.
 Never reveal a learner's readiness labels as an identity or describe unknown as failure.

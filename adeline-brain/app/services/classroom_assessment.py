@@ -233,6 +233,17 @@ def assessment_context(targets, level, scene, purpose, content):
     }
 
 
+def review_target_ids(doc, scene_id):
+    from app.curriculum.classroom import TARGET_BINDING_REVISION
+
+    requested = list(dict.fromkeys((doc.get("request") or {}).get("targets", [])))
+    if doc.get("skill_binding_contract") != TARGET_BINDING_REVISION:
+        return requested  # Historical authored documents remain reviewable.
+    brief = next((b for b in doc["blueprint"]["scenes"] if b["id"] == scene_id), {})
+    bound = set(brief.get("review_targets") or [])
+    return [key for key in requested if key in bound]
+
+
 async def assess_saved_work(student_id, item_id, submission_key, generate):
     from app.api.classrooms import document_from, plan_key
 
@@ -275,7 +286,7 @@ async def assess_saved_work(student_id, item_id, submission_key, generate):
                 "message": "Prediction saved. Explore and explain before review.",
             }
         targets = await known_skills(
-            conn, (doc.get("request") or {}).get("targets", [])
+            conn, review_target_ids(doc, scene["id"])
         )
         # No invented standard associations or silent guesses from topic words.
         purpose = next(
