@@ -13,7 +13,7 @@ import { accountFetch } from '@/lib/account-session';
  * Cross-track OAS standards are shown in a GraphRAG sidebar section.
  */
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { clsx } from "clsx";
 import { motion } from "framer-motion";
 import type { LessonBlockResponse, Evidence, MindMapData, TimelineData, MnemonicData, NarratedSlideData, QuizData, FlashcardData } from "@/lib/brain-client";
@@ -209,7 +209,6 @@ function DynamicComponent({
   onStateChange,
 }: DynamicComponentProps) {
   const [localState, setLocalState] = useState(initialState);
-  const [localProps, setLocalProps] = useState(props);
 
   const Component = componentRegistry[componentType];
 
@@ -227,16 +226,9 @@ function DynamicComponent({
     onStateChange?.(newState);
   };
 
-  // Handle re-render triggers from backend callback
-  useEffect(() => {
-    if (props !== localProps) {
-      setLocalProps(props);
-    }
-  }, [props]);
-
   return (
     <Component
-      {...localProps}
+      {...props}
       state={localState}
       onStateChange={handleStateChange}
       callbacks={callbacks}

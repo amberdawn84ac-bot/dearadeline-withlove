@@ -107,3 +107,19 @@ All seven checks green: 1128 ordinary backend tests plus 3 real pgvector tests,
 Each PR is merged only after all existing and new blocking gates pass. Track
 measured progress and open blockers explicitly rather than labeling a feature
 gold-standard before its acceptance evidence exists.
+
+### Measured starting point: CI bootstrap, PR #177
+The initial real migrated-database run measured backend **65.01% statements**,
+**54.20% branches** (combined coverage 62.67%), 1128 ordinary tests plus three
+isolated pgvector tests. Core had 60.00% lines / 7.69% branches; UI had 33.50%
+lines / 30.26% branches, with 353 tests passing. Initial ESLint reported 344
+findings over 299 source files. These are not gold-standard numbers.
+The permanent CI enforces actual counts (not rounded report displays), archives
+reports, and refuses known instrumentation failures. The UI initial report
+excluded Stripe due to an instrumentation warning; a test-only server marker
+and Stripe configuration test ensure that source is included without calling
+Stripe. The sole rules-of-hooks violation was in DynamicComponent, where
+returning for an unknown registered type changed hook order; remove redundant
+mirrored props and use current props directly. No credentials or real billing
+calls are used. New floors are intentionally non-regression floors, not targets
+for launch quality; raise them with additional critical-path tests.

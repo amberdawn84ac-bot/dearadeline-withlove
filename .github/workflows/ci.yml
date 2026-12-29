@@ -99,8 +99,9 @@ jobs:
           coverage combine
           coverage report
           coverage json -o coverage.json
-          python -c 'import json; t=json.load(open("coverage.json"))["totals"]; print("QUALITY_BACKEND_COVERAGE",json.dumps(t))'
+          python ../scripts/check-coverage.py brain coverage.json
       - name: Archive branch and line coverage
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: adeline-brain-coverage
@@ -126,6 +127,10 @@ jobs:
         run: node --test scripts/frontend-lint.test.mjs
       - name: Frontend correctness lint
         run: pnpm lint
+      - name: Install locked ESLint tools
+        run: npm ci --prefix quality-tools --ignore-scripts --no-audit
+      - name: ESLint React, TypeScript and accessibility gate
+        run: node quality-tools/lint.mjs
       - name: Type check
         run: cd adeline-ui && pnpm exec tsc --noEmit
 
@@ -144,7 +149,25 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Build shared types
         run: pnpm build:core
-      - name: Unit tests
+      - name: Unit tests and coverage
         run: |
-          pnpm --filter @adeline/core test
-          pnpm --filter adeline-ui test
+          set -euo pipefail
+          pnpm --filter @adeline/core test --coverage 2>&1 | tee /tmp/core-coverage.log
+          pnpm --filter adeline-ui test --coverage 2>&1 | tee /tmp/ui-coverage.log
+          if grep -i 'excluding it from coverage' /tmp/core-coverage.log /tmp/ui-coverage.log; then
+            echo 'Coverage instrumentation skipped production source' >&2
+            exit 1
+          fi
+          python3 scripts/check-coverage.py core adeline-core/coverage/coverage-summary.json
+          python3 scripts/check-coverage.py ui adeline-ui/coverage/coverage-summary.json
+      - name: Archive frontend coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-coverage
+          path: |
+            adeline-core/coverage/coverage-summary.json
+            adeline-core/coverage/lcov.info
+            adeline-ui/coverage/coverage-summary.json
+            adeline-ui/coverage/lcov.info
+          if-no-files-found: error
