@@ -162,3 +162,9 @@ seeding is disabled in the test backend. This is a software acceptance gate
 with synthetic learners, not live paid generation or parent/child production
 acceptance. The family identity-to-evidence-to-credit simulation remains in
 the existing backend suite.
+
+The first browser run built successfully but failed real learner registration:
+the disposable schema had omitted the existing August username/PIN migrations.
+Use those versioned migrations in the common CI database bootstrap (not a
+fake user or a mocked sign-in). Production uses the Prisma deployment entrypoint;
+the CI finding does not prove a production registration failure. 
