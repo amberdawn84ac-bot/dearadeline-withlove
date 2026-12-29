@@ -21,16 +21,14 @@ def parse_lobbying_disclosure(text: str, metadata: Dict) -> List[Dict]:
     chunks = []
     
     # Split by sections if present
-    sections = re.split(r'\n(?=SECTION \d+|PART [A-Z])', text)
+    sections = re.split(r'(?m)^[ \t]*(?=SECTION \d+|PART [A-Z])', text)
+    registrant = _extract_field(text, r'(?m)^[ \t]*Registrant:[ \t]*([^\n]+)')
+    client = _extract_field(text, r'(?m)^[ \t]*Client:[ \t]*([^\n]+)')
+    issues = _extract_field(text, r'(?m)^[ \t]*Issues?:[ \t]*([^\n]+)')
     
     for i, section in enumerate(sections):
-        if len(section.strip()) < 100:
+        if not section.strip():
             continue
-            
-        # Extract key information
-        registrant = _extract_field(section, r'Registrant[:\s]+([^\n]+)')
-        client = _extract_field(section, r'Client[:\s]+([^\n]+)')
-        issues = _extract_field(section, r'Issues?[:\s]+([^\n]+)')
         
         chunk_text = section.strip()
         
@@ -65,12 +63,14 @@ def parse_civil_rights_testimony(text: str, metadata: Dict) -> List[Dict]:
     chunks = []
     
     # Try to split by speaker if interview format
-    speaker_pattern = r'\n([A-Z\s]+):\s+'
+    speaker_pattern = r"(?m)^[ \t]*([A-Z][A-Z .'\-]*):[ \t]*"
     parts = re.split(speaker_pattern, text)
     
-    if len(parts) > 3:  # Likely interview format
+    if len(parts) >= 3:  # At least one identified speaker
         current_speaker = None
         current_text = []
+        if parts[0].strip():
+            chunks.append({"text": parts[0].strip(), "metadata": {**metadata, "section_type": "Preamble"}})
         
         for i, part in enumerate(parts):
             if i % 2 == 1:  # Speaker name
@@ -92,7 +92,7 @@ def parse_civil_rights_testimony(text: str, metadata: Dict) -> List[Dict]:
             })
     else:
         # Not interview format - chunk by paragraphs
-        paragraphs = [p.strip() for p in text.split('\n\n') if len(p.strip()) > 100]
+        paragraphs = [p.strip() for p in text.split('\n\n') if p.strip()]
         for i, para in enumerate(paragraphs):
             chunks.append({
                 "text": para,
@@ -110,22 +110,22 @@ def parse_court_opinion(text: str, metadata: Dict) -> List[Dict]:
     chunks = []
     
     # Extract case name and citation
-    case_name = _extract_field(text, r'([A-Z][a-z]+\s+v\.\s+[A-Z][a-z]+)')
+    case_name = _extract_field(text, r'(?m)^[ \t]*([^,\n]+?\s+v\.\s+[^,\n]+)(?=,|\n|$)')
     citation = _extract_field(text, r'(\d+\s+[A-Z\.]+\s+\d+)')
     
     # Split by major sections (Opinion, Dissent, Concurrence)
-    section_pattern = r'\n(?=(?:OPINION|DISSENT|CONCURRENCE|MAJORITY|PLURALITY))'
+    section_pattern = r'(?m)^[ \t]*(?=(?:OPINION|DISSENT|CONCURRENCE|MAJORITY|PLURALITY)\b)'
     sections = re.split(section_pattern, text)
     
     for i, section in enumerate(sections):
-        if len(section.strip()) < 200:
+        if not section.strip():
             continue
         
         # Determine section type
         section_type = "Opinion"
-        if re.match(r'DISSENT', section, re.IGNORECASE):
+        if re.match(r'DISSENT', section.strip(), re.IGNORECASE):
             section_type = "Dissent"
-        elif re.match(r'CONCURRENCE', section, re.IGNORECASE):
+        elif re.match(r'CONCURRENCE', section.strip(), re.IGNORECASE):
             section_type = "Concurrence"
         
         header = f"{case_name or 'Court Opinion'}"
@@ -158,16 +158,18 @@ def parse_legislative_history(text: str, metadata: Dict) -> List[Dict]:
     bill_number = _extract_field(text, r'((?:H\.R\.|S\.) \d+)')
     
     # Split by speaker in floor debates
-    speaker_pattern = r'\n((?:Mr\.|Mrs\.|Ms\.|Senator|Representative)\s+[A-Z]+):\s+'
+    speaker_pattern = r"(?m)^[ \t]*((?:Mr\.|Mrs\.|Ms\.|Senator|Representative)\s+[A-Z][A-Z '\-]*):[ \t]*"
     parts = re.split(speaker_pattern, text)
     
-    if len(parts) > 3:  # Floor debate format
+    if len(parts) >= 3:  # Floor debate format
+        if parts[0].strip():
+            chunks.append({"text": parts[0].strip(), "metadata": {**metadata, "bill_number": bill_number}})
         for i in range(1, len(parts), 2):
             if i + 1 < len(parts):
                 speaker = parts[i].strip()
                 statement = parts[i + 1].strip()
                 
-                if len(statement) > 100:
+                if statement:
                     header = "Legislative Debate"
                     if bill_number:
                         header += f" on {bill_number}"
@@ -187,7 +189,7 @@ def parse_legislative_history(text: str, metadata: Dict) -> List[Dict]:
         sections = re.split(section_pattern, text)
         
         for i, section in enumerate(sections):
-            if len(section.strip()) > 200:
+            if section.strip():
                 chunks.append({
                     "text": section.strip(),
                     "metadata": {**metadata, "bill_number": bill_number, "chunk_index": i}
@@ -204,15 +206,15 @@ def parse_investigative_report(text: str, metadata: Dict) -> List[Dict]:
     chunks = []
     
     # Split by major sections
-    section_pattern = r'\n(?=[A-Z][A-Z\s]{3,}\n|CHAPTER \d+|SECTION \d+)'
+    section_pattern = r'(?m)^[ \t]*(?=[A-Z][A-Z \t]{3,}[ \t]*$|CHAPTER \d+|SECTION \d+)'
     sections = re.split(section_pattern, text)
     
     for i, section in enumerate(sections):
-        if len(section.strip()) < 200:
+        if not section.strip():
             continue
         
         # Extract section title
-        title_match = re.match(r'^([A-Z][A-Z\s]{3,})', section)
+        title_match = re.match(r'^([A-Z][A-Z \t]{3,})(?:\n|$)', section.strip())
         section_title = title_match.group(1).strip() if title_match else None
         
         header = "Investigative Report"
@@ -240,7 +242,7 @@ def chunk_justice_document(
     Main entry point for chunking justice documents.
     Routes to appropriate parser based on source type.
     """
-    metadata = metadata or {}
+    metadata = dict(metadata or {})
     metadata["source_type"] = source_type
     metadata["parsed_at"] = datetime.utcnow().isoformat()
     
@@ -257,7 +259,7 @@ def chunk_justice_document(
         return parse_investigative_report(text, metadata)
     else:
         # Generic chunking - split by paragraphs
-        paragraphs = [p.strip() for p in text.split('\n\n') if len(p.strip()) > 100]
+        paragraphs = [p.strip() for p in text.split('\n\n') if p.strip()]
         return [
             {"text": para, "metadata": {**metadata, "chunk_index": i}}
             for i, para in enumerate(paragraphs)
@@ -274,10 +276,7 @@ def _extract_field(text: str, pattern: str) -> Optional[str]:
 
 def clean_text(text: str) -> str:
     """Clean and normalize text."""
-    # Remove excessive whitespace
-    text = re.sub(r'\s+', ' ', text)
-    # Remove page numbers
-    text = re.sub(r'\n\s*\d+\s*\n', '\n', text)
-    # Remove headers/footers
-    text = re.sub(r'\n\s*Page \d+ of \d+\s*\n', '\n', text)
-    return text.strip()
+    # Remove explicit pagination before flattening whitespace. Preserve standalone
+    # numbers, which might be part of the document rather than a page marker.
+    text = re.sub(r'(?mi)^[ \t]*Page \d+ of \d+[ \t]*$', '', text)
+    return re.sub(r'\s+', ' ', text).strip()

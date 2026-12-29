@@ -1,222 +1,72 @@
-"""
-Test suite for search_witnesses() deep web search acquisition.
+"""Deterministic search orchestration; provider/network boundaries replaced only."""
+from unittest.mock import AsyncMock, patch
 
-Tests that search_witnesses():
-1. Returns Hippocampus results if any clear 0.82 threshold
-2. Triggers deep web search when Hippocampus is empty
-3. Embeds and persists newly acquired documents
-4. Returns newly acquired docs as VERIFIED evidence
-"""
 import pytest
-from unittest.mock import AsyncMock, patch, MagicMock
-from app.tools.researcher import search_witnesses
+from app.tools import researcher
+from app.services.embeddings import ResearchUnavailable
+
+Q = [1.0, 0.0] * 768
+ORTHOGONAL = [0.0, 1.0] * 768
+
+
+def candidate(slug, snippet="Synthetic archive entry for a relevant document"):
+    return {"title": slug, "url": f"https://catalog.archives.gov/{slug}",
+            "archive": "NARA", "snippet": snippet}
 
 
 @pytest.mark.asyncio
-async def test_search_witnesses_returns_hippocampus_results():
-    """search_witnesses() should return Hippocampus results if any clear 0.82 threshold."""
-    mock_embedding = [0.1] * 1536
-
-    with patch('app.tools.researcher.openai.AsyncOpenAI') as mock_openai_class, \
-         patch('app.tools.researcher.hippocampus.similarity_search') as mock_search:
-
-        mock_client = AsyncMock()
-        mock_openai_class.return_value = mock_client
-        mock_embed_response = MagicMock()
-        mock_embed_response.data = [MagicMock(embedding=mock_embedding)]
-        mock_client.embeddings.create = AsyncMock(return_value=mock_embed_response)
-
-        # Mock Hippocampus returning a verified source
-        mock_search.return_value = [
-            {
-                'id': '123',
-                'source_title': 'Presidential Records',
-                'source_url': 'https://archives.gov/...',
-                'source_type': 'DECLASSIFIED_GOV',
-                'chunk': 'Executive order text...',
-                'similarity_score': 0.89,
-                'citation_author': 'Kennedy, J.',
-                'citation_year': 1963,
-                'citation_archive_name': 'NARA',
-            }
-        ]
-
-        results = await search_witnesses(
-            query="Cold War foreign policy decisions",
-            track="TRUTH_HISTORY"
-        )
-
-        assert len(results) == 1
-        assert results[0]['verdict'] == 'VERIFIED'
-        assert results[0]['source_type'] == 'DECLASSIFIED_GOV'
+async def test_fallback_only_persists_documents_meeting_track_threshold():
+    weak, strong = candidate("weak"), candidate("strong")
+    with patch.object(researcher, "_embed", new=AsyncMock(side_effect=[Q, ORTHOGONAL, Q])) as embed, \
+         patch.object(researcher.hippocampus, "similarity_search", new=AsyncMock(return_value=[])), \
+         patch.object(researcher, "search_all_archives_parallel", new=AsyncMock(return_value=[weak, strong])) as archives, \
+         patch.object(researcher.hippocampus, "upsert_document", new=AsyncMock(return_value="new-id")) as save:
+        results = await researcher.search_witnesses("fixture query", "TRUTH_HISTORY")
+    archives.assert_awaited_once_with("fixture query", "TRUTH_HISTORY")
+    assert embed.await_count == 3
+    save.assert_awaited_once()
+    assert save.await_args.kwargs["source_url"] == strong["url"]
+    # A search result from an archive does not establish declassification.
+    assert save.await_args.kwargs["source_type"] == "PRIMARY_SOURCE"
+    assert save.await_args.kwargs["citation_archive_name"] == "NARA"
+    assert len(results) == 1 and results[0]["source_id"] == "new-id"
+    assert results[0]["source_url"] == strong["url"]
+    assert results[0]["retrieval_scope"] == "search_snippet"
+    assert results[0]["verdict"] == "VERIFIED"  # means threshold met, not claim entailed
 
 
 @pytest.mark.asyncio
-async def test_search_witnesses_triggers_deep_search_when_hippocampus_empty():
-    """search_witnesses() should trigger deep web search if Hippocampus returns nothing."""
-    mock_embedding = [0.1] * 1536
-
-    with patch('app.tools.researcher.openai.AsyncOpenAI') as mock_openai_class, \
-         patch('app.tools.researcher.hippocampus.similarity_search') as mock_hippo, \
-         patch('app.tools.researcher.search_all_archives_parallel') as mock_deep_search:
-
-        mock_client = AsyncMock()
-        mock_openai_class.return_value = mock_client
-        mock_embed_response = MagicMock()
-        mock_embed_response.data = [MagicMock(embedding=mock_embedding)]
-        mock_client.embeddings.create = AsyncMock(return_value=mock_embed_response)
-
-        mock_hippo.return_value = []  # Hippocampus has nothing
-
-        mock_deep_search.return_value = [
-            {
-                'title': 'FBI Vault: COINTELPRO Files',
-                'url': 'https://vault.fbi.gov/cointelpro-files/...',
-                'archive': 'FBI_VAULT',
-                'snippet': 'Declassified FBI surveillance program documentation...',
-            }
-        ]
-
-        _results = await search_witnesses(
-            query="COINTELPRO surveillance program",
-            track="JUSTICE_CHANGEMAKING"
-        )
-
-        # Deep search should be triggered
-        mock_deep_search.assert_called_once()
+async def test_below_threshold_cached_source_uses_fallback_not_vacuous_success():
+    cached = {"id": "weak", "similarity_score": 0.01}
+    with patch.object(researcher, "_embed", new=AsyncMock(return_value=Q)), \
+         patch.object(researcher.hippocampus, "similarity_search", new=AsyncMock(return_value=[cached])), \
+         patch.object(researcher, "search_all_archives_parallel", new=AsyncMock(return_value=[])) as archives, \
+         patch.object(researcher.hippocampus, "upsert_document", new=AsyncMock()) as save:
+        assert await researcher.search_witnesses("no match", "TRUTH_HISTORY") == []
+    archives.assert_awaited_once()
+    save.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_search_witnesses_persists_acquired_documents():
-    """search_witnesses() should embed and persist newly acquired documents to Hippocampus."""
-    mock_query_embedding = [0.1] * 1536
-    mock_doc_embedding = [0.2] * 1536
-
-    with patch('app.tools.researcher.openai.AsyncOpenAI') as mock_openai_class, \
-         patch('app.tools.researcher.hippocampus.similarity_search') as mock_hippo, \
-         patch('app.tools.researcher.search_all_archives_parallel') as mock_deep_search, \
-         patch('app.tools.researcher.hippocampus.upsert_document') as mock_upsert:
-
-        mock_client = AsyncMock()
-        mock_openai_class.return_value = mock_client
-
-        # First call embeds the query, second call embeds the document
-        embed_responses = [
-            MagicMock(data=[MagicMock(embedding=mock_query_embedding)]),
-            MagicMock(data=[MagicMock(embedding=mock_doc_embedding)]),
-        ]
-        mock_client.embeddings.create = AsyncMock(side_effect=embed_responses)
-
-        mock_hippo.return_value = []
-
-        mock_deep_search.return_value = [
-            {
-                'title': 'Congressional Record: Civil Rights Act Debate',
-                'url': 'https://congress.gov/...',
-                'archive': 'CONGRESSIONAL_RECORD',
-                'snippet': 'Full text of debate on civil rights legislation...',
-            }
-        ]
-
-        mock_upsert.return_value = 'doc-uuid-123'
-
-        results = await search_witnesses(
-            query="Civil Rights Act debate 1964",
-            track="TRUTH_HISTORY"
-        )
-
-        # Should call upsert for each found document
-        mock_upsert.assert_called()
-        call_args = mock_upsert.call_args
-        assert call_args.kwargs['source_type'] == 'DECLASSIFIED_GOV'
-        assert call_args.kwargs['track'] == 'TRUTH_HISTORY'
-
-        # Result should be returned
-        assert len(results) == 1
-        assert results[0]['source_title'] == 'Congressional Record: Civil Rights Act Debate'
+async def test_embedding_unavailable_never_promotes_unscored_documents():
+    with patch.object(researcher, "_embed", new=AsyncMock(side_effect=ResearchUnavailable("test outage"))), \
+         patch.object(researcher.hippocampus, "similarity_search", new=AsyncMock()) as cache, \
+         patch.object(researcher, "search_all_archives_parallel", new=AsyncMock()) as archives:
+        assert await researcher.search_witnesses("query", "TRUTH_HISTORY") == []
+        with pytest.raises(ResearchUnavailable):
+            await researcher.search_witnesses("query", "TRUTH_HISTORY", raise_on_unavailable=True)
+    cache.assert_not_awaited()
+    archives.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_search_witnesses_filters_by_threshold():
-    """search_witnesses() should filter results by 0.82 threshold."""
-    # Create base embedding vector
-    mock_query_embedding = [0.1] * 1536
-
-    # Create a very different embedding for low score (perpendicular vector)
-    mock_low_score_embedding = [1.0 if i % 2 == 0 else 0.0 for i in range(1536)]
-    # Create a very similar embedding for high score
-    mock_high_score_embedding = [0.1] * 1536
-
-    with patch('app.tools.researcher.openai.AsyncOpenAI') as mock_openai_class, \
-         patch('app.tools.researcher.hippocampus.similarity_search') as mock_hippo, \
-         patch('app.tools.researcher.search_all_archives_parallel') as mock_deep_search, \
-         patch('app.tools.researcher.hippocampus.upsert_document') as mock_upsert:
-
-        mock_client = AsyncMock()
-        mock_openai_class.return_value = mock_client
-
-        # First call embeds the query, then embeddings for each document
-        embed_responses = [
-            MagicMock(data=[MagicMock(embedding=mock_query_embedding)]),
-            MagicMock(data=[MagicMock(embedding=mock_low_score_embedding)]),  # Low score (perpendicular)
-            MagicMock(data=[MagicMock(embedding=mock_high_score_embedding)]),  # High score (identical)
-        ]
-        mock_client.embeddings.create = AsyncMock(side_effect=embed_responses)
-
-        mock_hippo.return_value = []
-
-        mock_deep_search.return_value = [
-            {
-                'title': 'Low Relevance Doc',
-                'url': 'https://example.com/low',
-                'archive': 'NARA',
-                'snippet': 'Not very relevant content...',
-            },
-            {
-                'title': 'High Relevance Doc',
-                'url': 'https://example.com/high',
-                'archive': 'NARA',
-                'snippet': 'Very relevant content that matches the query exactly...',
-            },
-        ]
-
-        mock_upsert.return_value = 'doc-uuid-456'
-
-        results = await search_witnesses(
-            query="Important topic",
-            track="TRUTH_HISTORY"
-        )
-
-        # Only one should be persisted (the high-score one)
-        # upsert should be called once
-        assert mock_upsert.call_count == 1
-
-        # Results should contain only the high-score document
-        assert len(results) == 1
-        assert results[0]['source_title'] == 'High Relevance Doc'
-
-
-@pytest.mark.asyncio
-async def test_search_witnesses_returns_empty_when_all_fail():
-    """search_witnesses() should return empty list if both Hippocampus and deep search fail."""
-    mock_embedding = [0.1] * 1536
-
-    with patch('app.tools.researcher.openai.AsyncOpenAI') as mock_openai_class, \
-         patch('app.tools.researcher.hippocampus.similarity_search') as mock_hippo, \
-         patch('app.tools.researcher.search_all_archives_parallel') as mock_deep_search:
-
-        mock_client = AsyncMock()
-        mock_openai_class.return_value = mock_client
-        mock_embed_response = MagicMock()
-        mock_embed_response.data = [MagicMock(embedding=mock_embedding)]
-        mock_client.embeddings.create = AsyncMock(return_value=mock_embed_response)
-
-        mock_hippo.return_value = []
-        mock_deep_search.return_value = []  # No results from deep search either
-
-        results = await search_witnesses(
-            query="Obscure topic",
-            track="TRUTH_HISTORY"
-        )
-
-        assert results == []
+async def test_age_gate_considers_untruncated_source_and_unknown_age():
+    source = candidate("long", "Synthetic neutral description. " * 60 + " surveillance")
+    with patch.object(researcher, "_embed", new=AsyncMock(return_value=Q)), \
+         patch.object(researcher.hippocampus, "similarity_search", new=AsyncMock(return_value=[])), \
+         patch.object(researcher, "search_all_archives_parallel", new=AsyncMock(return_value=[source])), \
+         patch.object(researcher.hippocampus, "upsert_document", new=AsyncMock(return_value="id")):
+        assert await researcher.search_witnesses("query", "JUSTICE_CHANGEMAKING") == []
+        assert await researcher.search_witnesses("query", "JUSTICE_CHANGEMAKING", student_age=12) == []
+        allowed = await researcher.search_witnesses("query", "JUSTICE_CHANGEMAKING", student_age=16)
+    assert len(allowed) == 1 and allowed[0]["source_url"] == source["url"]

@@ -3,6 +3,8 @@ pgvector Client — The Hippocampus
 Semantic similarity search over the verified source document corpus.
 Configure via POSTGRES_DSN environment variable.
 """
+import hashlib
+import json
 import logging
 import uuid
 from typing import Optional
@@ -30,10 +32,10 @@ class HippocampusDocument(Base):
     A verified source document chunk stored with its embedding vector.
     This is what the Witness Protocol searches against.
 
-    Unique constraint on (source_url, chunk) prevents re-seeding the same
-    content. Using chunk (not track) as the second key allows multiple
-    standards from the same source URL (e.g. all OAS standards share one
-    base URL) to coexist as separate rows.
+    Upsert serializes identical (source_url, track, chunk) keys. Including the
+    chunk permits distinct standards sharing a URL; including the track permits
+    the same source to serve separate curricula. The lock coordinates app writers,
+    not arbitrary direct database writes.
     """
     __tablename__ = "hippocampus_documents"
 
@@ -92,19 +94,21 @@ class HippocampusClient:
         """
         Insert a verified source document chunk with its embedding.
 
-        Skips insertion if (source_url, track) pair already exists.
+        Skips insertion if the same source URL, track, and exact chunk already exist.
         Returns the document ID (existing or newly created).
         """
         async with self._session_factory() as session:
-            # Dedup by (source_url, chunk) — chunk is unique per standard.
-            # Using track alone would block all standards sharing the same base URL.
+            # Serialize competing inserts for this exact key in one transaction.
+            # A bigint advisory lock avoids indexing potentially huge source chunks.
+            key = int.from_bytes(hashlib.sha256(json.dumps([source_url, track, chunk]).encode()).digest()[:8], "big", signed=True)
+            await session.execute(text("SELECT pg_advisory_xact_lock(CAST(:key AS bigint))"), {"key": key})
             existing = await session.execute(
                 text("""
                     SELECT id FROM hippocampus_documents
-                    WHERE source_url = :source_url AND chunk = :chunk
+                    WHERE source_url = :source_url AND track = :track AND chunk = :chunk
                     LIMIT 1
                 """),
-                {"source_url": source_url, "chunk": chunk},
+                {"source_url": source_url, "track": track, "chunk": chunk},
             )
             result = existing.scalar()
 

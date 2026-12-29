@@ -410,6 +410,7 @@ async def search_witnesses(
                     'similarity_score': result['similarity_score'],
                     'verdict': 'VERIFIED',
                     'chunk': result['chunk'],
+                    'retrieval_scope': 'indexed_chunk',
                 }
                 evidence_list.append(evidence)
 
@@ -474,7 +475,7 @@ async def search_witnesses(
                         citation_archive_name=doc['archive'],
                     )
 
-                    acquired_evidence.append({
+                    candidate = {
                         'source_id': doc_id,
                         'source_title': doc['title'],
                         'source_url': doc['url'],
@@ -487,7 +488,14 @@ async def search_witnesses(
                         'similarity_score': similarity_score,
                         'verdict': 'VERIFIED',
                         'chunk': doc['snippet'][:1000],
-                    })
+                        # Search snippets are metadata, not inspected primary text.
+                        'retrieval_scope': 'search_snippet',
+                    }
+                    # Apply the age gate to the whole source snippet before
+                    # shortening its display excerpt. A keyword after 1000 chars
+                    # must not become invisible to the safety check.
+                    if should_return_document({**candidate, 'chunk': doc['snippet']}, student_age=student_age):
+                        acquired_evidence.append(candidate)
 
                     logger.info(f"[Researcher] Acquired document: {doc['title']} from {doc['archive']}")
 

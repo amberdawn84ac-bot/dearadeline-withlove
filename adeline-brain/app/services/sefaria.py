@@ -48,31 +48,38 @@ async def fetch_biblical_text(ref: str, version: str = EVERETT_FOX_VERSION) -> O
     
     async with httpx.AsyncClient(timeout=API_TIMEOUT) as client:
         try:
-            # Try with Everett Fox version first
-            logger.info(f"[Sefaria] Fetching {normalized_ref} with version {version}")
-            resp = await client.get(url, params={"version": f"english|{version}", "context": 0})
-            
-            if resp.status_code != 200:
-                # Fallback: try Early Prophets version
-                logger.info(f"[Sefaria] Trying Early Prophets version for {normalized_ref}")
-                resp = await client.get(url, params={"version": f"english|{EVERETT_FOX_PROPHETS}", "context": 0})
-            
-            if resp.status_code != 200:
-                # Fallback: get default English + Hebrew
-                logger.info(f"[Sefaria] Falling back to default version for {normalized_ref}")
-                resp = await client.get(url, params={"context": 0})
-            
-            if resp.status_code != 200:
-                logger.error(f"[Sefaria] Failed to fetch {normalized_ref}: HTTP {resp.status_code}")
+            # A successful HTTP status may still carry a provider error or empty
+            # version. Check the payload, preserve the provider's actual title,
+            # and try each configured alternative at most once.
+            data = None
+            hebrew = english = version_title = ""
+            for candidate in dict.fromkeys((version, EVERETT_FOX_PROPHETS, None)):
+                params = {"context": 0}
+                if candidate:
+                    params["version"] = f"english|{candidate}"
+                resp = await client.get(url, params=params)
+                if resp.status_code != 200:
+                    continue
+                payload = resp.json()
+                if not isinstance(payload, dict) or payload.get("error"):
+                    continue
+                candidate_hebrew = extract_text(payload.get("he", ""))
+                candidate_english = extract_text(payload.get("text", ""))
+                title = str(payload.get("versionTitle") or "")
+                if not candidate_hebrew and not candidate_english:
+                    continue
+                if candidate and (not candidate_english or (
+                    candidate in (EVERETT_FOX_VERSION, EVERETT_FOX_PROPHETS)
+                    and not ("Everett" in title and "Fox" in title)
+                )):
+                    continue
+                data = payload
+                hebrew, english, version_title = candidate_hebrew, candidate_english, title
+                break
+            if data is None:
+                logger.warning("[Sefaria] No usable text for %s", normalized_ref)
                 return None
-            
-            data = resp.json()
-            
-            # Extract text (handle both string and array responses)
-            hebrew = extract_text(data.get("he", ""))
-            english = extract_text(data.get("text", ""))
-            version_title = data.get("versionTitle", "")
-            
+
             # Check if we got Everett Fox
             is_fox = "Everett" in version_title and "Fox" in version_title
             

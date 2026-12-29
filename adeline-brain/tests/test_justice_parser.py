@@ -162,3 +162,14 @@ def test_parse_investigative_report():
     
     assert len(chunks) >= 1
     assert any("section_title" in chunk["metadata"] for chunk in chunks)
+
+
+def test_short_sections_preserve_metadata_and_input_metadata_is_not_mutated():
+    metadata = {"source": "fixture"}
+    text = "Registrant: Alpha LLC\nClient: Beta LLC\nSECTION 1\nA brief disclosure.\nSECTION 2\nA second brief disclosure."
+    chunks = chunk_justice_document(text, "lobbying_disclosure", metadata)
+    assert metadata == {"source": "fixture"}
+    assert len(chunks) == 3
+    assert all(chunk["metadata"]["registrant"] == "Alpha LLC" for chunk in chunks)
+    assert "A second brief disclosure." in chunks[-1]["text"]
+    assert clean_text("An exhibit number:\n42\nPage 3 of 9\nNext paragraph.") == "An exhibit number: 42 Next paragraph."

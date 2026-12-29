@@ -32,3 +32,20 @@ identity-to-record journey. A page rendering is not end-to-end verification.
 README feature status may say **Verified** only when its acceptance contract has
 an enabled CI test. Until then use **Partial**, **Prototype**, **Present**, or
 **Planned**. This prevents documentation from becoming a second fictional app.
+
+## Automated acceptance coverage (December 2026)
+
+These are bounded acceptance checks, not blanket verification of the entire product.
+The mounted externally accessible API and migrated PostgreSQL are tested with
+synthetic, signed identities; selected journeys also rebind real disposable Redis.
+
+| Journey with enabled CI coverage | Evidence and boundary |
+|---|---|
+| Family classroom, private records, portfolio, evidence-to-credit | `adeline-brain/tests/test_family_journey.py` exercises shared instructions, individual evidence, mastery gates, persistence and retries. Not a live AI quality or browser test. |
+| Curriculum library and cross-unit review | Same file: learner-scoped read-only coverage and due objectives backed by current evaluated learner evidence. Not full coverage of every official standard. |
+| Student project and review writes | `tests/test_projects_api.py`, `tests/test_spaced_repetition.py`: real account roles, rejected cross-learner submissions, persistent journal/card rows and no automatic credits. Self-rated SM-2 cards remain distinct from demonstrated mastery. |
+| Bookshelf and conversation | `tests/test_e2e_bookshelf.py`, `tests/test_conversation_api.py`: route/provider-boundary behavior and authentication; durable reading/checkpoint and chat flows in `test_family_journey.py`. External library availability, live model output and signed-in browser flow still separate. |
+| Research provenance and retrieval | Restored Witness and parser/Sefaria tests; isolated real pgvector duplicate/source-type tests. A retrieval threshold measures relevance; it does not prove semantic entailment or accuracy. |
+
+Do not promote the production-readiness row without live signed-in acceptance, real
+provider calibration, recovery evidence, and appropriate educational validation.
