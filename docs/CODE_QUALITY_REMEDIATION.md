@@ -79,3 +79,31 @@ All seven checks green: 1128 ordinary backend tests plus 3 real pgvector tests,
   decomposition, learning plan service/model extraction, typed frontend adapter
   contracts, comprehensive React linting and coverage thresholds. These are
   incremental work, not a reason to rewrite a stable production engine.
+
+## Follow-through after PR #176: release sequence and definition of done
+1. **Measure, then enforce:** real branch and statement coverage in backend, line/
+   branch/function coverage of active core/UI (including previously unimported
+   files); artifact reports on every PR. Capture initial observed numbers before
+   choosing explicit non-regression floors. Test counts are not coverage.
+2. **Full frontend lint rules:** a dedicated locked toolchain (ESLint recommended,
+   TS replacement rules, React, Hooks, accessibility) with a per-file/rule existing
+   findings ledger. No new violations; repair the highest-risk findings before
+   ratcheting the baseline. No global suppression in source comments.
+3. **Decompose independently testable concerns:** extract pure classroom
+   request/model/review services and rendering helpers without changing route
+   contracts; move planning/persistence in incremental reviewed slices. Preserve
+   evidence ownership, idempotence and 10-track contract. Do not rewrite the engine.
+4. **Acceptance and build:** add real isolated browser journeys with deterministic
+   provider boundaries, exported reports and explicit authorization negatives.
+   Verify production deployment commits on Vercel and Railway and the public
+   surface. Signed-in live validation uses an authorized disposable household,
+   not actual children's records. Production auth must never be bypassed for tests.
+5. **Instructional effectiveness:** run the bounded paid corpus using authorized
+   provider configuration; review actual output against a structured rubric.
+   Collect consented independent baseline, fresh transfer and delayed retention
+   evidence to establish learning outcomes (not simulated results). See the
+   instructional acceptance runbook.
+
+Each PR is merged only after all existing and new blocking gates pass. Track
+measured progress and open blockers explicitly rather than labeling a feature
+gold-standard before its acceptance evidence exists.

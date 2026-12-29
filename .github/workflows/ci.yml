@@ -70,6 +70,7 @@ jobs:
         run: |
           cd adeline-brain
           pip install -r requirements.lock
+          pip install coverage==7.10.7
       - name: Set up database schema
         run: |
           cd adeline-brain
@@ -90,11 +91,21 @@ jobs:
           export POSTGRES_DSN="postgresql""://${PGUSER}:${PGPASSWORD}@${PGHOST}:${PGPORT}/${PGDATABASE}"
           # Separate real pgvector tests from the ordinary conftest mocks.
           # Every historical ignore is exercised by one of the two blocking invocations.
-          pytest tests/ --tb=short -q \
+          coverage run --branch --source=app --parallel-mode -m pytest tests/ --tb=short -q \
             --ignore=tests/test_hippocampus_source_type.py \
             --ignore=tests/test_pgvector_duplicate_detection.py \
             -m "not slow"
-          pytest --noconftest tests/test_hippocampus_source_type.py tests/test_pgvector_duplicate_detection.py --tb=short -q
+          coverage run --branch --source=app --parallel-mode -m pytest --noconftest tests/test_hippocampus_source_type.py tests/test_pgvector_duplicate_detection.py --tb=short -q
+          coverage combine
+          coverage report
+          coverage json -o coverage.json
+          python -c 'import json; t=json.load(open("coverage.json"))["totals"]; print("QUALITY_BACKEND_COVERAGE",json.dumps(t))'
+      - name: Archive branch and line coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: adeline-brain-coverage
+          path: adeline-brain/coverage.json
+          if-no-files-found: error
 
   lint-ui:
     name: Type Check (adeline-ui)

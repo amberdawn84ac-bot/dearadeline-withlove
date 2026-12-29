@@ -1,0 +1,55 @@
+name: Temporary quality tooling bootstrap
+on:
+  pull_request:
+    paths:
+      - 'quality-tools/**'
+      - 'adeline-ui/package.json'
+      - '.github/workflows/quality-bootstrap.yml'
+permissions:
+  contents: read
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v3
+        with:
+          version: '11.25.0'
+      - name: Resolve reviewed public registry packages
+        run: |
+          npm install --prefix quality-tools --package-lock-only --ignore-scripts --no-audit --registry=https://registry.npmjs.org
+          pnpm install --lockfile-only --ignore-scripts
+      - name: Export generated public lockfiles
+        run: |
+          python - <<'PY'
+          import base64
+          from pathlib import Path
+          for name in ('quality-tools/package-lock.json','pnpm-lock.yaml'):
+              b = base64.b64encode(Path(name).read_bytes()).decode('ascii')
+              for i in range(0,len(b),3000):
+                  print(f'QUALITY_FILE {name} {i//3000:04} {b[i:i+3000]}')
+          PY
+      - name: Install from resolved locks and measure lint baseline
+        run: |
+          npm ci --prefix quality-tools --ignore-scripts --no-audit --registry=https://registry.npmjs.org
+          node quality-tools/lint.mjs --capture-baseline
+      - name: Export lint baseline
+        run: |
+          python - <<'PY'
+          import base64
+          from pathlib import Path
+          name='quality-tools/eslint-baseline.json'
+          b=base64.b64encode(Path(name).read_bytes()).decode('ascii')
+          for i in range(0,len(b),3000):
+              print(f'QUALITY_FILE {name} {i//3000:04} {b[i:i+3000]}')
+          PY
+      - name: Install actual workspace and measure coverage
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build:core
+          pnpm --filter @adeline/core test --coverage
+          pnpm --filter adeline-ui test --coverage
