@@ -287,3 +287,15 @@ a demonstration of better student learning.
 - Complete consenting learner pilot (baseline, independent transfer, delayed
   review and failure analysis across track and age). This needs participants,
   not a synthetic score or software-only declaration of the gold standard.
+
+Release 4 also includes the first read-only catalog allocation audit (ten tracks
+by fourteen PK–12 levels), with published objectives, local subskills, contextual
+entries, local grade-banded concepts, unassignable terminal rows, missing source
+metadata, flexible-level concepts, invalid allocation and dangling reviewed edges
+reported separately. Library progress and prerequisite status now require the
+learner's matching latest evidence/evaluation rather than state labels alone.
+This is a catalog integrity report, **not** an external standards completeness
+audit, a mastery report, or proof that every objective has a good lesson.
+Source-linked material visibly distinguishes metadata/links from the original
+source and from authored illustrative examples; the author must not claim it
+read an original document just because a title and description were supplied.

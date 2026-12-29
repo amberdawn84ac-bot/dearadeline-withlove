@@ -268,6 +268,10 @@ def scene_delivery_rules(context):
         rules += "An image must use one exact supplied image_url and cite its supplied source_id. "
     else:
         rules += "No source image is supplied. Never use type=image or invent an image URL; use a native table, chart, layer stack, or worked example instead. "
+    rules += ("A source with evidence_scope=link_metadata supplies a link and description, not the original text. "
+              "Cite only what its actual supplied metadata establishes. Do not invent exact quotations, "
+              "statistics or dates; if the task needs the original, direct the learner to inspect it and "
+              "provide an explicitly illustrative practice case if it cannot be opened. ")
     if brief.get("purpose") == "explain":
         rules += "Include a separate worked-through example (conceptual or numerical) distinct from the main explanation and learner task. "
     if mechanism in INTERACTION_AUTHORING_FIELDS:
@@ -481,7 +485,7 @@ def authoring_contract(schema, context):
             brief["properties"]["review_targets"] = {
                 "type": "array", "items": {"type": "string", **({"enum": skill_ids} if skill_ids else {})},
                 "maxItems": min(4,len(skill_ids)),
-                "description": "Exact curriculum IDs genuinely assessed by this scene's planned learner evidence.",
+                "description": "Exact supplied curriculum IDs assessed by this scene's planned evidence. Independent_check/apply must use pbl to bind IDs; quiz or slide must leave this empty.",
             }
         brief["properties"]["evidence"] = {
             "type": "string", "minLength": 1, "maxLength": 600,
@@ -519,8 +523,6 @@ def authoring_contract(schema, context):
                 targets = variant["properties"]["review_targets"]
                 if not set(purposes).intersection({"independent_attempt","practice","independent_check","apply"}):
                     targets["maxItems"] = 0
-                if skill_ids and purposes == ("independent_check",):
-                    targets["minItems"] = 1
             if "pbl" not in types or not set(purposes).intersection({"independent_check", "apply"}):
                 variant["properties"]["portfolio_title"] = {"type": "null"}
             definitions[name] = variant
@@ -534,8 +536,6 @@ def authoring_contract(schema, context):
             prefix = "".join(part.title() for part in name.split("_"))
             independent = name in {"initial_attempt", "independent_check"}
             regular_types = ["quiz", "pbl"] if independent else ["slide", "quiz", "pbl"]
-            if binding and skill_ids and name == "independent_check":
-                regular_types = ["pbl"]
             regular = scene_variant(
                 prefix + "SceneBrief", regular_types, purposes, {"type": "null"},
             )

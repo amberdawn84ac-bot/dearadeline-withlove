@@ -1,5 +1,5 @@
 'use client';
-import { gradeLabels, sameGradeLanes } from '@/lib/grade-labels';
+import { guideGradeLabels, sameGradeLanes } from '@/lib/grade-labels';
 import { accountFetch } from '@/lib/account-session';
 import { scopedBearerToken } from '@/lib/account-auth';
 import {TRACKS,type ClassroomTrack} from '@/lib/classroom-client';
@@ -146,8 +146,7 @@ export default function UnitBuilder({initial,item,student,family=false}:{initial
   const [filter,search]=useState('');
   const [show,preview]=useState(false);
   const [levels,change]=useState(initial.request.level);
-  const parsedGrades=gradeLabels(levels);
-  const grades=u.request.learner_context?.declared_grades.length ? u.request.learner_context.declared_grades : parsedGrades.length ? parsedGrades : ['Unspecified level'];
+  const grades=guideGradeLabels(levels,u.request.learner_context);
   const order=sequence(u);
   const selected=u.parts.filter(p=>p.selected);
   const days=({'Quick introduction':1,'Individual investigation':1,'One week':4,'Four weeks':16,'Semester':72} as Record<string,number>)[u.depth]||Number(u.depth)||Math.max(1,order.length);

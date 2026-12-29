@@ -40,7 +40,7 @@ def available_sources(context=(), *, include_catalog=True, topic=""):
         word in topic for word in ("anatomy", "muscle", "massage", "movement", "locomotion")
     )
     sources = {
-        resource["id"]: dict(resource)
+        resource["id"]: {**resource, "evidence_scope": "image_description" if resource["kind"] == "image" else "link_metadata"}
         for resource in CATALOG
         if include_catalog
         or (equine_anatomy and resource["id"] == PLATE_SOURCE["id"])
@@ -57,10 +57,14 @@ def available_sources(context=(), *, include_catalog=True, topic=""):
         sources[identity] = {
             "id": identity,
             "kind": "link",
+            # The router supplied a link and description, not the full text of the linked page.
+            "evidence_scope": "link_metadata",
             "title": str(source.get("title") or "Source"),
             "url": url,
             "content": str(source.get("description") or source.get("content") or "")[:1000],
             "attribution": source.get("attribution"),
+            **({"license_url": source["license_url"]} if isinstance(source.get("license_url"), str)
+               and source["license_url"].startswith("https://") else {}),
         }
     return sources
 
@@ -102,6 +106,7 @@ def resolve_materials(draft, sources):
                 "title": example.title,
                 "content": example.text,
                 "attribution": "Illustrative example written for this exploration; not a quotation or historical source.",
+                "evidence_scope": "illustrative_example",
             }
         )
     if draft.unavailable:

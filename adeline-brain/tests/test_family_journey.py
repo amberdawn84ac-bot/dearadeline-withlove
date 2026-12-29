@@ -1127,6 +1127,37 @@ async def test_unit_map(monkeypatch):
             part = copy["parts"][0]
             assert part["target"] == skill and not part["lesson"] and not part["complete"]
             assert [x["grade"] for x in part["guide"]["lanes"]] == ["6"]
+            # A second same-grade child gets a separate copy and a different
+            # readiness result because the foundation was actually demonstrated.
+            sibling_id, attempt_id = str(uuid4()), str(uuid4())
+            conn = await config.get_db_conn()
+            try:
+                await conn.execute('INSERT INTO "User"(id,name,email,role,"parentId","gradeLevel") VALUES($1,$1,$2,$3,$4,$5)',
+                                   sibling_id, sibling_id+"@example.org", "STUDENT", parent, "6")
+                await conn.execute("""INSERT INTO "EvidenceAttempt"(id,"studentId","canonicalSlug","lessonId",kind,content,"submissionKey")
+                    VALUES($1,$2,'synthetic','another-unit','response','{"text":"compared temperature"}'::jsonb,$1)""",
+                                   attempt_id,sibling_id)
+                await conn.execute("""INSERT INTO "EvidenceEvaluation"(id,"attemptId","evaluatorId","skillId",result,reasoning)
+                    VALUES($1,$2,$3,$4,'demonstrated','teacher fixture')""",str(uuid4()),attempt_id,parent,foundation)
+                await conn.execute("""INSERT INTO "StudentSkillState"("studentId","skillId",status,"lastEvidenceId","lastDemonstratedAt")
+                    VALUES($1,$2,'demonstrated',$3,now())""",sibling_id,foundation,attempt_id)
+            finally:
+                await conn.close()
+            assert checked(await client.post(route,json={**payload,"child":sibling_id},headers=adult))["created"]
+            second_headers = {"Authorization":"Bearer "+token(sibling_id)}
+            second = checked(await client.get(root,headers=second_headers))[0]["item"]
+            assert second != assigned
+            assert checked(await client.get(root+"/"+second,headers=kid)) is None
+            assert checked(await client.get(root+"/"+assigned,headers=second_headers)) is None
+            sibling_focus = dict(lane=lanes[1].model_dump(), title="Heat transfer", question="How can heat transfer?",target=skill)
+            assert checked(await client.post(root+"/adaptive/plan", json=sibling_focus, headers=second_headers))["checks"] == []
+            assert checked(await client.post(root+"/adaptive/plan", json=sibling_focus, headers=kid))["checks"] == ["Check first • Temperature"]
+            updated = checked(await client.get(path,headers=adult))
+            updated["parts"][0]["guide"]["opening"] = "A revised opening for a future family investigation."
+            assert checked(await client.put(path,json=updated,headers=adult))["revision"] == 2
+            assert checked(await client.get(root+"/"+assigned,headers=kid))["parts"][0]["guide"]["opening"] == guide.opening
+            assert checked(await client.get(root+"/"+second,headers=second_headers))["parts"][0]["guide"]["opening"] == guide.opening
+
             assert (await client.get(path,headers={"Authorization":"Bearer "+token(str(uuid4()))})).json() is None
     finally:
         await config.close_db_pool()
@@ -2114,6 +2145,16 @@ async def test_cross_unit_review_queue_is_current_learner_owned_and_read_only():
             assert checked(await client.get(path, headers=headers(sibling))) == []
             assert checked(await client.get(path, headers=headers(adult))) == []
             assert checked(await client.get(path, headers=headers(learner))) == rows
+            coverage = checked(await client.get("/curriculum/library/coverage", headers=headers(learner)))
+            assert len(coverage["tracks"]) == 10
+            assert all(len(track["grades"]) == 14 for track in coverage["tracks"])
+            assert "not proof" in coverage["scope"]
+            for label, expected in (("due","demonstrated"), ("developing","developing"),
+                                    ("foreign","not_started"), ("mismatch","not_started")):
+                library = checked(await client.get(f"/curriculum/students/{learner}/library",
+                    params={"q": keys[label]}, headers=headers(learner)))
+                assert library["items"][0]["progress"] == expected
+
             # Neither a read nor another account's fabricated review ID can
             # create a lesson or write evidence/mastery.
             wrong = await client.post("/brain/classroom/"+sibling+"/"+rows[0]["item_id"],

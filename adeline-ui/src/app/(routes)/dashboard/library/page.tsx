@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
+import CatalogCoverage from '@/components/curriculum/CatalogCoverage';
 import { BookOpen, ChevronDown, ChevronLeft, ChevronRight, Search, Compass } from 'lucide-react';
 import { DashboardAccess } from '@/components/nav/DashboardAccess';
 import { useStudent } from '@/lib/useStudent';
@@ -113,6 +114,7 @@ export function CurriculumLibrary({studentId}:{studentId?:string}) {
           <Link key={id} href={'/dashboard/lesson/' + id} className="inline-flex min-h-11 items-center rounded-lg bg-[#d8b976] px-4 py-2 text-sm font-semibold text-[#183d32]">{lesson.linkLabel}</Link>)}
       </div>}
     </header>
+    {!studentId&&<CatalogCoverage/>}
     <section aria-label="Find curriculum" className="mt-5 grid min-w-0 gap-3 rounded-2xl border border-[#dfd4bd] bg-[#fffdf7] p-4 sm:grid-cols-[minmax(0,1fr)_12rem]">
       <label className="grid min-w-0 gap-1 text-sm font-semibold">Search subjects and topics
         <span className="flex min-w-0 items-center gap-2 rounded-lg border border-[#c8c1ad] bg-white px-3"><Search size={18} aria-hidden="true"/>

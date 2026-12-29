@@ -466,3 +466,16 @@ async def open_library_target(
                 "level": level, "targets": [entry["id"]], "materials": "", "action": "plan"}}
     finally:
         await conn.close()
+
+
+@router.get("/library/coverage")
+async def library_coverage(response: Response, _: str = Depends(get_current_user_id)):
+    """Current catalog integrity only; contains no learner or family records."""
+    from app.services.catalog_coverage import audit_catalog
+
+    response.headers["Cache-Control"] = "private, no-store"
+    conn = await get_db_conn()
+    try:
+        return await audit_catalog(conn)
+    finally:
+        await conn.close()

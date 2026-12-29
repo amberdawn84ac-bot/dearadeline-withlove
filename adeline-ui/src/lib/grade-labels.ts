@@ -1,3 +1,4 @@
+import type { LearnerContext } from './classroom-client';
 // Mirror the classroom's explicit-grade adapter. Never infer grades from ages.
 export function gradeLabels(level: string): string[] {
   let text = level.trim().toLowerCase().replace(/^family\b\s*/, '');
@@ -16,4 +17,13 @@ export function gradeLabels(level: string): string[] {
 }
 export function sameGradeLanes(lanes: { grade: string }[], grades: string[]): boolean {
   return JSON.stringify(lanes.map(lane => lane.grade).sort()) === JSON.stringify([...grades].sort());
+}
+
+// Structured context is authoritative; an individual working level takes
+// precedence over the declared school grade without changing the latter.
+export function guideGradeLabels(level: string, context?: LearnerContext | null): string[] {
+  const labels = context
+    ? context.mode === 'individual' && context.working_grade ? [context.working_grade] : context.declared_grades
+    : gradeLabels(level);
+  return labels.length ? labels : ['Unspecified level'];
 }

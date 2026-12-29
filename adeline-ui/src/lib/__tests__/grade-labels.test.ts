@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { gradeLabels, sameGradeLanes } from '../grade-labels';
+import { gradeLabels, guideGradeLabels, sameGradeLanes } from '../grade-labels';
 
 describe('explicit grade lanes', () => {
   it.each([
@@ -20,4 +20,9 @@ describe('explicit grade lanes', () => {
     expect(sameGradeLanes([{grade:'1'}, {grade:'6'}], ['6','1'])).toBe(true);
     expect(sameGradeLanes([{grade:'1'}, {grade:'6'}], ['1','7'])).toBe(false);
   });
+});
+
+it('uses a structured individual working grade without assuming mastery or changing the declared grade', () => {
+  expect(guideGradeLabels('8', {version:'learner-context-v1',mode:'individual',declared_grades:['8'],working_grade:'5',supports:[],language:'en'})).toEqual(['5']);
+  expect(guideGradeLabels('1, 6, 11', {version:'learner-context-v1',mode:'family',declared_grades:[],supports:[],language:'en'})).toEqual(['Unspecified level']);
 });
