@@ -2,7 +2,8 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from tests.fixtures_quality_accounts import quality_accounts, headers_for, requires_db  # noqa: F401
+from tests.fixtures_quality_accounts import quality_accounts as _quality_accounts  # noqa: F401
+from tests.fixtures_quality_accounts import headers_for, requires_db
 
 pytestmark = [requires_db, pytest.mark.asyncio]
 

@@ -26,7 +26,7 @@ def headers_for(user_id):
     return {"Authorization": f"Bearer {token}"}
 
 
-@pytest_asyncio.fixture
+@pytest_asyncio.fixture(name="quality_accounts")
 async def quality_accounts(monkeypatch):
     db = urlparse(config.POSTGRES_DSN)
     assert config.ADELINE_ENV == "test"
