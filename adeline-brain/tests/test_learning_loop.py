@@ -498,3 +498,33 @@ async def test_outline_grounding_uses_real_catalog_and_labels_unmatched_nodes(db
     assert {c.id for c in groups[1]} <= {"market","ratio-1"}
     assert groups[2] == []
     assert await db.fetchval('SELECT COUNT(*) FROM "StudentSkillState"') == 0
+
+
+@pytest.mark.asyncio
+async def test_scene_bound_review_does_not_assess_an_unbound_response(db):
+    from app.curriculum.classroom import TARGET_BINDING_REVISION
+
+    get = AsyncMock(return_value=db)
+    with (
+        patch("app.api.classrooms.get_db_conn", get),
+        patch("app.services.classroom_assessment.get_db_conn", get),
+        patch("app.services.curriculum_state.get_db_conn", get),
+        patch("app.services.learning_loop.refresh_learning_projection", new=AsyncMock()),
+        patch("app.services.classroom_assessment.refresh_learning_projection", new=AsyncMock()),
+    ):
+        await seed_classroom(db)
+        raw = await db.fetchval('SELECT "metadataJson" FROM "StudentExperience" WHERE id=\'experience\'')
+        doc = json.loads(raw) if isinstance(raw,str) else raw
+        doc["skill_binding_contract"] = TARGET_BINDING_REVISION
+        # This particular scene only collected work, and was not bound to a target.
+        doc["blueprint"]["scenes"][2]["review_targets"] = []
+        await db.execute('UPDATE "StudentExperience" SET "metadataJson"=$1::jsonb WHERE id=\'experience\'',json.dumps(doc))
+        await classrooms.save_response("child","lesson",classrooms.Submission(
+            scene_id="s2",text="Both samples have the same ratio because both quantities were doubled in the second mixture.",
+            submission_key="unbound-independent-work"),_user="child")
+        reader = AsyncMock()
+        result = await assess_saved_work("child","lesson","unbound-independent-work",reader)
+        assert result["status"]=="unmapped"
+        reader.assert_not_awaited()
+        assert await db.fetchval('SELECT COUNT(*) FROM "EvidenceEvaluation"')==0
+        assert await db.fetchval('SELECT COUNT(*) FROM "EvidenceAttempt"')==1

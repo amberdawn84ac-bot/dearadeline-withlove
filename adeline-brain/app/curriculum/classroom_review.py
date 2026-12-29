@@ -69,7 +69,12 @@ concept explanations, false promises of visual or practical interactions, empty
 activities, inaccessible steps, answer leakage, inadequate age differentiation,
 and failures to teach before asking for an independent final check.
 Use the provided request, learner context, exact curriculum targets and supplied
-source metadata to evaluate task fit. Source metadata establishes only what it
+source metadata to evaluate task fit. For each scene with planned review_targets,
+inspect the actual learner task and success criteria against the exact supplied
+target descriptions. If an independent assignment cannot elicit the intended
+reasoning, flag the necessary independent_evidence gap on that scene; do not
+give away the answer or pretend unbound objectives are covered.
+Source metadata establishes only what it
 actually says, not proof that a linked page was read. Never invent source access
 or student work. Flag unsupported specific claims that need verification; basic
 established subject explanations do not require invented citations.

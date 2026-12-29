@@ -92,6 +92,8 @@ async def test_new_targeted_classroom_plans_with_server_context_and_persists_sna
     def row(_student, _item, **data):
         return {"id": "experience", "title": data["title"], "metadata": data["metadata"]}
 
+    planned = valid_plan()
+    next(b for b in planned["scenes"] if b["purpose"] == "independent_check")["review_targets"] = ["actual-skill"]
     with (
         patch("app.services.rate_limit.enforce_rate_limit", AsyncMock()),
         patch.object(api, "get_db_conn", AsyncMock(return_value=conn)),
@@ -102,7 +104,7 @@ async def test_new_targeted_classroom_plans_with_server_context_and_persists_sna
         patch.object(api.canonical_store, "get", AsyncMock(return_value=None)),
         patch.object(api.canonical_store, "save", AsyncMock()),
         patch("app.services.resource_router.resource_router.search", AsyncMock(return_value={})),
-        patch.object(api, "generate_json", AsyncMock(return_value=Blueprint.model_validate(valid_plan()))) as author,
+        patch.object(api, "generate_json", AsyncMock(return_value=Blueprint.model_validate(planned))) as author,
     ):
         first = await api.prepare_classroom("child", "new-a", request)
         second = await api.prepare_classroom("sibling", "new-a", request)

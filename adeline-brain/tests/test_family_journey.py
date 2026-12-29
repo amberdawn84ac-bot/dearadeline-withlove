@@ -548,7 +548,9 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
         if schema is classrooms.Blueprint:
             assert [t["id"] for t in context["curriculum_targets"]] == [skill]
             authored.append("plan")
-            return classrooms.validate_draft(schema, json.dumps(valid_plan()), context)
+            plan = valid_plan()
+            next(b for b in plan["scenes"] if b["purpose"] == "independent_check")["review_targets"] = [skill]
+            return classrooms.validate_draft(schema, json.dumps(plan), context)
         if schema is classrooms.Scene:
             brief = context["requested_scene"]
             draft = next(s for s in reference.scenes if s.id == brief["id"])

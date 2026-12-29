@@ -178,3 +178,31 @@ def validate_teaching_scene(
         raise ValueError(
             "Reference each supplied source by its exact ID, at most once per scene."
         )
+
+
+def validate_review_target_bindings(blueprint: Blueprint, targets: list[dict]) -> None:
+    """Structural alignment gate: binding is a planned opportunity, not mastery."""
+    allowed = {t["id"] for t in targets}
+    for brief in blueprint.scenes:
+        ids = brief.review_targets
+        if len(set(ids)) != len(ids) or set(ids) - allowed:
+            raise ValueError(f"{brief.id}: review_targets must use distinct supplied curriculum IDs.")
+        if ids and brief.purpose not in {"independent_attempt", "practice", "independent_check", "apply"}:
+            raise ValueError(f"{brief.id}: bind a target only to a scene that requests learner work.")
+        if brief.purpose in {"independent_check", "apply"} and ids:
+            if brief.type != "pbl":
+                raise ValueError(f"{brief.id}: independent curriculum evidence must be an open project response, not selected answers.")
+    if allowed and not any(
+        b.purpose == "independent_check" and b.type == "pbl" and b.review_targets
+        for b in blueprint.scenes
+    ):
+        raise ValueError("A targeted classroom needs an independent open project check with exact review_targets.")
+    # Not every requested objective fits one lesson. The public plan will show the
+    # remaining IDs instead of pretending they are covered or awarding them.
+    return
+
+
+def independently_bound_ids(blueprint: Blueprint) -> set[str]:
+    return {target for brief in blueprint.scenes
+            if brief.purpose in {"independent_check", "apply"} and brief.type == "pbl"
+            for target in brief.review_targets}

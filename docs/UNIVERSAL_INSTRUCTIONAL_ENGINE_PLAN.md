@@ -195,3 +195,28 @@ for varied topics, authoritative target-to-final-scene binding, shared canonical
 delivery for siblings, universal cross-unit retrieval and existing-backend
 convergence. Do not label phase 2 exhaustive coverage or actual educational
 effectiveness verified merely from these changes.
+
+
+## Release 3 — task-bound curriculum evidence
+Release 2 merged as #170 after seven successful CI checks (1,040 full backend
+tests passed; the separate evidence-to-credit job passed 237 tests). Both
+Vercel and Railway served its matching main commit.
+
+The new-classroom authoring contract now supplies exact per-scene review target
+IDs from the server's existing curriculum allowlist. A targeted classroom must
+have a fresh open project independent check, because a selected answer cannot
+independently demonstrate a skill under the existing evidence contract. Review
+target IDs are validated for exact membership, uniqueness and task purpose.
+Independent application bindings also require an open project. Actual
+scene-level review receives only the intersection of requested targets and this
+scene's binding; saved unbound work is still reviewable as an artifact, not
+automatically assessed against unrelated objectives. The plan exposes requested
+objectives not attached to a fresh independent task. Existing documents and
+historical reviews remain readable; no migrations or automatic awards.
+The quality reviewer checks the actual scene task against its bound description.
+This is structural and evidence-policy enforcement, not a guarantee of model
+semantic accuracy or learning efficacy.
+
+Still open: automatic selection of curriculum targets for arbitrary unscoped
+single lessons (maps provide suggestions and task-based matching today), long
+multi-objective sequencing/bridging and all remaining phase acceptance gates.

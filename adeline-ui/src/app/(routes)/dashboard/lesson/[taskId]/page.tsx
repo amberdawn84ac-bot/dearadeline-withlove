@@ -147,6 +147,11 @@ function StudentExperience({ student, itemId }: { student: NonNullable<ReturnTyp
       </form>}
       {state?.plan && <div className="mt-7 space-y-5"><h2 className="text-2xl">{state.plan.title}</h2><p className="text-lg">{state.plan.essential_question}</p><p>{state.plan.understanding}</p><ol className="list-decimal space-y-3 pl-5">{state.plan.scenes?.map(scene => <li key={scene.id}><b>{scene.title}</b><p className="mt-1 text-sm leading-6">{scene.objective}</p></li>)}</ol><p><b>What they’ll show:</b> {state.plan.demonstration}</p></div>}
       {state?.plan && state.instructional_context && <ReadinessSummary context={state.instructional_context} />}
+      {!!state?.unbound_curriculum_targets?.length && <details className="mt-4 rounded-xl border p-4">
+        <summary className="font-semibold cursor-pointer">Objectives that need a separate demonstration</summary>
+        <p className="mt-2 text-sm">This lesson is not claiming independent coverage of every selected objective.</p>
+        <ul className="list-disc pl-5 mt-2">{state.unbound_curriculum_targets.map(t=><li key={t.id}>{t.title}</li>)}</ul>
+      </details>
       {custom&&state?.phase==='planned'&&<button className="mr-5 underline min-h-11" disabled={busy} onClick={()=>void mapUnit()}>Map this as a full unit</button>}
       {state?.phase === 'planned' && <button onClick={() => void act('build')} disabled={busy || waitingToRetry} className="mt-7 min-h-12 rounded-xl bg-[#183d32] px-6 py-3 text-white disabled:opacity-50">{busy ? 'Starting…' : 'Let’s explore'}</button>}
       {state?.phase === 'building' && <p role="status" className="mt-7 rounded-xl bg-[#f2ead7] p-5">Adeline is preparing your exploration. {state.built_scenes ?? 0} scenes saved. You can return to this page.</p>}
