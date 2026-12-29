@@ -9,7 +9,7 @@
     "dev": "tsup src/index.ts --format cjs --dts --out-dir dist --watch",
     "test": "vitest run",
     "test:watch": "vitest",
-    "lint": "eslint src/**/*.ts"
+    "lint": "node ../scripts/frontend-lint.mjs src"
   },
   "dependencies": {
     "zod": "^4.6.7"

@@ -1,5 +1,7 @@
 # Dear Adeline product audit and implementation plan
 
+> **Historical findings, not a live bug list.** The October classroom rebuild disables the legacy Space/experience routes and archives Adeline World. For current, bounded evidence and unresolved gaps see [CAPABILITY_CONTRACT.md](CAPABILITY_CONTRACT.md) and [CODE_QUALITY_REMEDIATION.md](CODE_QUALITY_REMEDIATION.md). The original findings are preserved below for traceability.
+
 ## Product promise
 
 Dear Adeline should behave like an experienced, curious mentor who already knows the

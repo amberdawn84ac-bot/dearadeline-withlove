@@ -1020,13 +1020,12 @@ export const fetchProject = getProject;
 
 export interface StartProjectResponse {
   project_id: string;
-  student_id: string;
-  started: boolean;
+  message: string;
 }
 
 /**
- * POST /projects/{projectId}/start — marks the project started for a student.
- * Records intent so the registrar can track time-to-completion.
+ * POST /projects/{projectId}/start — authorizes entering the project guide.
+ * Does not record a journal entry or automatically award credit.
  */
 export async function startProject(
   projectId: string,
