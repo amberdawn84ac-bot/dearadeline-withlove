@@ -49,6 +49,10 @@ class QualityFinding(BaseModel):
         return self
 
 
+class ClassroomQualityPending(ValueError):
+    """A draft remains unpublished after the bounded review/repair cycle."""
+
+
 class QualityReview(BaseModel):
     model_config = ConfigDict(extra="forbid")
     findings: list[QualityFinding] = Field(min_length=2, max_length=5)
@@ -366,7 +370,7 @@ async def review_and_repair(
         if not repairs:
             return scenes, review.model_dump()
         if attempt == max_passes - 1:
-            raise ValueError("Classroom quality review still found instructional gaps.")
+            raise ClassroomQualityPending("Classroom quality review still found instructional gaps.")
         for i, brief in enumerate(blueprint.scenes):
             if brief.id not in repairs:
                 continue

@@ -43,7 +43,7 @@ from app.curriculum.classroom_quality import (
     portfolio_requested, validate_review_target_bindings, independently_bound_ids,
 )
 from app.curriculum.classroom_review import (
-    QualityReview, review_and_repair, scene_evidence_catalog,
+    ClassroomQualityPending, QualityReview, review_and_repair, scene_evidence_catalog,
 )
 from app.curriculum.classroom_authoring_contract import (
     AUTHORING_SCENE_GROUPS as AUTHORING_SCENE_GROUPS,
@@ -787,6 +787,8 @@ async def build_document(student_id, item_id):
                     phase="failed",
                     error=exc.detail
                     if isinstance(exc, HTTPException)
+                    else "Teaching review found gaps. Your draft is saved but is not ready to teach. Resume preparing to check it again."
+                    if isinstance(exc, ClassroomQualityPending)
                     else "This exploration could not be completed. Saved scenes can be resumed.",
                     retry_at=time.time()
                     + int((exc.headers or {}).get("Retry-After", "60"))

@@ -5,7 +5,7 @@ import pytest
 
 from app.curriculum.classroom import Blueprint, Scene
 from app.curriculum.classroom_review import (
-    QualityReview, checked_review, review_and_repair,
+    ClassroomQualityPending, QualityReview, checked_review, review_and_repair,
 )
 def basic_blueprint():
     return {
@@ -162,7 +162,7 @@ async def test_unresolved_quality_gaps_fail_closed():
     generate = AsyncMock(side_effect=[
         review("revise"), scenes[0], review("revise"), scenes[0], review("revise"),
     ])
-    with pytest.raises(ValueError, match="instructional gaps"):
+    with pytest.raises(ClassroomQualityPending, match="instructional gaps"):
         await review_and_repair(
             bp, scenes, generate=generate,
             make_scene_context=lambda brief, previous, text: {
