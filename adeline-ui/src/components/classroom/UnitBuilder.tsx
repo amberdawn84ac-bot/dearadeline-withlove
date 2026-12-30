@@ -1,9 +1,12 @@
 'use client';
 import { guideGradeLabels, sameGradeLanes } from '@/lib/grade-labels';
-import { accountFetch } from '@/lib/account-session';
+import { accountFetch, getActiveAccount } from '@/lib/account-session';
 import { scopedBearerToken } from '@/lib/account-auth';
 import {TRACKS,type ClassroomTrack} from '@/lib/classroom-client';
 import Link from 'next/link';
+import { initialJourneySelection, journeyBranches, journeySequence } from '@/lib/journey-model';
+import JourneyReadiness from './JourneyReadiness';
+import { getSavedTodayPlan } from '@/lib/brain-client';
 import {useEffect,useState} from 'react';
 import {getClassroom,listSavedClassroomWork,type SavedClassroomRecord,prepareClassroom,type ClassroomRequest} from '@/lib/classroom-client';
 
@@ -11,9 +14,9 @@ type CurriculumCandidate={id:string;title:string;track:string;level:string;kind:
 type Topic={section:string; title:string; question:string; needs:number[]; understanding?:string; independent_evidence?:string; curriculum_candidates?:CurriculumCandidate[]; mapping_status?:'not_checked'|'candidates'|'no_match'|'unavailable'};
 type Lane={grade:string;check:string;teach:string;task:string;hint:string;proof:string};
 type Guide={opening:string;materials:string[];steps:string[];lanes:Lane[];together:string};
-type Adaptation={labels:string[];targets:string[];checks:string[];instruction:string};
+type Adaptation={labels:string[];targets:string[];checks:string[];instruction:string;primary_track?:ClassroomTrack|null};
 type Part=Topic & {adaptation?:Adaptation|null;target?:string;key:string;selected:boolean;complete:boolean;parent:string;needs_keys:string[];lesson:string;guide?:Guide|null};
-export type Unit={parts:Part[];request:ClassroomRequest;revision:number;depth:string;options:string[];foundations:boolean};
+export type Unit={journey?:boolean;journey_started?:boolean;parts:Part[];request:ClassroomRequest;revision:number;depth:string;options:string[];foundations:boolean};
 const choices=['Hands-on experiments','Primary sources','Living books','Simulations','Biblical connections','Everyday applications','Individual work','Group projects','Careers','Field trips','Entrepreneurship','Credit evidence'];
 const btn='min-h-11 rounded-xl border border-[#b8c9b9] bg-white px-3 py-2 font-semibold text-sm text-[#183d32] disabled:opacity-50';
 const main='min-h-12 rounded-xl bg-[#183d32] px-4 py-3 font-semibold text-white disabled:opacity-50';
@@ -75,29 +78,22 @@ export function UnitShelf({student=""}:{student?:string}){
   const [error,fail]=useState(false);
   useEffect(()=>{void unitApi<typeof units>('').then(set).catch(()=>fail(true));},[]);
   if(error)return <p>Could not load saved units. Refresh to retry.</p>;
-  return <><ProgressPanel student={student}/>{units.length?<section className="space-y-2"><h2 className="font-serif text-3xl">My units</h2>{units.map(u=><Link className="block rounded-xl border bg-white p-4 [overflow-wrap:anywhere]" key={u.item} href={path(u.item)}>{u.topic} · {u.count} investigations →</Link>)}</section>:null}</>;
+  return <><ProgressPanel student={student}/>{units.length?<section className="space-y-2"><h2 className="font-serif text-3xl">Saved journeys and units</h2>{units.map(u=><Link className="block rounded-xl border bg-white p-4 [overflow-wrap:anywhere]" key={u.item} href={path(u.item)}>{u.topic} · {u.count} investigations →</Link>)}</section>:null}</>;
 }
-async function outline(request:ClassroomRequest,branch='',parent='',family=false){
-  const {nodes}=await unitApi<{nodes:Topic[]}>('/outline',{topic:request.topic,branch,track:request.track,level:request.level},'POST',family);
+async function outline(request:ClassroomRequest,branch='',parent='',family=false,journey=false){
+  const {nodes}=await unitApi<{nodes:Topic[]}>('/outline',{topic:request.topic,branch,track:journey?null:request.track,level:request.level},'POST',family);
   const ids=nodes.map(()=>uuid());
   return nodes.map((node,i):Part=>({...node,key:ids[i],needs_keys:node.needs.map(n=>ids[n-1]),parent,selected:!parent,complete:false,lesson:''}));
 }
-export async function makeUnit(request:ClassroomRequest,item:string,family=false){
-  const unit:Unit={request,parts:await outline(request,'','',family),depth:'Comprehensive mastery',revision:0,foundations:true,options:[choices[0],choices[5],choices[6],choices[7]]};
+export async function makeUnit(request:ClassroomRequest,item:string,family=false,journey?:{depth:string;studentId:string}){
+  if(journey&&getActiveAccount()?.id!==journey.studentId)throw Error('Your learner session changed.');
+  const parts=await outline(request,'','',family,!!journey);
+  if(journey&&getActiveAccount()?.id!==journey.studentId)throw Error('Your learner session changed.');
+  const unit:Unit={journey:!!journey,journey_started:false,request,parts:journey?initialJourneySelection(parts,journey.depth):parts,depth:journey?.depth||'Comprehensive mastery',revision:0,foundations:true,options:[choices[0],choices[5],choices[6],choices[7]]};
   unit.revision=(await unitApi<{revision:number}>('/'+item,unit,'PUT',family)).revision;
   return unit;
 }
-function sequence(unit:Unit){
-  const seen=new Set<string>(), ordered:Part[]=[];
-  function add(p:Part){
-    if(seen.has(p.key)||p.complete)return;
-    seen.add(p.key);
-    if(unit.foundations)for(const k of p.needs_keys){const prev=unit.parts.find(x=>x.key===k);if(prev)add(prev);}
-    ordered.push(p);
-  }
-  unit.parts.filter(x=>x.selected).forEach(add);
-  return ordered;
-}
+function sequence(unit:Unit){return journeySequence(unit.parts,unit.foundations);}
 
 type Child={id:string;name:string;grade:string|null};
 function SkillPicker({part,choose,family}:{part:Part;family:boolean;choose:(id:string)=>void}){
@@ -134,6 +130,20 @@ export default function UnitBuilder({initial,item,student,family=false}:{initial
   const [children,roster]=useState<Child[]>([]);
   const [work,records]=useState<SavedClassroomRecord[]>([]);
   const [warning,warn]=useState('');
+  const [academic,setAcademic]=useState<{priorityIds:string[];developingIds:string[];gaps:{bucket:string;remaining:number}[]}|null>(null);
+  useEffect(()=>{
+    if(!initial.journey||family||!student)return;
+    let active=true;
+    void Promise.allSettled([getSavedTodayPlan(student),unitApi<Progress>('/adaptive/progress')]).then(([plan,progress])=>{
+      if(!active)return;
+      const saved=plan.status==='fulfilled'?plan.value:null;
+      const courses=progress.status==='fulfilled'?progress.value.courses:[];
+      const priorityIds=[...(saved?.grade_standards||[]).filter(s=>!s.mastered).map(s=>s.standard_id),...courses.flatMap(course=>course.missing)];
+      const developingIds=progress.status==='fulfilled'?progress.value.skills.filter(s=>s.status==='developing').map(s=>s.id):[];
+      setAcademic(saved||progress.status==='fulfilled'?{priorityIds,developingIds,gaps:saved?.graduation_progress.is_high_school?saved.credit_gaps.filter(g=>g.remaining>0):[]}:null);
+    });
+    return ()=>{active=false;};
+  },[initial.journey,family,student]);
   useEffect(()=>{
     let active=true;
     if(family)unitApi<Child[]>('/family/children',undefined,'GET',true).then(data=>{if(active)roster(data);}).catch(()=>{if(active)warn('Family list unavailable.');});
@@ -144,15 +154,20 @@ export default function UnitBuilder({initial,item,student,family=false}:{initial
   const [busy,lock]=useState(false);
   const [extra,edit]=useState('');
   const [filter,search]=useState('');
-  const [show,preview]=useState(false);
+  const [show,preview]=useState(!!initial.journey_started);
+  const [section,setSection]=useState('');
   const [levels,change]=useState(initial.request.level);
   const grades=guideGradeLabels(levels,u.request.learner_context);
   const order=sequence(u);
+  const branches=journeyBranches(u.parts);
+  const nextPart=order.find(p=>p.lesson&&(work.find(w=>w.item_id===p.lesson)?.review_status!=='reviewed'||p.adaptation?.targets.some(id=>academic?.developingIds.includes(id))))||order.find(p=>!p.lesson)||order[0];
+  const hasPriority=(p:Part)=>!!academic&&!!p.curriculum_candidates?.some(candidate=>academic.priorityIds.includes(candidate.id));
   const selected=u.parts.filter(p=>p.selected);
   const days=({'Quick introduction':1,'Individual investigation':1,'One week':4,'Four weeks':16,'Semester':72} as Record<string,number>)[u.depth]||Number(u.depth)||Math.max(1,order.length);
   const update=(patch:Partial<Unit>)=>{set({...u,...patch});msg('Unsaved changes');};
   const replace=(p:Part,patch:Partial<Part>)=>u.parts.map(x=>x.key===p.key?{...x,...patch}:x);
   async function save(next:Unit){
+    if(u.journey&&!family&&getActiveAccount()?.id!==student)throw Error('Your learner session changed.');
     const result=await unitApi<{revision:number}>('/'+item,next,'PUT',family);
     const saved={...next,revision:result.revision};
     set(saved);msg('Unit saved');return saved;
@@ -177,57 +192,97 @@ export default function UnitBuilder({initial,item,student,family=false}:{initial
         throw Error('Guide saved. Curriculum matching failed. Retry or select a review target manually.');
       }
     }
+    // Pause on a newly aligned journey so the learner can see current foundations before starting.
+    if(u.journey&&!p.lesson&&adaptation?.targets.length&&!p.adaptation){
+      await save({...u,request,parts:replace(p,{guide,adaptation})});
+      msg('Your route is personalized. Check the foundations below or begin the investigation.');
+      return;
+    }
     const lesson=p.lesson||'new-'+uuid();
     await save({...u,request,parts:replace(p,{guide,lesson,adaptation})});
     msg('Teaching guide saved. Planning your interactive lesson…');
-    await prepareClassroom(student,lesson,{...request,targets:adaptation?.targets??(guide.lanes.length===1?(p.target?[p.target]:request.targets):[]),topic:(request.topic+' — '+p.title).slice(0,500),action:'plan',
+    await prepareClassroom(student,lesson,{...request,track:adaptation?.primary_track||request.track,targets:adaptation?.targets??(guide.lanes.length===1?(p.target?[p.target]:request.targets):[]),topic:(request.topic+' — '+p.title).slice(0,500),action:'plan',
       learning_need:[p.question,...guide.lanes.map(l=>l.grade+' — '+l.task+' Evidence: '+l.proof),...(adaptation?[adaptation.instruction]:[]),p.understanding||'',p.independent_evidence||'',u.depth,u.options.join(', '),guide.lanes.length===1?'Teach only grade '+guide.lanes[0].grade:'Teach each grade separately after a common hook.',guide.opening].join('\n').slice(0,2000)});
     msg('Your guide and interactive lesson are ready to open.');
   }
   const move=(i:number,step:number)=>{const parts=[...u.parts];parts.splice(i+step,0,...parts.splice(i,1));update({parts});};
   return <section className="mx-auto min-w-0 max-w-4xl space-y-5 [overflow-wrap:anywhere]">
-    {!family&&<Link className="underline" href="/dashboard/spaces">All explorations</Link>}
+    {!family&&<Link className="underline" href={u.journey?'/dashboard/journeys':'/dashboard/spaces'}>{u.journey?'← My journeys':'All explorations'}</Link>}
     <h1 className="font-serif text-4xl">{u.request.topic}</h1>
-    <p>Choose the whole unit or just the questions you want to investigate. Expand a topic to add smaller investigations.</p>
+    <p>{u.journey?'Choose where you want to go. Explore the entire topic or follow the questions that interest you. Adeline will check your foundations before each investigation.':'Choose the whole unit or just the questions you want to investigate. Expand a topic to add smaller investigations.'}</p>
     <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 rounded-2xl border bg-[#fff9ec] p-3">
       <strong>{selected.length} selected · {order.length} to study</strong>
       <button className={btn} disabled={busy} onClick={()=>void run(()=>save(u))}>Save</button>
-      <button className={main} disabled={busy||(!show&&!order.length)} onClick={()=>void run(async()=>{await save(u);preview(!show);window.scrollTo(0,0);})}>{show?'Edit map':'Build my unit'}</button>
+      <button className={main} disabled={busy||(!show&&!order.length)} onClick={()=>void run(async()=>{await save({...u,journey_started:u.journey?!show:u.journey_started});preview(!show);window.scrollTo(0,0);})}>{show?'Edit map':u.journey?'Build my journey':'Build my unit'}</button>
       <p role="status" className="w-full text-sm">{note}</p>
     </div>
     {warning&&<p role="alert">{warning}</p>}
+    {family&&show&&<section className="space-y-2 rounded-2xl border border-[#b8c9b9] bg-[#fffdf7] p-4">
+      <h2 className="font-serif text-xl">Share the selected journey</h2>
+      <p className="text-sm">Each learner receives a separate copy at their working grade, with their own readiness checks, lessons and independent evidence. Existing copies are never overwritten.</p>
+      {children.map(child=><button type="button" key={child.id} className={btn+' mr-2'} disabled={busy||!child.grade||!selected.length} onClick={()=>void run(async()=>{
+        const saved=await save(u);
+        const result=await unitApi<{created:boolean}>('/'+item+'/assign-journey',{child:child.id,grade:child.grade,revision:saved.revision},'POST',true);
+        msg(result.created?'Journey assigned to '+child.name+'.':'A journey already exists for '+child.name+'. Existing work preserved.');
+      })}>Assign to {child.name} · {child.grade||'set grade first'}</button>)}
+    </section>}
     <fieldset disabled={busy} className="min-w-0 space-y-4">
     {!show?<>
-      <label className="block">Grades together · separate with commas<input className={field} value={levels} maxLength={100} placeholder="1, 6, 11" onChange={e=>{change(e.target.value);update({request:{...u.request,level:e.target.value,learner_context:null}});}}/></label>
+      <label className="block">{family?'Grades together · separate with commas':'Working level'}<input className={field} value={levels} maxLength={100} placeholder="1, 6, 11" onChange={e=>{change(e.target.value);update({request:{...u.request,level:e.target.value,learner_context:null}});}}/></label>
       <label className="block">Study length<select className={field} value={/^\d+$/.test(u.depth)?'Custom':u.depth} onChange={e=>update({depth:e.target.value==='Custom'?'8':e.target.value})}>
         {['Quick introduction','Individual investigation','One week','Four weeks','Semester','Comprehensive mastery','Custom'].map(x=><option key={x}>{x}</option>)}</select></label>
       {/^\d+$/.test(u.depth)&&<label>Study days<input className={field} type="number" min={1} max={365} value={u.depth} onChange={e=>update({depth:String(Math.max(1,Math.min(365,Number(e.target.value))))})}/></label>}
       <details><summary className="cursor-pointer font-bold">Include in lessons · {u.options.length}</summary>
       <div className="grid gap-2 py-3 sm:grid-cols-2">{choices.map(x=><label key={x}><input type="checkbox" checked={u.options.includes(x)} onChange={e=>update({options:e.target.checked?[...u.options,x]:u.options.filter(v=>v!==x)})}/> {x}</label>)}</div></details>
-      <label className="block"><input type="checkbox" checked={u.foundations} onChange={e=>update({foundations:e.target.checked})}/> Include unfinished prerequisites before selected topics</label>
-      <div className="flex flex-wrap gap-2">{['Select all','Clear all','Recommend'].map((x,k)=><button key={x} className={btn} onClick={()=>update({parts:u.parts.map((p,i)=>({...p,selected:k===0||(k===2&&!p.complete&&(i===0||i===u.parts.length-1||!u.parts.slice(0,i).some(t=>t.section===p.section)))}))})}>{x}</button>)}</div>
+      <label className="block"><input type="checkbox" checked={u.foundations} onChange={e=>update({foundations:e.target.checked})}/> Include suggested foundations before selected topics</label>
+      <div className="flex flex-wrap gap-2">{['Select all','Clear all','Recommend'].map((x,k)=><button key={x} className={btn} onClick={()=>update({parts:u.parts.map((p,i)=>({...p,selected:k===0||(k===2&&!p.complete&&(i===0||i===u.parts.length-1||!u.parts.slice(0,i).some(t=>t.section===p.section)||(u.journey&&hasPriority(p))))}))})}>{x}</button>)}</div>
+      {u.journey&&<section aria-label="Explore topic branches" className="space-y-3">
+        <h2 className="font-serif text-2xl">Explore the branches</h2>
+        {academic?.gaps.length ? <details className="rounded-xl bg-[#fffdf7] p-3"><summary>Academic priorities from your saved plan</summary>{academic.gaps.map(g=><p key={g.bucket}>{g.bucket}: {g.remaining} credits remaining</p>)}<p className="text-sm">Connections are suggestions only; validated independent evidence and course review determine credit.</p></details>:null}
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {branches.map(b=><article key={b.title} className={'rounded-2xl border p-4 '+(section===b.title?'border-[#183d32] bg-[#e2eddd]':'bg-[#fffdf7]')}>
+            <button type="button" className="block min-h-11 w-full text-left font-serif text-xl" aria-pressed={section===b.title} onClick={()=>setSection(section===b.title?'':b.title)}>{b.title}</button>
+            <p className="text-sm">{b.selected} of {b.items.length} selected</p>
+            <button type="button" className="mt-2 min-h-11 text-sm font-semibold underline" onClick={()=>update({parts:u.parts.map(p=>p.section===b.title?{...p,selected:b.selected!==b.items.length}:p)})}>{b.selected===b.items.length?'Remove branch':'Choose branch'}</button>
+          </article>)}
+        </div>
+        {section&&<button type="button" className={btn} onClick={()=>setSection('')}>Show every investigation</button>}
+      </section>}
       <input className={field} placeholder="Find a question or topic" aria-label="Filter map" value={filter} onChange={e=>search(e.target.value)}/>
-      {u.parts.map((p,i)=>!([p.title,p.section,p.question].join(' ').toLowerCase().includes(filter.toLowerCase()))?null:<article className="rounded-2xl border bg-white p-4" key={p.key}>
+      {u.parts.map((p,i)=>(section&&section!==p.section)||!([p.title,p.section,p.question].join(' ').toLowerCase().includes(filter.toLowerCase()))?null:<article className="rounded-2xl border bg-white p-4" key={p.key}>
         <small>{p.parent?u.parts.find(t=>t.key===p.parent)?.title+' → ':''}{p.section}</small>
         <label className="block py-2 text-lg font-semibold"><input type="checkbox" checked={p.selected} onChange={e=>update({parts:replace(p,{selected:e.target.checked})})}/> {p.title}</label>
         <p>{p.question}</p>
+        {u.journey&&hasPriority(p)&&<p className="mt-2 text-sm font-semibold text-[#315d46]">Possible connection to a current academic priority (alignment still needs checking)</p>}
         {!!p.needs_keys.length&&<p className="my-2 text-sm">Suggested teaching order: builds on {p.needs_keys.map(k=>u.parts.find(t=>t.key===k)?.title).join(', ')}</p>}
         {p.lesson&&work.filter(w=>w.item_id===p.lesson).slice(0,1).map(w=><p key={w.id}>Latest saved work · {w.review_status||'Awaiting review'} {w.next_steps.join(' ')}</p>)}
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          {!u.parts.some(t=>t.parent===p.key)&&<button className={btn} onClick={()=>void run(async()=>{const more=await outline({...u.request,level:levels},p.title,p.key,family);const parts=[...u.parts];parts.splice(i+1,0,...more);search('');await save({...u,parts});})}>Expand</button>}
+          {!u.parts.some(t=>t.parent===p.key)&&<button className={btn} onClick={()=>void run(async()=>{const more=await outline({...u.request,level:levels},p.title,p.key,family,!!u.journey);const parts=[...u.parts];parts.splice(i+1,0,...more);search('');await save({...u,parts});})}>Expand</button>}
           <button className={btn} disabled={!i} aria-label={'Move up '+p.title} onClick={()=>move(i,-1)}>↑</button>
           <button className={btn} disabled={i===u.parts.length-1} aria-label={'Move down '+p.title} onClick={()=>move(i,1)}>↓</button>
-          <label><input type="checkbox" checked={p.complete} onChange={e=>update({parts:replace(p,{complete:e.target.checked})})}/> Already covered</label>
+          <label><input type="checkbox" checked={p.complete} onChange={e=>update({parts:replace(p,{complete:e.target.checked})})}/> {u.journey?'Set aside (not mastery)':'Already covered'}</label>
           {p.lesson&&<Link className="underline" href={path(p.lesson)+'?unit='+encodeURIComponent(item)}>Revisit</Link>}
         </div>
       </article>)}
       <input className={field} value={extra} maxLength={150} placeholder="Add your own investigation" aria-label="New investigation" onChange={e=>edit(e.target.value)}/>
       <button className={btn} disabled={extra.trim().length<2} onClick={()=>{update({parts:[...u.parts,{key:uuid(),title:extra.trim(),section:'Our questions',question:'What can we discover about '+extra.trim()+'?',needs:[],needs_keys:[],complete:false,selected:true,parent:'',lesson:''}]});edit('');}}>Add investigation</button>
     </>:<>
-      <p>{levels} · {days} study days. Lessons are prepared as you open each investigation. Previously prepared lessons keep their original settings.</p>
+      <p>{levels} · {days} planned study days. Lessons are prepared as you open each investigation. Previously prepared lessons keep their original settings.</p>
+      {u.journey&&<nav aria-label="Your learning route" className="space-y-3 rounded-2xl border border-[#b8c9b9] bg-[#fffdf7] p-4">
+        <h2 className="font-serif text-2xl">Your learning route</h2>
+        <p className="text-sm">{order.length} investigations. The route follows suggested topic order; actual readiness is checked before teaching.</p>
+        {nextPart&&<a href={'#journey-'+nextPart.key} className={main+' inline-flex items-center'}>Next discovery: {nextPart.title} ↓</a>}
+        <ol className="grid gap-2 sm:grid-cols-2">{order.map((part,index)=><li key={part.key}>
+          <a href={'#journey-'+part.key} className={'flex min-h-11 items-center gap-2 rounded-xl border px-3 py-2 text-sm '+(part.key===nextPart?.key?'border-[#183d32] bg-[#e2eddd]':'bg-white')}>
+            <span aria-hidden="true" className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#183d32] text-white">{index+1}</span>
+            <span className="min-w-0 flex-1">{part.title}<small className="block">{part.lesson?'Lesson saved':!part.selected?'Suggested foundation':part.section}</small></span>
+            <span aria-hidden="true">→</span>
+          </a>
+        </li>)}</ol>
+      </nav>}
       {order.map((p,i)=>{
         const first=1+Math.floor(i*days/order.length),last=Math.max(first,Math.floor((i+1)*days/order.length));
-        return <article className="space-y-3 rounded-2xl border bg-white p-5" key={p.key}>
+        return <article id={u.journey?'journey-'+p.key:undefined} className="scroll-mt-32 space-y-3 rounded-2xl border bg-white p-5" key={p.key}>
           <small>Day {first}{last>first?'–'+last:''} · {p.selected?p.section:'Prerequisite'}</small>
           <h2 className="font-serif text-2xl">{p.title}</h2><p>{p.question}</p>
           {p.understanding&&<p><b>Understand:</b> {p.understanding}</p>}
@@ -237,6 +292,8 @@ export default function UnitBuilder({initial,item,student,family=false}:{initial
             {p.adaptation.labels.map(x=><p key={x}>{x}</p>)}
             {p.adaptation.checks.map(x=><p key={x}>{x}</p>)}
           </div>}
+          {u.journey&&p.adaptation?.targets.length? <JourneyReadiness key={p.key+':'+u.revision} item={item} part={p.key} grade={levels} studentId={student} />:null}
+          {u.journey&&p.lesson&&work.filter(w=>w.item_id===p.lesson).slice(0,1).map(w=><div key={w.id} className="rounded-xl bg-[#faf6ea] p-3"><strong>Saved work</strong><p>{w.review_status==='reviewed'?'Reviewed evidence — inspect your feedback':w.review_status==='needs_review'?'Another look is needed':'Work saved; no mastery claim'}</p>{w.next_steps.map((s,j)=><p key={j}>{s}</p>)}</div>)}
           {!p.lesson&&<SkillPicker family={family} part={p} choose={target=>update({parts:replace(p,{target})})}/>}
           {family&&(!p.guide||(!p.lesson&&!sameGradeLanes(p.guide.lanes,grades)))&&<button className={btn} onClick={()=>void run(()=>start(p,true))}>{p.guide?'Update family guide for changed grades':'Prepare family guide for assignment'}</button>}
           {family&&p.guide&&!p.lesson&&!sameGradeLanes(p.guide.lanes,grades)&&<p role="status">The saved guide uses the previous grade levels. Updating it will not change any child's existing assigned work.</p>}
@@ -254,8 +311,8 @@ export default function UnitBuilder({initial,item,student,family=false}:{initial
             </details>)}<p>{p.guide.together}</p></>}
           <div className="flex flex-wrap gap-2">
             {p.lesson&&<Link className={main} href={path(p.lesson)+'?unit='+encodeURIComponent(item)}>Open interactive lesson</Link>}
-            {!family&&<button className={btn} onClick={()=>void run(()=>start(p))}>{p.lesson?'Retry lesson planning':'Prepare this investigation'}</button>}
-            <button className={btn} onClick={()=>void run(()=>save({...u,parts:replace(p,{complete:true})}))}>Mark covered (no credit)</button>
+            {!family&&<button className={btn} onClick={()=>void run(()=>start(p))}>{p.lesson?'Retry lesson planning':u.journey?(p.adaptation?'Begin investigation':'Personalize this investigation'):'Prepare this investigation'}</button>}
+            <button className={btn} onClick={()=>void run(()=>save({...u,parts:replace(p,{complete:true})}))}>{u.journey?'Set aside (no credit)':'Mark covered (no credit)'}</button>
           </div>
         </article>;
       })}

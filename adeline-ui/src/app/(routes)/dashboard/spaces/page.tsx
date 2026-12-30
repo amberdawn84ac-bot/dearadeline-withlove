@@ -33,6 +33,7 @@ export default function ClassroomsPage() {
   return <main className="mx-auto max-w-5xl space-y-7 text-[#183d32]">
     <header className="rounded-3xl bg-[#183d32] p-8 text-[#fff9ec]">
       <h1 className="text-4xl">Your explorations</h1>
+      <Link href="/dashboard/journeys" className="mt-6 inline-block rounded-xl bg-[#d8b976] px-5 py-3 font-semibold text-[#183d32]">Build or continue a learning journey</Link>
       <Link href="/dashboard/library" className="mt-6 inline-block rounded-xl border border-[#d8b976] px-5 py-3 font-semibold">Browse curriculum</Link>
       {newId && <Link href={`/dashboard/lesson/${newId}`} className="mt-6 inline-block rounded-xl bg-[#d8b976] px-5 py-3 font-semibold text-[#183d32]">Start exploring</Link>}
       <Link href={`/dashboard/lesson/${ESTUARY_ITEM}`} className="mt-6 inline-block px-5 py-3 font-semibold underline underline-offset-4">Open the marine biology family lab</Link>

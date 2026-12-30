@@ -13,7 +13,11 @@ export default function LearningReviewPanel({ feedback, studentId, itemId, track
     try{
       const next=await unitApi<{item:string;request:ClassroomRequest}>('/adaptive/next',{submission:feedback.submission_key,item:itemId,skill});
       if(!await getClassroom(studentId,next.item))await prepareClassroom(studentId,next.item,next.request);
-      window.location.assign('/dashboard/lesson/'+next.item+'?resume='+encodeURIComponent(itemId));
+      const params=new URLSearchParams(window.location.search);
+      const journey=params.get('journeyReturn')||params.get('unit');
+      const links=new URLSearchParams({resume:itemId});
+      if(journey&&/^new-[a-zA-Z0-9-]{1,64}$/.test(journey))links.set('journeyReturn',journey);
+      window.location.assign('/dashboard/lesson/'+next.item+'?'+links.toString());
     }catch{setError('Your review is saved. Could not open the follow-up. Please retry.');}
     finally{setBusy(false);}
   }

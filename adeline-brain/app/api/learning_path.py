@@ -24,7 +24,7 @@ from app.connections.knowledge_graph import get_concept_graph_for_track, TRACKS_
 from app.connections.curriculum_graph import curriculum_graph
 from app.connections.postgres import get_db_session
 from app.services.standards_mapper import StandardsMapper
-from app.api.middleware import get_current_user_id
+from app.api.middleware import get_current_user_id, verify_student_access
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/learning-path", tags=["learning-path"])
@@ -97,6 +97,7 @@ def _compute_state(
 async def get_learning_path_nodes(
     student_id: str,
     track: Optional[str] = Query(None, description="Filter to a single track name"),
+    _user: str = Depends(verify_student_access),
 ):
     """
     Return all concept nodes with computed state (mastered/available/locked)

@@ -77,8 +77,8 @@ function StudentExperience({ student, itemId }: { student: NonNullable<ReturnTyp
           if(!active)return;
           if(existing){setUnit(existing);return;}
           const query = new URLSearchParams(window.location.search);
-          const topic = query.get('topic'); const target = query.get('target'); const track = query.get('track');
-          if (topic && track && track in TRACKS) setRequest({ topic: topic.slice(0, 500), track: track as ClassroomTrack, level: student.gradeLevel ?? '', targets: target ? [target] : [], materials: '', action: 'plan' });
+          const topic = query.get('topic'); const target = query.get('target'); const track = query.get('track'); const workingLevel=query.get('level');
+          if (topic && track && track in TRACKS) setRequest({ topic: topic.slice(0, 500), track: track as ClassroomTrack, level: (workingLevel||student.gradeLevel||'').slice(0,100), targets: target ? [target] : [], materials: '', action: 'plan' });
           return;
         }
         const plan = await getSavedTodayPlan(student.id) ?? await getLearningPlan(student.id, 12);
@@ -122,6 +122,7 @@ function StudentExperience({ student, itemId }: { student: NonNullable<ReturnTyp
   if(unit)return <UnitBuilder initial={unit} item={itemId} student={student.id}/>;
   const resume=new URLSearchParams(window.location.search).get('resume');
   const back=new URLSearchParams(window.location.search).get('unit');
+  const journeyReturn=new URLSearchParams(window.location.search).get('journeyReturn');
   // A unit saves its lesson ID before contacting the authoring provider. If
   // planning was interrupted, reopening that ID must not start an unrelated map.
   if (!state && back && /^new-[a-zA-Z0-9-]+$/.test(back)) return <section className="mx-auto max-w-3xl rounded-3xl border border-[#d9cfbc] bg-[#fffdf7] p-7 text-[#183d32]">
@@ -133,7 +134,8 @@ function StudentExperience({ student, itemId }: { student: NonNullable<ReturnTyp
   </section>;
   return <div className="min-w-0 max-w-full [overflow-wrap:anywhere] pb-12 text-[#183d32]">
     <Link href={isLibrary || reference?.library ? '/dashboard/library' : '/dashboard'} className="mb-6 inline-block font-semibold">{isLibrary || reference?.library ? '← Curriculum Library' : '← Today'}</Link>
-    {resume&&/^[a-zA-Z0-9_-]+$/.test(resume)&&<Link className="ml-5 underline" href={'/dashboard/lesson/'+encodeURIComponent(resume)}>Return to original lesson</Link>}
+    {journeyReturn&&/^new-[a-zA-Z0-9-]{1,64}$/.test(journeyReturn)&&<Link className="ml-5 underline" href={'/dashboard/lesson/'+encodeURIComponent(journeyReturn)}>Return to my learning journey</Link>}
+    {resume&&/^[a-zA-Z0-9_-]+$/.test(resume)&&<Link className="ml-5 underline" href={'/dashboard/lesson/'+encodeURIComponent(resume)+(journeyReturn&&/^new-[a-zA-Z0-9-]{1,64}$/.test(journeyReturn)?'?journeyReturn='+encodeURIComponent(journeyReturn):'')}>Return to original lesson</Link>}
     {back && /^new-[a-zA-Z0-9-]+$/.test(back)&&<Link className="ml-5 underline" href={'/dashboard/lesson/'+back}>Back to unit</Link>}
     {error && <p role="alert" className="mb-5 rounded-xl bg-red-50 p-4 text-red-800">{error}</p>}
     {waitingToRetry && <p role="status" className="mb-5">You can try again after {new Date(retryTime).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.</p>}

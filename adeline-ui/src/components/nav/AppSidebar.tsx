@@ -13,6 +13,7 @@ import { dailyBreadReading, type DailyBreadSource } from '@/lib/daily-bread-sour
 
 const NAV_ITEMS = [
   ['☀', 'Today', '/dashboard'],
+  ['◇', 'My Journeys', '/dashboard/journeys'],
   ['▥', 'Explore', '/dashboard/explore'],
   ['☷', 'Curriculum Library', '/dashboard/library'],
   ['☕', 'Family Room', '/dashboard/family'],

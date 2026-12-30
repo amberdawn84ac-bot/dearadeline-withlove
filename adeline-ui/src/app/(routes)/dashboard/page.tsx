@@ -6,6 +6,7 @@ import { redirect } from 'next/navigation';
 import { DashboardAccess } from '@/components/nav/DashboardAccess';
 import { useStudent } from '@/lib/useStudent';
 import { ESTUARY_ITEM, listClassrooms, listUnitMaps, type SavedUnitSummary } from '@/lib/classroom-client';
+import JourneyDiscovery from '@/components/classroom/JourneyDiscovery';
 import ScheduledReviews from '@/components/classroom/ScheduledReviews';
 import { AdelineConversationCard } from '@/components/AdelineConversationCard';
 import styles from '@/components/nav/sites-dashboard.module.css';
@@ -68,6 +69,7 @@ export default function TodayPage() {
 
   return <div className={styles.todayWorkspace}>
     <header className={styles.todayTitle}><h1>Today</h1></header>
+    <div className="mt-7"><JourneyDiscovery key={student.id} studentId={student.id} grade={student.gradeLevel} interests={student.interests}/></div>
     <section className="mt-7 rounded-3xl bg-[#183d32] p-7 text-[#fff9ec]" aria-label="Start exploring">
       <h2 className="text-3xl">{resume ? 'Continue your last lesson' : 'What do you want to explore or learn about?'}</h2>
       {!resume && <p className="mt-3">Try a real investigation or pick something you are curious about. What makes bread rise? How do horses communicate?</p>}

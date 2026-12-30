@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import type { LearningPathNode, LearningPathResponse, Track } from "@/lib/brain-client";
 import { fetchLearningPath } from "@/lib/brain-client";
 
@@ -171,6 +172,7 @@ function NodeDetail({
           </div>
         )}
 
+        <Link href={'/dashboard/journeys?'+new URLSearchParams({topic:node.title,track:node.track}).toString()} className="mt-4 block rounded-xl bg-[#2F4731] px-4 py-3 text-center text-white font-semibold">Explore this concept in a journey</Link>
         {node.standard_code && (
           <p className="mt-4 font-mono text-[10px] text-[#3D1419]/40 uppercase tracking-wide">
             Standard: {node.standard_code}
@@ -301,7 +303,7 @@ export default function LearningPathMap({ studentId, filterTrack }: Props) {
       <div className="bg-[#3D1419] px-6 py-4">
         <h2 className="font-kalam text-2xl text-[#FFFEF7]">Learning Path</h2>
         <p className="font-kalam text-sm text-[#BD6809] mt-0.5">
-          Your curriculum concept map — see what you&apos;ve mastered and what&apos;s next.
+          Your curriculum concept map — planning signals; independent evaluated evidence determines academic mastery.
         </p>
       </div>
 
