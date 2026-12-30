@@ -1,0 +1,35 @@
+# Launch readiness sprint — December 30, 2026
+
+This document is a release decision register, not a claim that the application is fully ready.
+Freeze feature expansion while release blockers are resolved. Never infer educational mastery from
+a selected route, an AI-generated lesson, or clicks; only independently reviewed evidence and approved
+course credit count. Existing instructional acceptance requirements remain in
+[INSTRUCTIONAL_ACCEPTANCE_RUNBOOK.md](INSTRUCTIONAL_ACCEPTANCE_RUNBOOK.md).
+
+## Evidence and next gates
+
+| Gate | Observed evidence | Exit condition |
+| --- | --- | --- |
+| Student discovery and route | Production synthetic grade 6 account: Energy returned 31 investigations in eight sections; choosing Electricity selected three investigations and included five suggested foundations; eight-step route persisted after reload. | Repeat isolated browser workflow on the current commit, including protected account access, stale-write rejection and no credit changes. |
+| Curriculum matching | Production generated a grade 6 guide but returned no confident match. This is not credit-bearing evidence. This sprint changes the UI to require explicit review even when no match is found and invalidate prior alignment when a different target is selected. | Confirm matched and unmatched decisions, retry, real catalog IDs, correct grades, prerequisite gap/readiness, independent assessment and reteaching in production-like acceptance. Do not force false matches. |
+| Lesson generation and recovery | Production produced a six-scene classroom blueprint for the synthetic investigation. Full scene completion and evidence review were not confirmed at the time of writing. | Generate and complete lessons, recover interrupted scene generation, verify source quality, save evidence, and inspect review result before awarding credit. |
+| Build and infrastructure | Previous journey commit deployed on Vercel and Railway. Actions were queued when inspected. | CI, curriculum progressions, learning regression, browser acceptance and service/deployment checks succeed on the release SHA; inspect live health and check migration/backward compatibility. |
+| Family and community | Family journey copy and privacy contracts exist; production end-to-end parent/child assignment and invitations are not established by this sprint. | Synthetic parent plus two children: assign, accept/reopen, preserve different grade and work, reject unrelated access, review and moderation; verify invitation and account recovery. |
+| Curriculum coverage | Ten tracks and existing progression catalog; map outline is not proof of coverage. | Audit actual standards/prerequisite coverage and graduation/credit requirements; test representative levels, all ten tracks, family investigations and a revised personalized route. Record known missing concepts. |
+| AI quality, reliability and cost | Unmatched alignment observed legitimately; no live instructional calibration results claimed. | Enable authorized live acceptance credentials in CI without committing them; exercise both providers, malformed response, quota outage, retry, and cost ceilings; human review of instructional outputs and independent evidence. |
+| Portfolio, transcript and course credit | No credit was submitted in production synthetic journey test. | Verify evidence lifecycle, feedback, resubmission, review, duplicate prevention and transcript records; verify no credits from route selection alone. |
+| Public commercial release | Not certified. | Test billing in sandbox, subscription/account lifecycle, support, child privacy controls, accessibility, backups/restoration, monitoring, security and rollback. Obtain appropriate policy/compliance review. |
+
+## Release process
+
+1. Commit reproducible fixes and isolated acceptance tests; inspect the actual release SHA and its CI results.
+2. Verify Vercel and Railway both serve the intended deploy and run synthetic acceptance in production, with
+   no interaction with actual learners or real financial charges. Capture only non-sensitive results.
+3. Record actual pass/fail/blocked outcomes. A queued job, deployed service, or provider response alone is not a pass.
+4. Complete human instructional calibration and family pilot with consent before making instructional claims.
+5. Open public launch only after the gates are met; otherwise restrict to a controlled pilot. Rollback if
+   account isolation, data integrity, credit integrity or critical availability is compromised; retain
+   existing work and use known-good deployments rather than destructive database rollback.
+
+Automated tests in this sprint intentionally avoid spending provider credits and do not establish live
+instructional quality. See `scripts/browser-acceptance.py` for isolated Chromium acceptance.

@@ -34,3 +34,13 @@ export function initialJourneySelection<T extends JourneyPart>(parts:T[],depth:s
   const ids=new Set([...leaders,...parts].map(part=>part.key).filter((id,i,all)=>all.indexOf(id)===i).slice(0,limit));
   return parts.map(part=>({...part,selected:ids.has(part.key)}));
 }
+
+/** A changed target invalidates the previous alignment; a choice is not evidence. */
+export function targetSelectionPatch(target:string,previous:string|undefined) {
+  return target===(previous||'') ? {target} : {target,adaptation:null};
+}
+
+/** Both matched and unmatched new alignments require an explicit learner decision. */
+export function shouldReviewAlignment(journey:boolean|undefined,lesson:string,alignment:unknown,previous:unknown,sameGuide:boolean) {
+  return Boolean(journey&&!lesson&&alignment&&(!previous||!sameGuide));
+}

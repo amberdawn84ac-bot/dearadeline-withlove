@@ -4,7 +4,7 @@ import { accountFetch, getActiveAccount } from '@/lib/account-session';
 import { scopedBearerToken } from '@/lib/account-auth';
 import {TRACKS,type ClassroomTrack} from '@/lib/classroom-client';
 import Link from 'next/link';
-import { initialJourneySelection, journeyBranches, journeySequence } from '@/lib/journey-model';
+import { initialJourneySelection, journeyBranches, journeySequence, shouldReviewAlignment, targetSelectionPatch } from '@/lib/journey-model';
 import JourneyReadiness from './JourneyReadiness';
 import { getSavedTodayPlan } from '@/lib/brain-client';
 import {useEffect,useState} from 'react';
@@ -188,14 +188,14 @@ export default function UnitBuilder({initial,item,student,family=false}:{initial
       try{
         adaptation=await unitApi<Adaptation>('/adaptive/plan',{lane:guide.lanes[0],title:p.title,question:p.question,target:p.target||''});
       }catch(e){
-        await save({...u,parts:replace(p,{guide})});
+        await save({...u,parts:replace(p,{guide,adaptation:null})});
         throw Error('Guide saved. Curriculum matching failed. Retry or select a review target manually.');
       }
     }
-    // Pause on a newly aligned journey so the learner can see current foundations before starting.
-    if(u.journey&&!p.lesson&&adaptation?.targets.length&&!p.adaptation){
+    // Review both matched and unmatched plans before lesson generation.
+    if(shouldReviewAlignment(u.journey,p.lesson,adaptation,p.adaptation,savedGuide===guide)){
       await save({...u,request,parts:replace(p,{guide,adaptation})});
-      msg('Your route is personalized. Check the foundations below or begin the investigation.');
+      msg(adaptation?.targets.length?'Your route is personalized. Check the foundations below or begin the investigation.':'No confident curriculum match. Review the target or choose to explore without automatic credit.');
       return;
     }
     const lesson=p.lesson||'new-'+uuid();
@@ -288,13 +288,13 @@ export default function UnitBuilder({initial,item,student,family=false}:{initial
           {p.understanding&&<p><b>Understand:</b> {p.understanding}</p>}
           {p.independent_evidence&&<p><b>Show independently:</b> {p.independent_evidence}</p>}
           {p.adaptation&&<div className="rounded-xl bg-[#f5f7ec] p-3">
-            <strong>{p.adaptation.labels.length?'Planned skills':'No confident match · work will be saved without automatic credit'}</strong>
+            <strong>{p.adaptation.targets.length?'Planned skills':'No confident match · work will be saved without automatic credit'}</strong>
             {p.adaptation.labels.map(x=><p key={x}>{x}</p>)}
             {p.adaptation.checks.map(x=><p key={x}>{x}</p>)}
           </div>}
           {u.journey&&p.adaptation?.targets.length? <JourneyReadiness key={p.key+':'+u.revision} item={item} part={p.key} grade={levels} studentId={student} />:null}
           {u.journey&&p.lesson&&work.filter(w=>w.item_id===p.lesson).slice(0,1).map(w=><div key={w.id} className="rounded-xl bg-[#faf6ea] p-3"><strong>Saved work</strong><p>{w.review_status==='reviewed'?'Reviewed evidence — inspect your feedback':w.review_status==='needs_review'?'Another look is needed':'Work saved; no mastery claim'}</p>{w.next_steps.map((s,j)=><p key={j}>{s}</p>)}</div>)}
-          {!p.lesson&&<SkillPicker family={family} part={p} choose={target=>update({parts:replace(p,{target})})}/>}
+          {!p.lesson&&<SkillPicker family={family} part={p} choose={target=>update({parts:replace(p,targetSelectionPatch(target,p.target))})}/>}
           {family&&(!p.guide||(!p.lesson&&!sameGradeLanes(p.guide.lanes,grades)))&&<button className={btn} onClick={()=>void run(()=>start(p,true))}>{p.guide?'Update family guide for changed grades':'Prepare family guide for assignment'}</button>}
           {family&&p.guide&&!p.lesson&&!sameGradeLanes(p.guide.lanes,grades)&&<p role="status">The saved guide uses the previous grade levels. Updating it will not change any child's existing assigned work.</p>}
           {p.guide&&<><strong>Try this together</strong><p>{p.guide.opening}</p>
@@ -311,7 +311,7 @@ export default function UnitBuilder({initial,item,student,family=false}:{initial
             </details>)}<p>{p.guide.together}</p></>}
           <div className="flex flex-wrap gap-2">
             {p.lesson&&<Link className={main} href={path(p.lesson)+'?unit='+encodeURIComponent(item)}>Open interactive lesson</Link>}
-            {!family&&<button className={btn} onClick={()=>void run(()=>start(p))}>{p.lesson?'Retry lesson planning':u.journey?(p.adaptation?'Begin investigation':'Personalize this investigation'):'Prepare this investigation'}</button>}
+            {!family&&<button className={btn} onClick={()=>void run(()=>start(p))}>{p.lesson?'Retry lesson planning':u.journey?(p.adaptation?(p.adaptation.targets.length?'Begin investigation':'Explore without automatic credit'):'Personalize this investigation'):'Prepare this investigation'}</button>}
             <button className={btn} onClick={()=>void run(()=>save({...u,parts:replace(p,{complete:true})}))}>{u.journey?'Set aside (no credit)':'Mark covered (no credit)'}</button>
           </div>
         </article>;

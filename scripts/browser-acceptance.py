@@ -60,6 +60,49 @@ def login(page, name):
     expect(page).to_have_url(re.compile(r"/dashboard/?$"), timeout=45_000)
 
 
+
+def create_student_journey(page, progress):
+    """Use the deterministic Energy map; no model or generated credit."""
+    before = assert_ok(page.request.get(f"{BASE}/brain/unit-maps/adaptive/progress"), "starting academic progress")
+    page.goto(f"{BASE}/dashboard/journeys")
+    page.get_by_role("button", name="How does energy work?", exact=True).click(timeout=45_000)
+    page.get_by_label("How far do you want to go?").select_option("One week")
+    page.get_by_role("button", name="Build my learning journey").click()
+    expect(page).to_have_url(re.compile(r"/dashboard/lesson/new-[a-z0-9-]+$"), timeout=60_000)
+    item = urlparse(page.url).path.rsplit("/", 1)[-1]
+    endpoint = f"{BASE}/brain/unit-maps/{item}"
+    expect(page.get_by_role("heading", name="Explore the branches")).to_be_visible(timeout=45_000)
+    initial = assert_ok(page.request.get(endpoint), "full Energy map")
+    assert len(initial["parts"]) == 31
+    assert len({p["section"] for p in initial["parts"]}) == 8
+    assert initial["request"]["level"] == "8"
+    page.get_by_role("button", name="Clear all", exact=True).click()
+    electricity = page.get_by_role("region", name="Explore topic branches").locator("article").filter(
+        has=page.get_by_role("button", name="Electricity", exact=True))
+    electricity.get_by_role("button", name="Choose branch", exact=True).click()
+    expect(page.get_by_text("3 selected · 8 to study", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Build my journey", exact=True).click()
+    route = page.get_by_role("navigation", name="Your learning route")
+    expect(route).to_be_visible(timeout=45_000)
+    links = route.locator("ol a")
+    expect(links).to_have_count(8)
+    order = links.evaluate_all("links => links.map(link => link.getAttribute('href'))")
+    saved = assert_ok(page.request.get(endpoint), "selected journey")
+    assert saved["journey_started"] and saved["foundations"]
+    picked = [p for p in saved["parts"] if p["selected"]]
+    assert len(picked) == 3 and all(p["section"] == "Electricity" for p in picked)
+    assert all(not p["lesson"] and not p["complete"] and p.get("adaptation") is None for p in saved["parts"])
+    assert page.request.put(endpoint, data=initial).status == 409, "Stale journey revision was accepted"
+    page.reload()
+    expect(route).to_be_visible(timeout=45_000)
+    expect(links).to_have_count(8)
+    assert links.evaluate_all("links => links.map(link => link.getAttribute('href'))") == order
+    after = assert_ok(page.request.get(f"{BASE}/brain/unit-maps/adaptive/progress"), "progress after choosing route")
+    assert after["credits"] == before["credits"] and after["skills"] == before["skills"]
+    progress.append("Student chose Energy branch, saved eight-step route, restored order; no mastery or credits added")
+    return endpoint, saved, picked[0]["key"]
+
+
 def main():
     progress = []
     errors = []
@@ -98,8 +141,13 @@ def main():
             page.reload()
             expect(question).to_have_value(QUESTION, timeout=45_000)
             progress.append("Reference classroom and unsubmitted private draft persisted across reload")
+            journey_endpoint, journey_saved, part_key = create_student_journey(page, progress)
             other_student = register(other, f"ci_b_{uuid4().hex[:10]}")
             assert student != other_student
+            assert assert_ok(other.request.get(journey_endpoint), "unrelated journey lookup") is None
+            assert other.request.get(journey_endpoint + "/readiness/" + part_key).status in (403, 404)
+            assert assert_ok(page.request.get(journey_endpoint), "own journey after isolation check") == journey_saved
+            progress.append("Unrelated learner could not access the journey or its readiness")
             for suffix in ("", "/drafts"):
                 denied = other.request.get(base + suffix)
                 assert denied.status in (403, 404), f"Cross-account read was {denied.status}"
@@ -121,6 +169,8 @@ def main():
             page.goto(f"{BASE}/dashboard/lesson/{ITEM}")
             expect(question).to_have_value(QUESTION, timeout=45_000)
             progress.append("Logout closed data access; PIN login restored the original private draft")
+            assert assert_ok(page.request.get(journey_endpoint), "journey after PIN login") == journey_saved
+            progress.append("PIN login also restored the exact saved learning journey")
             assert not errors, "Uncaught browser errors: " + "; ".join(errors)
             print(json.dumps({"passed": progress, "scope": "isolated learner journeys; no paid provider or parent sign-in"}))
         except Exception:

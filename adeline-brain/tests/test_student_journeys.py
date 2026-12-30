@@ -109,3 +109,18 @@ async def test_readiness_reads_only_saved_aligned_targets_for_current_owner(monk
 def test_concept_map_requires_verified_student_access():
     import inspect
     assert inspect.signature(get_learning_path_nodes).parameters["_user"].default.dependency is verify_student_access
+
+
+@pytest.mark.asyncio
+async def test_discovery_energy_suggestion_uses_seeded_full_map(monkeypatch):
+    monkeypatch.setattr(unit_maps, "enforce_rate_limit", AsyncMock())
+    provider = AsyncMock(side_effect=AssertionError("Seeded Energy map must not call provider"))
+    monkeypatch.setattr(unit_maps, "generate_json", provider)
+    async def ground(result, track):
+        return result
+    monkeypatch.setattr(unit_maps, "ground_outline", ground)
+    outline = await unit_maps.outline(unit_maps.MapRequest(
+        topic="How does energy work?", track="CREATION_SCIENCE", level="8"), "student")
+    assert len(outline.nodes) == 31
+    assert len({node.section for node in outline.nodes}) == 8
+    provider.assert_not_awaited()

@@ -116,7 +116,7 @@ async def ground_outline(result, track):
 @router.post("/outline")
 async def outline(body: MapRequest, uid: str = Depends(get_current_user_id)):
     await enforce_rate_limit("unit-map", uid, limit=15)
-    if not body.branch and re.fullmatch(r"(?:all about |the study of )?energy[.!?]?", body.topic.strip(), re.I):
+    if not body.branch and re.fullmatch(r"(?:(?:all about |the study of )?energy|how does energy work)[.!?]?", body.topic.strip(), re.I):
         return await ground_outline(energy(), body.track)
     for attempt in range(2):
         try:

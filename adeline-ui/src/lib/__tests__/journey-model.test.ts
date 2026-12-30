@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { initialJourneySelection, journeyBranches, journeySequence } from '../journey-model';
+import { initialJourneySelection, journeyBranches, journeySequence, shouldReviewAlignment, targetSelectionPatch } from '../journey-model';
 const parts = [
   {key:'a',section:'Foundations',title:'Basics',selected:false,complete:false,needs_keys:[]},
   {key:'b',section:'Motion',title:'Motion',selected:false,complete:false,needs_keys:['a']},
@@ -21,5 +21,21 @@ describe('student journeys',()=>{
   });
   it('sets aside covered parts without treating them as academic evidence',()=>{
     expect(journeySequence(parts.map(p=>p.key==='a'?{...p,complete:true}:p),true).map(p=>p.key)).toEqual(['b','c']);
+  });
+});
+
+describe('curriculum alignment review',()=>{
+  it('reviews a new alignment even when no curriculum match was found',()=>{
+    const unmatched={targets:[]};
+    expect(shouldReviewAlignment(true,'',unmatched,null,true)).toBe(true);
+    expect(shouldReviewAlignment(true,'',unmatched,unmatched,true)).toBe(false);
+    expect(shouldReviewAlignment(true,'',unmatched,unmatched,false)).toBe(true);
+    expect(shouldReviewAlignment(true,'new-saved',unmatched,null,true)).toBe(false);
+    expect(shouldReviewAlignment(false,'',unmatched,null,true)).toBe(false);
+  });
+  it('invalidates a prior alignment on target changes, including clearing a target',()=>{
+    expect(targetSelectionPatch('new','old')).toEqual({target:'new',adaptation:null});
+    expect(targetSelectionPatch('','old')).toEqual({target:'',adaptation:null});
+    expect(targetSelectionPatch('old','old')).toEqual({target:'old'});
   });
 });
