@@ -35,9 +35,7 @@ a plan establishes mastery.
 - This is a teaching-pack authoring path within the existing family/journey unit map,
   not a new curriculum or academic ledger. The course review and transcript systems stay
   separate. No bulk pre-authoring or automatic academic credit writes.
-- Original readings are not attributed to outside sources. Exact primary-source material
-  needs an authorized source; generated historical teaching that requires missing primary
-  documents must fail review. The model-based review is a quality safeguard, not proof of
+- Original readings are not attributed to outside sources. The shared resource router supplies verified item links and catalog descriptions. The server binds only selected supplied source IDs, never model-authored source links. History packs require a verified primary-source item; catalog metadata is clearly labeled, not represented as an original document. Missing required material must fail review. The model-based review is a quality safeguard, not proof of
   factual perfection or an independent licensed curriculum review.
 - The scheduler is Central time and opt-in. It has a bounded batch per run; scaled rollout
   needs durable job queues, delivery/telemetry, per-household timezone preferences and

@@ -13,7 +13,7 @@ import {getClassroom,listSavedClassroomWork,type SavedClassroomRecord,prepareCla
 type CurriculumCandidate={id:string;title:string;track:string;level:string;kind:string};
 type Topic={section:string; title:string; question:string; needs:number[]; understanding?:string; independent_evidence?:string; curriculum_candidates?:CurriculumCandidate[]; mapping_status?:'not_checked'|'candidates'|'no_match'|'unavailable'};
 type Lane={grade:string;check:string;teach:string;task:string;hint:string;proof:string};
-type Guide={opening:string;materials:string[];steps:string[];lanes:Lane[];together:string;reading?:string;teacher_key?:string[];faith_reference?:string;faith_discussion?:string};
+type Guide={opening:string;materials:string[];steps:string[];lanes:Lane[];together:string;reading?:string;teacher_key?:string[];faith_reference?:string;faith_discussion?:string;sources?:{id:string;title:string;url:string;description:string;attribution:string;scope:string}[]};
 type Adaptation={labels:string[];targets:string[];checks:string[];instruction:string;primary_track?:ClassroomTrack|null};
 type Part=Topic & {adaptation?:Adaptation|null;target?:string;key:string;selected:boolean;complete:boolean;parent:string;needs_keys:string[];lesson:string;guide?:Guide|null};
 export type Unit={journey?:boolean;journey_started?:boolean;weekly?:{week:string;source:string;stamp:string;parent_choice:boolean}|null;parts:Part[];request:ClassroomRequest;revision:number;depth:string;options:string[];foundations:boolean};
@@ -298,7 +298,7 @@ export default function UnitBuilder({initial,item,student,family=false}:{initial
           {family&&(!p.guide||(!p.lesson&&!sameGradeLanes(p.guide.lanes,grades)))&&<button className={btn} onClick={()=>void run(()=>start(p,true))}>{p.guide?'Update family guide for changed grades':'Prepare family guide for assignment'}</button>}
           {family&&p.guide&&!p.lesson&&!sameGradeLanes(p.guide.lanes,grades)&&<p role="status">The saved guide uses the previous grade levels. Updating it will not change any child's existing assigned work.</p>}
           {p.guide&&<>{p.guide.faith_reference&&<div className="rounded-xl bg-[#f5f7ec] p-3"><strong>Daily Bread · {p.guide.faith_reference}</strong><p>{p.guide.faith_discussion}</p></div>}<strong>Try this together</strong><p>{p.guide.opening}</p>{p.guide.reading&&<div className="rounded-xl bg-[#fff9ec] p-4"><h3 className="font-semibold">Read together</h3><p className="whitespace-pre-wrap leading-7">{p.guide.reading}</p></div>}
-            <p>Gather {p.guide.materials.join(', ')||'no special materials'}</p>
+            {p.guide.sources?.length?<div className="space-y-2 rounded-xl border border-[#d9cfbc] p-3"><h3 className="font-semibold">Source materials</h3>{p.guide.sources.map(source=><div key={source.id}><a className="font-semibold underline" href={source.url.startsWith('https://')?source.url:undefined} target="_blank" rel="noopener noreferrer">{source.title}</a><p className="text-sm">{source.description}</p><p className="text-xs">{source.attribution} · {source.scope}</p></div>)}</div>:null}<p>Gather {p.guide.materials.join(', ')||'no special materials'}</p>
             <ol className="list-decimal pl-5">{p.guide.steps.map((step,j)=><li key={j}>{step}</li>)}</ol>
             {p.guide.lanes.map(l=><details key={l.grade} className="space-y-2 rounded-xl bg-[#faf6ea] p-3">
               <summary className="cursor-pointer font-bold">Grade {l.grade}</summary>

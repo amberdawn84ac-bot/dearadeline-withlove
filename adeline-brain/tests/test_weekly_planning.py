@@ -84,3 +84,16 @@ async def test_no_active_unit_does_not_invent_sequence(monkeypatch):
     with pytest.raises(HTTPException) as error:
         await weekly.prepare("parent", maps.WeekRequest())
     assert error.value.status_code == 409
+
+
+def test_source_records_are_server_bound_not_model_authored():
+    day = build_energy_week(["6"]).days[0]
+    original = {"id": "verified", "title": "Archive record", "url": "https://example.org/record",
+                "description": "Catalog metadata", "primary": True}
+    day.guide.source_ids = ["verified"]
+    day.guide.sources = [maps.GuideSource(id="fake", title="Invented", url="https://example.org/fake")]
+    weekly.bind_sources(day.guide, {"verified": original}, require_primary=True)
+    assert [s.id for s in day.guide.sources] == ["verified"]
+    day.guide.source_ids = ["invented"]
+    with pytest.raises(HTTPException):
+        weekly.bind_sources(day.guide, {"verified": original})
