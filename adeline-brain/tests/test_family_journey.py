@@ -1158,6 +1158,32 @@ async def test_unit_map(monkeypatch):
             assert checked(await client.get(root+"/"+assigned,headers=kid))["parts"][0]["guide"]["opening"] == guide.opening
             assert checked(await client.get(root+"/"+second,headers=second_headers))["parts"][0]["guide"]["opening"] == guide.opening
 
+            # The open-and-go weekly reference uses the real owner-scoped unit
+            # map, preserves academic state, and only copies learner material.
+            conn = await config.get_db_conn()
+            try:
+                await conn.execute('UPDATE "User" SET "gradeLevel"=$2 WHERE id=$1', child, "6")
+            finally:
+                await conn.close()
+            assert (await client.get(root+"/weekly/context", headers=kid)).status_code == 403
+            weekly_context = checked(await client.get(root+"/weekly/context", headers=adult))
+            assert len(weekly_context["students"]) == 2
+            before_credit = checked(await client.get(root+"/adaptive/progress", headers=kid))["credits"]
+            pack = checked(await client.post(root+"/weekly/prepare", headers=adult,
+                json={"direction":"Energy, heat & survival"}))
+            assert len(pack["unit"]["parts"]) == 4
+            assert pack["unit"]["parts"][1]["guide"]["teacher_key"]
+            repeat = checked(await client.post(root+"/weekly/prepare", headers=adult,
+                json={"direction":"Energy, heat & survival"}))
+            assert repeat["item"] == pack["item"]
+            copied_route = checked(await client.post(root+"/"+pack["item"]+"/assign-journey",
+                headers=adult, json={"child":child,"grade":"6","revision":pack["unit"]["revision"]}))
+            assert copied_route["created"]
+            copy_week = checked(await client.get(root+"/"+copied_route["item"], headers=kid))
+            assert copy_week["weekly"] is None
+            assert all(p["guide"]["reading"] and not p["guide"]["teacher_key"] for p in copy_week["parts"])
+            assert checked(await client.get(root+"/adaptive/progress", headers=kid))["credits"] == before_credit
+
             assert (await client.get(path,headers={"Authorization":"Bearer "+token(str(uuid4()))})).json() is None
     finally:
         await config.close_db_pool()

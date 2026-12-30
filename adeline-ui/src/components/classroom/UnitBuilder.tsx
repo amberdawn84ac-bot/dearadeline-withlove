@@ -13,10 +13,10 @@ import {getClassroom,listSavedClassroomWork,type SavedClassroomRecord,prepareCla
 type CurriculumCandidate={id:string;title:string;track:string;level:string;kind:string};
 type Topic={section:string; title:string; question:string; needs:number[]; understanding?:string; independent_evidence?:string; curriculum_candidates?:CurriculumCandidate[]; mapping_status?:'not_checked'|'candidates'|'no_match'|'unavailable'};
 type Lane={grade:string;check:string;teach:string;task:string;hint:string;proof:string};
-type Guide={opening:string;materials:string[];steps:string[];lanes:Lane[];together:string};
+type Guide={opening:string;materials:string[];steps:string[];lanes:Lane[];together:string;reading?:string;teacher_key?:string[];faith_reference?:string;faith_discussion?:string};
 type Adaptation={labels:string[];targets:string[];checks:string[];instruction:string;primary_track?:ClassroomTrack|null};
 type Part=Topic & {adaptation?:Adaptation|null;target?:string;key:string;selected:boolean;complete:boolean;parent:string;needs_keys:string[];lesson:string;guide?:Guide|null};
-export type Unit={journey?:boolean;journey_started?:boolean;parts:Part[];request:ClassroomRequest;revision:number;depth:string;options:string[];foundations:boolean};
+export type Unit={journey?:boolean;journey_started?:boolean;weekly?:{week:string;source:string;stamp:string;parent_choice:boolean}|null;parts:Part[];request:ClassroomRequest;revision:number;depth:string;options:string[];foundations:boolean};
 const choices=['Hands-on experiments','Primary sources','Living books','Simulations','Biblical connections','Everyday applications','Individual work','Group projects','Careers','Field trips','Entrepreneurship','Credit evidence'];
 const btn='min-h-11 rounded-xl border border-[#b8c9b9] bg-white px-3 py-2 font-semibold text-sm text-[#183d32] disabled:opacity-50';
 const main='min-h-12 rounded-xl bg-[#183d32] px-4 py-3 font-semibold text-white disabled:opacity-50';
@@ -180,7 +180,7 @@ export default function UnitBuilder({initial,item,student,family=false}:{initial
     const request={...u.request,level:levels};
     const savedGuide=p.guide;
     const guide=(savedGuide&&(p.lesson||sameGradeLanes(savedGuide.lanes,grades)))?savedGuide:
-      await unitApi<Guide>('/guide',{subject:request,focus:p,grades,depth:u.depth,options:u.options},'POST',family);
+      await unitApi<Guide>('/guide',{subject:request,focus:p,grades,depth:u.depth,options:u.options,teacher_mode:family},'POST',family);
     if(guideOnly){await save({...u,request,parts:replace(p,{guide,adaptation:null})});return;}
     let adaptation=savedGuide===guide?p.adaptation:null;
     if(!adaptation&&!p.lesson&&guide.lanes.length===1){
@@ -201,15 +201,15 @@ export default function UnitBuilder({initial,item,student,family=false}:{initial
     const lesson=p.lesson||'new-'+uuid();
     await save({...u,request,parts:replace(p,{guide,lesson,adaptation})});
     msg('Teaching guide saved. Planning your interactive lesson…');
-    await prepareClassroom(student,lesson,{...request,track:adaptation?.primary_track||request.track,targets:adaptation?.targets??(guide.lanes.length===1?(p.target?[p.target]:request.targets):[]),topic:(request.topic+' — '+p.title).slice(0,500),action:'plan',
-      learning_need:[p.question,...guide.lanes.map(l=>l.grade+' — '+l.task+' Evidence: '+l.proof),...(adaptation?[adaptation.instruction]:[]),p.understanding||'',p.independent_evidence||'',u.depth,u.options.join(', '),guide.lanes.length===1?'Teach only grade '+guide.lanes[0].grade:'Teach each grade separately after a common hook.',guide.opening].join('\n').slice(0,2000)});
+    await prepareClassroom(student,lesson,{...request,materials:guide.materials.join(', ').slice(0,2000),track:adaptation?.primary_track||request.track,targets:adaptation?.targets??(guide.lanes.length===1?(p.target?[p.target]:request.targets):[]),topic:(request.topic+' — '+p.title).slice(0,500),action:'plan',
+      learning_need:[p.question,...guide.lanes.map(l=>l.grade+' — '+l.teach+' Task: '+l.task+' Evidence: '+l.proof),...(adaptation?[adaptation.instruction]:[]),p.understanding||'',p.independent_evidence||'',u.depth,u.options.join(', '),guide.lanes.length===1?'Teach only grade '+guide.lanes[0].grade:'Teach each grade separately after a common hook.',guide.opening,guide.reading||''].join('\n').slice(0,2000)});
     msg('Your guide and interactive lesson are ready to open.');
   }
   const move=(i:number,step:number)=>{const parts=[...u.parts];parts.splice(i+step,0,...parts.splice(i,1));update({parts});};
   return <section className="mx-auto min-w-0 max-w-4xl space-y-5 [overflow-wrap:anywhere]">
     {!family&&<Link className="underline" href={u.journey?'/dashboard/journeys':'/dashboard/spaces'}>{u.journey?'← My journeys':'All explorations'}</Link>}
     <h1 className="font-serif text-4xl">{u.request.topic}</h1>
-    <p>{u.journey?'Choose where you want to go. Explore the entire topic or follow the questions that interest you. Adeline will check your foundations before each investigation.':'Choose the whole unit or just the questions you want to investigate. Expand a topic to add smaller investigations.'}</p>
+    <p>{u.weekly&&family?'This is an editable four-day teaching pack. Change the route as your family learns; assigned learner work is preserved.':u.journey?'Choose where you want to go. Explore the entire topic or follow the questions that interest you. Adeline will check your foundations before each investigation.':'Choose the whole unit or just the questions you want to investigate. Expand a topic to add smaller investigations.'}</p>
     <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 rounded-2xl border bg-[#fff9ec] p-3">
       <strong>{selected.length} selected · {order.length} to study</strong>
       <button className={btn} disabled={busy} onClick={()=>void run(()=>save(u))}>Save</button>
@@ -297,7 +297,7 @@ export default function UnitBuilder({initial,item,student,family=false}:{initial
           {!p.lesson&&<SkillPicker family={family} part={p} choose={target=>update({parts:replace(p,targetSelectionPatch(target,p.target))})}/>}
           {family&&(!p.guide||(!p.lesson&&!sameGradeLanes(p.guide.lanes,grades)))&&<button className={btn} onClick={()=>void run(()=>start(p,true))}>{p.guide?'Update family guide for changed grades':'Prepare family guide for assignment'}</button>}
           {family&&p.guide&&!p.lesson&&!sameGradeLanes(p.guide.lanes,grades)&&<p role="status">The saved guide uses the previous grade levels. Updating it will not change any child's existing assigned work.</p>}
-          {p.guide&&<><strong>Try this together</strong><p>{p.guide.opening}</p>
+          {p.guide&&<>{p.guide.faith_reference&&<div className="rounded-xl bg-[#f5f7ec] p-3"><strong>Daily Bread · {p.guide.faith_reference}</strong><p>{p.guide.faith_discussion}</p></div>}<strong>Try this together</strong><p>{p.guide.opening}</p>{p.guide.reading&&<div className="rounded-xl bg-[#fff9ec] p-4"><h3 className="font-semibold">Read together</h3><p className="whitespace-pre-wrap leading-7">{p.guide.reading}</p></div>}
             <p>Gather {p.guide.materials.join(', ')||'no special materials'}</p>
             <ol className="list-decimal pl-5">{p.guide.steps.map((step,j)=><li key={j}>{step}</li>)}</ol>
             {p.guide.lanes.map(l=><details key={l.grade} className="space-y-2 rounded-xl bg-[#faf6ea] p-3">
@@ -308,7 +308,7 @@ export default function UnitBuilder({initial,item,student,family=false}:{initial
                 msg(result.created?'Assigned to '+c.name+' in My units.':'Already assigned. Existing work preserved.');
               })}>Assign grade {l.grade} to {c.name} (grade {c.grade||'unknown'})</button>)}
               <p>{l.check}</p><p>{l.teach}</p><p><b>Your turn</b> · {l.task}</p><details><summary>Need a hint?</summary>{l.hint}</details><p><b>Show what you learned</b> · {l.proof}</p>
-            </details>)}<p>{p.guide.together}</p></>}
+            </details>)}<p>{p.guide.together}</p>{family&&!!p.guide.teacher_key?.length&&<details className="rounded-xl border border-[#d9cfbc] bg-[#fffdf7] p-4"><summary className="cursor-pointer font-semibold">Parent answer key and assessment guidance</summary><ul className="list-disc space-y-2 pl-5 pt-2">{p.guide.teacher_key.map((answer,j)=><li key={j}>{answer}</li>)}</ul><p className="mt-2 text-sm">Use these exemplars to guide feedback. Academic credit requires independently evaluated evidence.</p></details>}</>}
           <div className="flex flex-wrap gap-2">
             {p.lesson&&<Link className={main} href={path(p.lesson)+'?unit='+encodeURIComponent(item)}>Open interactive lesson</Link>}
             {!family&&<button className={btn} onClick={()=>void run(()=>start(p))}>{p.lesson?'Retry lesson planning':u.journey?(p.adaptation?(p.adaptation.targets.length?'Begin investigation':'Explore without automatic credit'):'Personalize this investigation'):'Prepare this investigation'}</button>}

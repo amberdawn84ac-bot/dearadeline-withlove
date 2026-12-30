@@ -87,6 +87,13 @@ async def startup_seed_scheduler():
                 run_date=datetime.now(utc_zone.utc) + timedelta(seconds=15),
                 misfire_grace_time=120,
             )
+        from app.services.weekly_planning import scheduled_weekly_packs
+        _scheduler.add_job(
+            scheduled_weekly_packs, "cron", day_of_week="sun", hour="7,8,9",
+            minute=0, timezone="America/Chicago", id="family_weekly_teaching_packs",
+            name="Prepare opted-in family teaching weeks", max_instances=1,
+            coalesce=True, misfire_grace_time=10800,
+        )
         _scheduler.start()
         logger.info("[Scheduler] Started APScheduler with nightly seeding jobs:")
         logger.info("  - Gov/Math/Creative + History/Justice primary sources: 03:00 UTC")

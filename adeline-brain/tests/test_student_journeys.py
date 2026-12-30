@@ -58,7 +58,11 @@ def wire(monkeypatch, conn):
 
 @pytest.mark.asyncio
 async def test_family_route_copies_selection_and_dependencies_but_never_work(monkeypatch):
-    conn = FakeConnection(sample_unit())
+    unit = sample_unit()
+    unit.weekly = {"week": "2027-01-03"}
+    from app.curriculum.energy_week import build_energy_week
+    unit.parts[1].guide = build_energy_week(["6"]).days[0].guide
+    conn = FakeConnection(unit)
     wire(monkeypatch, conn)
     result = await unit_maps.assign_journey("new-parent", unit_maps.Assignment(
         child="child-1", grade="6", revision=4), "parent")
@@ -72,6 +76,10 @@ async def test_family_route_copies_selection_and_dependencies_but_never_work(mon
     assert copied.parts[1].needs_keys == ["first"]
     assert all(not p.lesson and not p.complete and p.adaptation is None for p in copied.parts)
     assert not copied.request.targets
+    assert copied.weekly is None
+    assert copied.parts[1].guide.reading
+    assert copied.parts[1].guide.teacher_key == []
+    assert conn.unit.parts[1].guide.teacher_key
     assert conn.unit.parts[0].lesson == "new-original"
     assert "ON CONFLICT DO NOTHING" in conn.reads[-1][0]
 

@@ -11,7 +11,7 @@ const STARTERS = [
   'Give us a meaningful low-cost family project.',
 ];
 
-export function ParentAdelinePanel() {
+export function ParentAdelinePanel({onPlanDirection}:{onPlanDirection?:(text:string)=>void}={}) {
   const [turns, setTurns] = useState<ParentChatRecord[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -142,6 +142,7 @@ export function ParentAdelinePanel() {
                   <div className="mr-8 rounded-2xl border border-[#E7DAC3] bg-white px-4 py-3 text-sm leading-6">
                     <p className="mb-1 text-[10px] font-black uppercase tracking-[.14em] text-[#2F4731]/45">Adeline</p>
                     <p className="whitespace-pre-wrap">{turn.answer}</p>
+                    {onPlanDirection&&<button type="button" className="mt-2 min-h-11 text-xs font-bold text-[#2F6542] underline" onClick={()=>onPlanDirection(turn.question)}>Use my question as a weekly planning direction</button>}
                   </div>
                 ) : !loading && (
                   <button type="button" className="ml-8 text-xs font-bold text-[#BD6809] underline"
