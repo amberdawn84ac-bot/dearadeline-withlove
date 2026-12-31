@@ -20,12 +20,13 @@ from datetime import datetime, timedelta, timezone
 import asyncpg
 import bcrypt
 import jwt
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, Field, model_validator
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 
 from app.config import STUDENT_JWT_SECRET, get_db_conn
+from app.api.consent_relay import require_consent_relay
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth/student", tags=["student-auth"])
@@ -215,14 +216,22 @@ async def _ensure_student_profiles_row(conn: asyncpg.Connection, user_id: str, n
 
 @router.post("/register", response_model=StudentAuthResponse)
 @limiter.limit("5/minute;30/hour")
-async def register_student_account(request: Request, body: StudentRegisterRequest):
+async def register_student_account(
+    request: Request, body: StudentRegisterRequest,
+    consent_relay: str | None = Header(default=None, alias="X-Adeline-Consent-Relay"),
+):
+    requires_parent_verification = body.age_band == "UNDER_13"
+    # Only the trusted server that sends the email may select and reserve a
+    # raw consent token. A direct public-origin request cannot self-approve.
+    if requires_parent_verification:
+        require_consent_relay(consent_relay)
+
     user_id = str(uuid.uuid4())
     # This is an invitation credential, not a display identifier.  Do not derive
     # it from the student's UUID: that made old six-character codes guessable.
     link_code = secrets.token_hex(6).upper()
     pin_hash = bcrypt.hashpw(body.pin.encode(), bcrypt.gensalt()).decode()
     placeholder_email = f"{body.username}@mobile.adelineworld.local"
-    requires_parent_verification = body.age_band == "UNDER_13"
     # Learning level is collected only after consent for under-13 learners.
     # The pending record exists solely to complete guardian verification.
     stored_grade_level = "PLACEMENT" if requires_parent_verification else body.grade_level
@@ -311,3 +320,4 @@ async def login_student(request: Request, body: StudentLoginRequest):
         raise HTTPException(status_code=404, detail="Student profile was not found.")
     token = mint_student_token(student_id)
     return StudentAuthResponse(token=token, student_id=student_id, user=user)
+

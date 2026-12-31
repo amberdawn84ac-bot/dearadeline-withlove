@@ -15,6 +15,7 @@ from fastapi import APIRouter, HTTPException, Header
 from pydantic import BaseModel, Field, StrictBool
 
 from app.api.middleware import get_current_user_id
+from app.api.consent_relay import require_consent_relay
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/coppa", tags=["coppa"])
@@ -45,8 +46,10 @@ class VerifyRequest(BaseModel):
 async def store_token(
     request: TokenRequest,
     authorization: Optional[str] = Header(None),
+    consent_relay: Optional[str] = Header(None, alias="X-Adeline-Consent-Relay"),
 ):
     """Store a COPPA verification token. Called by the Next.js /api/coppa route."""
+    require_consent_relay(consent_relay)
     authenticated_user_id = get_current_user_id(authorization=authorization)
     if authenticated_user_id != request.studentId:
         raise HTTPException(status_code=403, detail="Cannot create consent for another learner")
@@ -64,7 +67,9 @@ async def store_token(
                 "coppaTokenExpiresAt" = $3,
                 "updatedAt" = NOW()
             WHERE "id" = $1 AND role = 'STUDENT' AND "coppaVerified" = false
-            RETURNING "id"
+              AND NULLIF(BTRIM("parentEmail"), '') IS NOT NULL
+              AND NULLIF(BTRIM("parentName"), '') IS NOT NULL
+            RETURNING "id", name, "parentName", "parentEmail"
             """,
             request.studentId, token_hash, expires,
         )
@@ -74,12 +79,19 @@ async def store_token(
         raise
     except Exception as e:
         logger.exception("[POST /api/coppa/token] DB error")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Parental verification could not be started.") from e
     finally:
         await conn.close()
 
     logger.info(f"[COPPA] Token stored for student {request.studentId}")
-    return {"ok": True}
+    # This private response is consumed by the authenticated email relay,
+    # never by the browser. The address cannot come from the issuance request.
+    return {
+        "ok": True,
+        "studentName": row["name"],
+        "parentName": row["parentName"],
+        "parentEmail": row["parentEmail"],
+    }
 
 
 @router.post("/verify", status_code=200)
@@ -150,4 +162,5 @@ async def verify_token(request: VerifyRequest):
         raise HTTPException(status_code=500, detail="Verification failed; please try again") from e
     finally:
         await conn.close()
+
 

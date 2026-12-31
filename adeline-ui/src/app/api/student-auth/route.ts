@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'node:crypto';
 import { coppaVerificationUrl, sendCoppaVerificationEmail } from '@/lib/server/coppa-email';
 import { resolveBrainBaseUrl } from '@/lib/server/brain-url';
+import { consentRelaySecret } from '@/lib/server/consent-relay';
 import { AUTH_COOKIE_NAME, jwtSubject, sessionCookieOptions } from '@/lib/server/session-cookie';
 
 const BRAIN_URL = resolveBrainBaseUrl();
@@ -32,7 +33,8 @@ export async function POST(request: NextRequest) {
   // Do not reserve a locked learner account when the consent message cannot
   // be delivered. Parent-created and parent-claimed accounts do not use this
   // self-registration path.
-  if (requiresParentVerification && !process.env.RESEND_API_KEY) {
+  const relaySecret = requiresParentVerification ? consentRelaySecret() : null;
+  if (requiresParentVerification && (!process.env.RESEND_API_KEY || !relaySecret)) {
     return sessionJson(
       { detail: 'Learner self-registration is temporarily unavailable. A parent can create or connect the learner from the parent dashboard.' },
       { status: 503 },
@@ -41,6 +43,14 @@ export async function POST(request: NextRequest) {
 
   const body = { ...payload };
   delete body.mode;
+  // Never allow a browser-provided raw consent token to cross this relay.
+  delete body.parent_verification_token;
+  // Use the same contact for both persistence and delivery. Brain stores the
+  // trimmed guardian name and lowercase email, so keep the two in sync.
+  if (requiresParentVerification) {
+    if (typeof body.parent_name === 'string') body.parent_name = body.parent_name.trim();
+    if (typeof body.parent_email === 'string') body.parent_email = body.parent_email.trim().toLowerCase();
+  }
   const consentToken = requiresParentVerification ? crypto.randomBytes(32).toString('hex') : null;
   if (consentToken) body.parent_verification_token = consentToken;
 
@@ -48,12 +58,16 @@ export async function POST(request: NextRequest) {
   try {
     upstream = await fetch(`${BRAIN_URL}/auth/student/${mode}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(relaySecret ? { 'X-Adeline-Consent-Relay': relaySecret } : {}),
+      },
       body: JSON.stringify(body),
       cache: 'no-store',
+      redirect: 'error',
     });
-  } catch (error) {
-    console.error('[student-auth] Brain auth service unavailable', error);
+  } catch {
+    console.error('[student-auth] Brain auth service unavailable');
     return sessionJson(
       { detail: 'Account service is temporarily unavailable. Please try again in a moment.' },
       { status: 503 },
@@ -62,10 +76,20 @@ export async function POST(request: NextRequest) {
 
   const data = await upstream.json().catch(() => ({ detail: 'Authentication failed.' }));
   if (!upstream.ok) {
+    // Pydantic may echo invalid inputs in a structured error response. Never
+    // expose the one-time server-generated token to the registering browser.
+    if (requiresParentVerification) {
+      const detail = typeof data?.detail === 'string' && consentToken && !data.detail.includes(consentToken)
+        ? data.detail : 'Learner registration could not be completed.';
+      return sessionJson({ detail }, { status: upstream.status });
+    }
     return sessionJson(data, { status: upstream.status });
   }
 
-  if (mode === 'register' && data.requires_parent_verification) {
+  if (requiresParentVerification && data?.requires_parent_verification !== true) {
+    return sessionJson({ detail: 'Parental verification could not be started.' }, { status: 502 });
+  }
+  if (mode === 'register' && data?.requires_parent_verification) {
     if (!consentToken) return sessionJson({ detail: 'Parental verification could not be started.' }, { status: 502 });
     try {
       await sendCoppaVerificationEmail({
@@ -74,8 +98,8 @@ export async function POST(request: NextRequest) {
         studentName: String(body.display_name),
         verifyUrl: coppaVerificationUrl(consentToken),
       });
-    } catch (error) {
-      console.error('[student-auth] Parental verification email failed', error);
+    } catch {
+      console.error('[student-auth] Parental verification email failed');
       return sessionJson({ detail: 'The account was reserved, but the parental verification email could not be sent.' }, { status: 502 });
     }
     return sessionJson({
@@ -204,3 +228,4 @@ export async function DELETE(request: NextRequest) {
   });
   return response;
 }
+

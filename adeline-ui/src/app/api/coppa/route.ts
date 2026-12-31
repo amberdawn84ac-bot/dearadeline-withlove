@@ -13,6 +13,7 @@ import { NextRequest, NextResponse } from "next/server";
 import crypto from "node:crypto";
 import { coppaVerificationUrl, sendCoppaVerificationEmail } from '@/lib/server/coppa-email';
 import { resolveBrainBaseUrl } from '@/lib/server/brain-url';
+import { consentRelaySecret } from '@/lib/server/consent-relay';
 
 const BRAIN_URL = resolveBrainBaseUrl();
 const PRIVACY_NOTICE_VERSION = '2026-08-23';
@@ -38,7 +39,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   if (body.action !== undefined || body.token !== undefined || body.consent !== undefined || body.privacyNoticeVersion !== undefined) {
     return NextResponse.json({ error: 'Invalid verification request.' }, { status: 422, headers: NO_STORE });
   }
-  if (!process.env.RESEND_API_KEY) {
+  const relaySecret = consentRelaySecret();
+  if (!process.env.RESEND_API_KEY || !relaySecret) {
     return NextResponse.json({ error: 'Parental verification email is not configured.' }, { status: 503 });
   }
   // Require auth
@@ -47,10 +49,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const { studentId, studentName, parentName, parentEmail } = body;
-  if (typeof studentId !== 'string' || !studentId || typeof studentName !== 'string' || !studentName ||
-      typeof parentName !== 'string' || !parentName || typeof parentEmail !== 'string' || !parentEmail) {
-    return NextResponse.json({ error: "studentId, studentName, parentName, parentEmail required" }, { status: 422 });
+  const { studentId } = body;
+  if (typeof studentId !== 'string' || !studentId) {
+    return NextResponse.json({ error: "studentId required" }, { status: 422 });
   }
 
   // Generate token
@@ -58,27 +59,39 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const expires = new Date(Date.now() + 72 * 60 * 60 * 1000); // 72 hours
 
   // Store token in DB via brain API
+  let destination: { studentName: string; parentName: string; parentEmail: string };
   try {
     const dbRes = await fetch(`${BRAIN_URL}/api/coppa/token`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: authHeader },
+      headers: { "Content-Type": "application/json", Authorization: authHeader, 'X-Adeline-Consent-Relay': relaySecret },
       body: JSON.stringify({ studentId, token, expiresAt: expires.toISOString() }),
+      cache: 'no-store',
+      redirect: 'error',
     });
     if (!dbRes.ok) {
-      const err = await dbRes.text();
-      throw new Error(`Brain token store failed: ${err}`);
+      if ([401, 403, 404, 422, 503].includes(dbRes.status)) {
+        return NextResponse.json({ error: 'Parental verification could not be started.' }, { status: dbRes.status, headers: NO_STORE });
+      }
+      throw new Error('Brain token store failed.');
     }
-  } catch (e) {
-    console.error("[COPPA POST] token store failed:", e);
+    const data = await dbRes.json();
+    if (data?.ok !== true || typeof data.studentName !== 'string' || !data.studentName.trim() ||
+        typeof data.parentName !== 'string' || !data.parentName.trim() ||
+        typeof data.parentEmail !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.parentEmail.trim())) {
+      throw new Error('Brain token store did not return a valid saved contact.');
+    }
+    destination = { studentName: data.studentName, parentName: data.parentName, parentEmail: data.parentEmail.trim() };
+  } catch {
+    console.error("[COPPA POST] token store failed");
     return NextResponse.json({ error: "Failed to generate verification token" }, { status: 502 });
   }
 
   // Send email
   const verifyUrl = coppaVerificationUrl(token);
   try {
-    await sendCoppaVerificationEmail({ parentEmail, parentName, studentName, verifyUrl });
-  } catch (e) {
-    console.error("[COPPA POST] email failed:", e);
+    await sendCoppaVerificationEmail({ ...destination, verifyUrl });
+  } catch {
+    console.error("[COPPA POST] email failed");
     return NextResponse.json({ error: 'Parental verification email could not be sent.' }, { status: 502 });
   }
 
@@ -129,4 +142,5 @@ async function approveConsent(body: { token?: unknown; consent?: unknown; privac
     return NextResponse.json({ error: "Verification failed" }, { status: 502, headers: NO_STORE });
   }
 }
+
 

@@ -18,11 +18,16 @@ from app.main import app
 client = TestClient(app)
 RAW_TOKEN = "a" * 64
 APPROVAL = {"token": RAW_TOKEN, "consent": True, "privacyNoticeVersion": "2026-08-23"}
+RELAY_SECRET = "test-consent-relay-not-production-0001"
+RELAY_HEADERS = {"X-Adeline-Consent-Relay": RELAY_SECRET}
 
 
 def test_student_cannot_create_consent_token_for_another_learner():
-    with patch("app.api.coppa.get_current_user_id", return_value="student-1"):
-        response = client.post("/api/coppa/token", json={
+    with (
+        patch.dict("os.environ", {"COPPA_BRAIN_RELAY_SECRET": RELAY_SECRET}),
+        patch("app.api.coppa.get_current_user_id", return_value="student-1"),
+    ):
+        response = client.post("/api/coppa/token", headers=RELAY_HEADERS, json={
             "studentId": "student-2",
             "token": RAW_TOKEN,
             "expiresAt": (datetime.now(timezone.utc) + timedelta(hours=72)).isoformat(),
@@ -32,21 +37,52 @@ def test_student_cannot_create_consent_token_for_another_learner():
 
 def test_pending_consent_token_is_hashed_at_rest():
     conn = AsyncMock()
-    conn.fetchrow.return_value = {"id": "student-1"}
+    conn.fetchrow.return_value = {
+        "id": "student-1", "name": "Learner", "parentName": "Saved Guardian",
+        "parentEmail": "saved@example.invalid",
+    }
     with (
+        patch.dict("os.environ", {"COPPA_BRAIN_RELAY_SECRET": RELAY_SECRET}),
         patch("app.api.coppa.get_current_user_id", return_value="student-1"),
         patch("app.api.coppa._get_conn", new=AsyncMock(return_value=conn)),
     ):
-        response = client.post("/api/coppa/token", json={
+        response = client.post("/api/coppa/token", headers=RELAY_HEADERS, json={
             "studentId": "student-1",
             "token": RAW_TOKEN,
             "expiresAt": (datetime.now(timezone.utc) + timedelta(hours=72)).isoformat(),
+            "parentEmail": "untrusted@example.invalid",
         })
 
     assert response.status_code == 200
+    assert response.json() == {
+        "ok": True, "studentName": "Learner", "parentName": "Saved Guardian",
+        "parentEmail": "saved@example.invalid",
+    }
     update_call = conn.fetchrow.await_args
     assert update_call.args[2] == hashlib.sha256(RAW_TOKEN.encode()).hexdigest()
     assert update_call.args[2] != RAW_TOKEN
+    assert '"parentEmail"' in update_call.args[0]
+
+
+def test_legacy_token_issuance_requires_trusted_relay_even_for_own_learner():
+    payload = {
+        "studentId": "student-1", "token": RAW_TOKEN,
+        "expiresAt": (datetime.now(timezone.utc) + timedelta(hours=72)).isoformat(),
+    }
+    factory = AsyncMock(side_effect=AssertionError("Untrusted issuance must not open DB"))
+    with (
+        patch.dict("os.environ", {"COPPA_BRAIN_RELAY_SECRET": RELAY_SECRET}),
+        patch("app.api.coppa.get_current_user_id", return_value="student-1"),
+        patch("app.api.coppa._get_conn", new=factory),
+    ):
+        assert client.post("/api/coppa/token", json=payload).status_code == 403
+        assert client.post("/api/coppa/token", headers={"X-Adeline-Consent-Relay": "wrong"}, json=payload).status_code == 403
+    with (
+        patch.dict("os.environ", {"COPPA_BRAIN_RELAY_SECRET": ""}),
+        patch("app.api.coppa._get_conn", new=factory),
+    ):
+        assert client.post("/api/coppa/token", json=payload).status_code == 503
+    factory.assert_not_awaited()
 
 
 def test_guardian_approval_is_audited_and_token_is_single_use():
@@ -227,4 +263,5 @@ async def test_concurrent_approval_consumes_token_exactly_once_in_disposable_pos
             await seed.execute('DELETE FROM "User" WHERE id = $1', student_id)
         finally:
             await seed.close()
+
 

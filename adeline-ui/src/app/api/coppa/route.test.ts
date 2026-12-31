@@ -78,9 +78,12 @@ describe('parental consent approval', () => {
     expect((await POST(request(approval))).status).toBe(502);
   });
 
-  it('preserves the current authenticated onboarding token issuance request', async () => {
+  it('preserves onboarding issuance, using the saved contact rather than supplied overrides', async () => {
     vi.stubEnv('RESEND_API_KEY', 'unit-test-placeholder');
-    const fetcher = vi.fn().mockResolvedValue(Response.json({ ok: true }));
+    vi.stubEnv('COPPA_BRAIN_RELAY_SECRET', 'test-consent-relay-not-production-0001');
+    const fetcher = vi.fn().mockResolvedValue(Response.json({
+      ok: true, studentName: 'Stored Learner', parentName: 'Stored Guardian', parentEmail: 'saved@example.invalid',
+    }));
     vi.stubGlobal('fetch', fetcher);
     const response = await POST(request({
       studentId: 'synthetic', studentName: 'Learner', parentName: 'Guardian', parentEmail: 'parent@example.invalid',
@@ -88,6 +91,32 @@ describe('parental consent approval', () => {
     expect(response.status).toBe(200);
     expect(fetcher.mock.calls[0][0]).toMatch(/\/api\/coppa\/token$/);
     expect(fetcher.mock.calls[0][1].headers.Authorization).toBe('Bearer synthetic');
+    expect(fetcher.mock.calls[0][1].headers['X-Adeline-Consent-Relay']).toBe('test-consent-relay-not-production-0001');
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).not.toHaveProperty('parentEmail');
     expect(sendCoppaVerificationEmail).toHaveBeenCalledOnce();
+    expect(sendCoppaVerificationEmail).toHaveBeenCalledWith({
+      studentName: 'Stored Learner', parentName: 'Stored Guardian', parentEmail: 'saved@example.invalid',
+      verifyUrl: expect.stringMatching(/coppa-verify\?token=[a-f0-9]{64}$/),
+    });
+    expect(await response.json()).toEqual({ ok: true, emailSent: true });
+  });
+
+  it('fails closed before issuance if the relay credential is missing', async () => {
+    vi.stubEnv('RESEND_API_KEY', 'unit-test-placeholder');
+    vi.stubEnv('COPPA_BRAIN_RELAY_SECRET', '');
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+    expect((await POST(request({ studentId: 'synthetic' }, 'Bearer synthetic'))).status).toBe(503);
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(sendCoppaVerificationEmail).not.toHaveBeenCalled();
+  });
+
+  it('never falls back to a browser address when the saved contact is missing', async () => {
+    vi.stubEnv('RESEND_API_KEY', 'unit-test-placeholder');
+    vi.stubEnv('COPPA_BRAIN_RELAY_SECRET', 'test-consent-relay-not-production-0001');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ ok: true })));
+    expect((await POST(request({ studentId: 'synthetic', parentEmail: 'untrusted@example.invalid' }, 'Bearer synthetic'))).status).toBe(502);
+    expect(sendCoppaVerificationEmail).not.toHaveBeenCalled();
   });
 });
+

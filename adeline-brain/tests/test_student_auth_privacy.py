@@ -1,12 +1,15 @@
 """Age-aware learner-first registration and guardian approval."""
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.main import app
 
 
 client = TestClient(app)
+RELAY_SECRET = "test-consent-relay-not-production-0001"
 
 
 def test_registration_does_not_return_a_student_session_before_approval():
@@ -27,10 +30,11 @@ def test_registration_does_not_return_a_student_session_before_approval():
         }
     }
     with (
+        patch.dict("os.environ", {"COPPA_BRAIN_RELAY_SECRET": RELAY_SECRET}),
         patch("app.api.student_auth.get_db_conn", new=AsyncMock(return_value=conn)),
         patch("app.api.student_auth.uuid.uuid4", return_value="student-1"),
     ):
-        response = client.post("/auth/student/register", json={
+        response = client.post("/auth/student/register", headers={"X-Adeline-Consent-Relay": RELAY_SECRET}, json={
             "display_name": "Learner",
             "username": "learner_1",
             "pin": "1234",
@@ -48,6 +52,41 @@ def test_registration_does_not_return_a_student_session_before_approval():
     insert_call = conn.execute.await_args_list[0]
     assert insert_call.args[4] == "PLACEMENT"
     assert len(conn.execute.await_args_list) == 1
+
+
+def test_under_13_direct_registration_cannot_reserve_a_caller_chosen_token():
+    payload = {
+        "display_name": "Learner",
+        "username": "direct_learner",
+        "pin": "1234",
+        "grade_level": "6",
+        "age_band": "UNDER_13",
+        "parent_name": "Guardian",
+        "parent_email": "guardian@example.com",
+        "parent_verification_token": "b" * 64,
+    }
+    conn_factory = AsyncMock(side_effect=AssertionError("Untrusted issuance must not open DB"))
+    with (
+        patch.dict("os.environ", {"COPPA_BRAIN_RELAY_SECRET": RELAY_SECRET}),
+        patch("app.api.student_auth.get_db_conn", new=conn_factory),
+    ):
+        response = client.post("/auth/student/register", json=payload)
+        assert response.status_code == 403
+    conn_factory.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("configured", "provided", "status"), [
+    (RELAY_SECRET, "wrong", 403),
+    ("", RELAY_SECRET, 503),
+    ("short", "short", 503),
+])
+def test_invalid_relay_credentials_fail_closed(configured, provided, status):
+    from app.api.consent_relay import require_consent_relay
+
+    with patch.dict("os.environ", {"COPPA_BRAIN_RELAY_SECRET": configured}):
+        with pytest.raises(HTTPException) as result:
+            require_consent_relay(provided)
+    assert result.value.status_code == status
 
 
 def test_learner_13_or_older_can_start_and_link_a_parent_later():
@@ -122,3 +161,4 @@ def test_unverified_unlinked_learner_cannot_log_in():
 
     assert response.status_code == 403
     assert "parent or guardian" in response.json()["detail"].lower()
+
