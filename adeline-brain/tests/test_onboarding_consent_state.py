@@ -5,7 +5,7 @@ import os
 from datetime import datetime
 from urllib.parse import urlparse
 from uuid import uuid4
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
