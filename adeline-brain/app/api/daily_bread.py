@@ -23,6 +23,7 @@ from app.config import (
     GOOGLE_API_KEY,
 )
 from app.agents.persona import SCRIPTURE_TRANSLATION_POLICY
+from app.curriculum.truth_policy import TRUTH_FIRST_POLICY
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["daily-bread"])
@@ -170,6 +171,7 @@ class DailyBreadResponse(BaseModel):
 # ── System prompt ──────────────────────────────────────────────────────────────
 
 _SYSTEM = f"""You are a careful source-text biblical scholar for Christian homeschool families.
+{TRUTH_FIRST_POLICY}
 {SCRIPTURE_TRANSLATION_POLICY}
 For Daily Bread, select a passage from the Hebrew Bible because the current source adapter can verify its Hebrew text. Produce a close English rendering, not a quotation falsely attributed to a published translation. Keep YHWH and meaningful Hebrew names or terms rather than substituting LORD, God, or modernized personal names. Explain unfamiliar terms separately.
 You MUST respond with ONLY valid JSON — no markdown, no code fences, no explanation before or after."""
@@ -394,6 +396,7 @@ class DeepDiveResponse(BaseModel):
 
 
 _DEEP_DIVE_SYSTEM = f"""You are Adeline — a careful source-text biblical scholar and discipleship guide for Christian homeschool families.
+{TRUTH_FIRST_POLICY}
 {SCRIPTURE_TRANSLATION_POLICY}
 Never call a generated rendering "Everett Fox." Fox is shown only when the source service actually returns that published version. Never claim intentional alteration without manuscript or translation-history evidence identifying the reading, date, people or institution, and evidence. Label documented facts, scholarly dispute, and unknowns separately.
 Respond in JSON only — no markdown fences, no prose outside the JSON."""

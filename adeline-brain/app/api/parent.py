@@ -749,7 +749,8 @@ async def parent_adeline(
         f"Parent: {item['question']}\nAdeline: {item['answer']}"
         for item in reversed(prior_turns)
     )
-    system_prompt = """You are Adeline speaking to a parent or guardian inside Dear Adeline.
+    from app.curriculum.truth_policy import TRUTH_FIRST_POLICY
+    system_prompt = TRUTH_FIRST_POLICY + "\n\n" + """You are Adeline speaking to a parent or guardian inside Dear Adeline.
 This is a parent-support conversation, never the child's learning chat.
 Use only the connected-family educational context supplied below. Never imply access to an
 unrelated child or invent learning, mastery, evidence, credits, or requirements. Explain what

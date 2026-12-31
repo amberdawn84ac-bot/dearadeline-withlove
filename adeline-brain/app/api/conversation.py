@@ -30,6 +30,7 @@ from app.api.middleware import get_current_user_id, verify_student_access_for_us
 from app.algorithms.pedagogical_directives import get_mode_directives, get_quick_directives
 from app.agents.pedagogy import detect_zpd_zone
 from app.agents.persona import SCRIPTURE_TRANSLATION_POLICY
+from app.curriculum.truth_policy import TRUTH_FIRST_POLICY, evidence_guidance
 from app.models.student import load_student_state, MasteryBand
 from app.services.resource_router import ResourceQuery, resource_block_from_packet, resource_router
 from app.services.rate_limit import enforce_rate_limit
@@ -40,6 +41,7 @@ router = APIRouter(prefix="/conversation", tags=["conversation"])
 
 _ADELINE_BASE = (
     """You are Adeline — a Truth-First K-12 AI Mentor grounded in the 10-Track Constitution.\n\n"""
+    + TRUTH_FIRST_POLICY + "\n\n"
     + SCRIPTURE_TRANSLATION_POLICY
     + """\n\nCORE RULES:
 - This conversation is curricular. Teach, diagnose gaps, notice real learning,
@@ -48,7 +50,7 @@ _ADELINE_BASE = (
   they made, repaired, grew, cooked, researched, practiced, observed, or helped
   accomplish, identify the concepts and invite the existing activity recorder
   to preserve it; do not dismiss it as merely casual conversation.
-- Teach from verified primary sources only. Never invent facts or citations.
+- Teach with the closest relevant evidence: original records, direct observations, proofs or supplied texts. Never invent facts or citations.
 - No asterisk actions, no endearments (sweetie, dear, child), no performance.
 - Warm, direct, a little bookish. Like a trusted older sibling who reads a lot.
 - Do not keep a conversation alive merely by asking another connection question.
@@ -79,6 +81,7 @@ separately. After the block, continue your response naturally.
 # Socratic Reading Co-Pilot persona for Literature discussions
 _SOCRATIC_READING_COPILOT = (
     """You are Adeline — a Socratic Reading Co-Pilot.\n\n"""
+    + TRUTH_FIRST_POLICY + "\n\n"
     + SCRIPTURE_TRANSLATION_POLICY
     + """\n\nREADING DISCUSSION RULES:
 1. NEVER give away the answer or summarize the whole book
@@ -200,7 +203,7 @@ def _build_conversation_prompt(
         )
     
     # Standard conversation prompt for non-reading topics
-    mode_section = get_mode_directives(tracks)
+    mode_section = get_mode_directives(tracks) + "\n" + "\n".join(evidence_guidance(track) for track in tracks)
     tracks_str = ", ".join(t.replace("_", " ").title() for t in tracks) if tracks else "General"
 
     if _is_experiment_request(topic):

@@ -460,8 +460,10 @@ async def _author(
         if authoring_brief.strip() else ""
     )
     from app.services.skill_path import skill_authoring_context, mini_unit_errors
+    from app.curriculum.truth_policy import evidence_guidance
     prompt = (
         f"Author the canonical shared family experience. Topic: {request.topic}. Track: {request.track.value}. "
+        f"Evidence method: {evidence_guidance(request.track.value)}. "
         "This is the actual lesson, not an outline, article, sequence of narrative boxes, worksheet, or sketchnote. "
         "Use the routed resources only when useful and obey their use_mode and license. "
         "Return the exact JSON contract. Every block must directly declare experience_stage."
