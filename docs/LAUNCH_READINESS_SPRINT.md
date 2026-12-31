@@ -74,3 +74,9 @@ Current verified baseline `9603fb103a9c921b9dd86545f872d083e70fe8fb`: CI 5289178
 The earlier December 24 isolated live learning-to-mastery acceptance on `551d17c` remains valid historical evidence of one synthetic case (issue #129), not evidence that all current tracks or authentic learning outcomes are validated. Repeat against the release candidate.
 
 Workstream admission follows root AGENTS.md. Preserve previous contracts and only record exact-candidate results after the tests/deploys actually complete. Open gates include trusted enrollment token issuance/delivery and recovery, all-ten-track actual instructional review, general-topic matched/unmatched journey acceptance, full current live assessment/reteaching/credit loop, payment sandbox, curriculum coverage, accessibility, production backup rehearsal and monitoring. No actual learner records or payments are to be used as test fixtures.
+
+### Curriculum checkpoint (December 30, 2026)
+
+Candidate `0de11b02719945551d348109c48bc71697d2f6da` passed CI (52901307664), Browser acceptance (52901307632), Learning loop regression (52901307671) and Verified curriculum progressions (52901307611). Vercel READY and Railway SUCCESS (c7f6163d-3a79-473f-ba1a-84b3ff17e628) matched the same commit. The reviewed seed includes 2,861 unique source-anchored IDs spanning all ten tracks in aggregate, not proof of production database coverage or complete teaching materials. The curriculum audit now distinguishes presence, assignability, metadata and allocations. Actual lesson review, graduation equivalency and authentic learning are separately unevaluated.
+
+An optional isolated one-shot instructional runner and instructions are added for a future explicitly authorized test. Static review and three offline refusal cases passed; container build and paid output have not been evaluated. No provider calls or learner-data changes were made in these checks.

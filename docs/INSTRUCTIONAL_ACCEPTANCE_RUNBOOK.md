@@ -46,6 +46,24 @@ and one independently bound application scene for a synthetic objective at a
 declared grade. It has a timeout and does not use a live DB. The existing ten
 track selections remain unchanged.
 
+### Optional isolated one-shot runner
+
+When the owner explicitly authorizes one paid synthetic track test and the
+manual Actions credential is unavailable, the existing smoke test can run
+in a disposable container built from `adeline-brain/tests/Dockerfile.live-instructional`
+with the `adeline-brain` build context. Use the exact candidate commit;
+never configure this image as the production web process. The entrypoint
+requires `LIVE_TEST_CONFIRMED=1`, one canonical `LIVE_TRACK`, and an
+authorized OpenAI credential via a secret injection (not a build argument,
+command-line literal, or committed file). Never attach a live database,
+Redis, learner credentials, public endpoint, or mail configuration.
+Set restart policy to never, run once, capture the synthetic artifact and
+exit status, and remove the disposable service. A 600-second timeout caps
+runtime, not monetary cost; no retry or further track without authorization.
+The script rejects existing database/Redis configuration and clears the
+inherited environment before invoking one test. No paid test is run by
+ordinary CI. A separate teacher review of the returned artifact is mandatory.
+
 ### Separate Cherokee source-comparison acceptance (additional paid case)
 
 The optional `cherokee_source_comparison` scenario requires `TRUTH_HISTORY`.
