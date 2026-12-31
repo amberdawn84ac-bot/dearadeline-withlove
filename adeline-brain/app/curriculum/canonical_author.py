@@ -26,7 +26,7 @@ EXPERIENCE_LAYOUTS = frozenset({
 # validation rules a canonical satisfied; PROMPT_VERSION tracks which exact
 # system prompt produced it.
 CONTRACT_VERSION = "2026-09-03.1"
-PROMPT_VERSION = "v15-subject-teaching-policy-2026-10-05"
+PROMPT_VERSION = "v16-truth-first-2026-12-30"
 
 EVIDENCE_CAPABLE_TYPES = frozenset({"PRIMARY_SOURCE", "RESEARCH_MISSION"})
 

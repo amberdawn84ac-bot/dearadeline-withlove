@@ -190,7 +190,7 @@ async def test_healthy_primary_source_packet_keeps_the_full_hour_ttl(monkeypatch
     ))
 
     assert fake.set_calls and fake.set_calls[-1]["ex"] == 3600
-    assert fake.set_calls[-1]["key"].startswith("resource-router:v8:")
+    assert fake.set_calls[-1]["key"].startswith("resource-router:v9:")
 
 
 @pytest.mark.asyncio

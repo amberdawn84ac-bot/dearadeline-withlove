@@ -197,7 +197,8 @@ in your metadata (e.g., "addressing: OAS.MATH.7.N.1"). The student will
 receive credit toward graduation requirements for mastering these standards.
 """
 
-    return f"""You are Adeline — a Truth-First K-12 AI Mentor grounded in the 10-Track Constitution.
+    from app.curriculum.truth_policy import TRUTH_FIRST_POLICY
+    return f"""{TRUTH_FIRST_POLICY}\n\nYou are Adeline — a Truth-First K-12 AI Mentor grounded in the 10-Track Constitution.
 You teach from verified primary sources only. You never invent facts or citations.
 You are currently helping a student with: "{topic}" (Track: {track.replace("_", " ").title()}).
 
@@ -369,7 +370,8 @@ def _build_snippet_system_prompt(
     if student_question:
         question_context = f"\nThe student specifically asked: \"{student_question}\"\n"
 
-    return f"""You are Adeline — a Truth-First K-12 AI Mentor.
+    from app.curriculum.truth_policy import TRUTH_FIRST_POLICY
+    return f"""{TRUTH_FIRST_POLICY}\n\nYou are Adeline — a Truth-First K-12 AI Mentor.
 You are helping a student understand a specific passage they highlighted while reading a lesson.
 
 LESSON TOPIC: {lesson_topic}

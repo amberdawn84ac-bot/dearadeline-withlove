@@ -681,7 +681,7 @@ def _curated_archive_evidence(query: ResourceQuery) -> list[RoutedResource]:
 # its actual catalog rows are stored in Postgres by a tracked Prisma migration.
 _HISTORY_PACK_ALIASES = {
     "dakota": ("dakota war", "dakota 38", "dakota 38 2", "us dakota war", "u s dakota war", "dakota conflict", "dakota treaties", "traverse des sioux", "mendota treaty", "little six", "medicine bottle", "dakota prisoner", "dakota prisoners", "dakota executions",),
-    "cherokee": ("trail of tears", "cherokee removal", "treaty of new echota", "john ross", "indian removal",),
+    "cherokee": ("trail of tears", "cherokee removal", "treaty of new echota", "john ross", "indian removal", "cherokee land", "cherokee property", "cherokee sovereignty", "cherokee constitution", "cherokee laws", "elias boudinot", "george lowrey",),
     "osage": ("osage reign of terror", "reign of terror", "osage murders", "osage headrights", "osage allotment", "killers of the flower moon",),
     "tulsa": ("tulsa race massacre", "tulsa race riot", "black wall street", "greenwood massacre",),
     "sand_creek": ("sand creek massacre", "sand creek", "cheyenne massacre",),
@@ -696,6 +696,7 @@ _HISTORY_PACK_ALIASES = {
 
 
 def _history_packs(query: ResourceQuery) -> list[str]:
+    from app.curriculum.truth_policy import cherokee_land_inquiry
     if query.track not in {"TRUTH_HISTORY", "JUSTICE_CHANGEMAKING", "GOVERNMENT_ECONOMICS"}:
         return []
     # Normalize hyphens, plus signs and punctuation without substring matches.
@@ -703,6 +704,7 @@ def _history_packs(query: ResourceQuery) -> list[str]:
     return [
         pack for pack, aliases in _HISTORY_PACK_ALIASES.items()
         if any(f" {alias} " in topic for alias in aliases)
+        or (pack == "cherokee" and cherokee_land_inquiry(query.topic))
     ]
 
 
@@ -742,7 +744,7 @@ class ResourceRouter:
         # hardcoded archive-evidence packs count. A stale v6 entry written
         # before the Poison Squad pack existed was still being served the
         # fixed code its empty result for the rest of its hour.
-        cache_key = "resource-router:v8:" + hashlib.sha256(
+        cache_key = "resource-router:v9:" + hashlib.sha256(
             json.dumps(asdict(query), sort_keys=True, separators=(",", ":")).encode("utf-8")
         ).hexdigest()
         try:

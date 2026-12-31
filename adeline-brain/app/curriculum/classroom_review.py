@@ -107,6 +107,15 @@ Rubric descriptions are fixed: never revise them to pass the class.
 Each pass is a fresh judgment of the currently supplied material and criteria,
 not a comparison to a previous reviewer verdict. Report concrete remaining
 defects rather than preference for alternative wording.
+TRUTH-FIRST REVIEW (independent of the author's rubric):
+Flag predetermined political or religious conclusions, stereotypes, unsupported
+claims presented as fact, invented historical voices, false source access,
+misrepresented original material, misleading certainty, forced equivalence and
+unsafe unsupported health claims as factual_accuracy or source_or_delivery gaps.
+Check actual source provenance and evidence limits. In relevant disputes require
+genuine comparison of participant records, not just two categories to sort.
+Apply Biblical principles impartially; never require ideological agreement for
+academic credit or a devotional slogan in a routine method lesson.
 NONNEGOTIABLE PEDAGOGICAL BOUNDARIES (the rubric cannot override these):
 - An independent_attempt is intentionally a low-stakes diagnostic BEFORE
   instruction. It may expose missing knowledge. Judge its clarity, accessibility
@@ -342,6 +351,17 @@ async def review_and_repair(
     provider outage the caller can resume with its saved, still unpublished scenes.
     """
     from app.curriculum.classroom import Scene, SCENE_POLICY
+    from app.curriculum.truth_policy import cherokee_land_inquiry, participant_comparison, comparison_instruction
+    request = (review_context or {}).get("request") or {}
+    new_truth_policy = bool((review_context or {}).get("truth_policy_revision"))
+    comparison_required = new_truth_policy and cherokee_land_inquiry(request.get("topic"))
+    # A narrowly matched, reviewed primary record must be used in a source-driven
+    # history/civics lesson. General search-result metadata is not sufficient.
+    reviewed_primary_ids = {item["id"] for item in (review_context or {}).get("supplied_resources", [])
+                            if item.get("resource_type") == "PRIMARY_SOURCE"
+                            and item.get("availability") == "VERIFIED_ARCHIVE_ITEM"
+                            and item.get("source_claim_boundary")}
+    source_required = new_truth_policy and request.get("track") in {"TRUTH_HISTORY", "JUSTICE_CHANGEMAKING", "GOVERNMENT_ECONOMICS"} and bool(reviewed_primary_ids)
 
     if blueprint.class_quality_rubric is None:
         return scenes, None  # Old saved classroom only.
@@ -367,6 +387,24 @@ async def review_and_repair(
             repairs = checked_review(review, blueprint)
         except ValueError as exc:
             raise ValueError("The quality review returned invalid evidence.") from exc
+        # Server-owned source comparison gate, not a model's self-certification.
+        # At least one inspectable activity must actually attach both participant
+        # perspectives; a link in the catalog or a plan is not enough.
+        comparison_scene = None
+        if comparison_required and not any(participant_comparison(
+            use.source_id for use in scene.source_uses if use.evidence_purpose == "inspect_source"
+        ) for scene in scenes):
+            comparison_scene = next(brief.id for brief in blueprint.scenes if brief.purpose == "practice")
+            repairs.setdefault(comparison_scene, []).append(comparison_instruction(request.get("topic")))
+        elif source_required and not any(
+            use.source_id in reviewed_primary_ids and use.evidence_purpose == "inspect_source"
+            for scene in scenes for use in scene.source_uses
+        ):
+            comparison_scene = next(brief.id for brief in blueprint.scenes if brief.purpose == "practice")
+            repairs.setdefault(comparison_scene, []).append(
+                "Attach a relevant reviewed primary record from the supplied resources and provide "
+                "an actual inspection task distinguishing its original claim from interpretation. "
+                "Do not use catalog metadata as firsthand testimony.")
         if not repairs:
             return scenes, review.model_dump()
         if attempt == max_passes - 1:
@@ -383,6 +421,8 @@ async def review_and_repair(
             findings = [finding for finding in review.findings
                         if finding.verdict == "revise" and finding.scene_id == brief.id]
             fields = sorted({field for finding in findings for field in finding.repair_fields})
+            if brief.id == comparison_scene:
+                fields = sorted(set(fields) | {"source_uses", "learner_task"})
             context["quality_repair_fields"] = fields
             context["quality_repair_requirements"] = [
                 {"criterion_id": finding.criterion_id, "gap_type": finding.gap_type,

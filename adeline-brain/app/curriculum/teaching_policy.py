@@ -5,7 +5,9 @@ approaches (https://campfirecurriculums.com/high-school-themed-studies/),
 2026-10-05. These are original implementation rules, not copied lesson content.
 """
 
-TEACHING_POLICY = """DEAR ADELINE SUBJECT TEACHING POLICY
+from app.curriculum.truth_policy import TRUTH_FIRST_POLICY
+
+TEACHING_POLICY = TRUTH_FIRST_POLICY + "\n\n" + """DEAR ADELINE SUBJECT TEACHING POLICY
 The unit is a lens into a coherent curriculum. Connect disciplines where the
 connection contributes real understanding; never add themed trivia to tick boxes.
 Meaning should be discovered, demonstrated, or honestly explained, not sprayed

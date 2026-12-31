@@ -12,6 +12,10 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field, ValidationError
 
 from app.agents.persona import ADELINE_CLASSROOM_PERSONA
+from app.curriculum.truth_policy import (
+    TRUTH_POLICY_REVISION, authoring_truth_policy, comparison_instruction,
+    cherokee_land_inquiry, participant_comparison,
+)
 from app.api.middleware import verify_learner_author, verify_student_access
 from app.config import (
     GEMINI_API_KEY,
@@ -166,6 +170,7 @@ def classroom_slug(request, learner_id=None, readiness=None):
             [
                 CLASSROOM_VERSION,
                 CLASSROOM_AUTHORING_REVISION,
+                TRUTH_POLICY_REVISION,
                 RUBRIC_CONTRACT_REVISION,
                 READINESS_REVISION,
                 readiness,
@@ -212,6 +217,9 @@ def public_state(record):
     result = {
         "id": record["id"],
         "phase": doc["phase"],
+        "truth_policy_status": "reference" if doc.get("canonical_slug") in REFERENCE_CLASSROOMS else (
+            "current" if doc.get("truth_policy_revision") == TRUTH_POLICY_REVISION else "legacy"
+        ),
         "built_scenes": len(doc.get("scenes", [])),
         "title": record["title"],
         "request": doc.get("request"),
@@ -281,10 +289,14 @@ async def generate_json(policy, schema, context):
         )
     else:
         instructions = (
-            ADELINE_CLASSROOM_PERSONA + "\n" + policy + "\nTEN TRACKS: "
+            ADELINE_CLASSROOM_PERSONA + "\n" + policy + "\n" + authoring_truth_policy(context) + "\nTEN TRACKS: "
             + ", ".join(t.value for t in Track)
             + "\nIntegrate only tracks with a substantive connection; never force all ten into one lesson."
         )
+    if schema not in (QualityReview, Review, RubricReview):
+        subject = context.get("request") or context.get("subject") or context
+        if isinstance(subject, dict):
+            instructions += comparison_instruction(subject.get("topic", ""))
     if schema is QualityReview:
         context = {
             **context,
@@ -746,6 +758,7 @@ async def build_document(student_id, item_id):
                     "instructional_context": doc.get("instructional_context", {}),
                     "skill_binding_contract": doc.get("skill_binding_contract"),
                     "supplied_resources": sources,
+                    "truth_policy_revision": doc.get("truth_policy_revision"),
                 },
             )
             doc["quality_review"] = quality_review
@@ -957,6 +970,7 @@ async def prepare_classroom(
             doc = {
                 **classroom.model_dump(),
                 "phase": "ready",
+                **({} if is_reference else {"truth_policy_revision": TRUTH_POLICY_REVISION}),
                 "authoring_revision": CLASSROOM_AUTHORING_REVISION,
                 "rubric_contract": RUBRIC_CONTRACT_REVISION,
                 "request": body.model_dump(mode="json"),
@@ -975,14 +989,19 @@ async def prepare_classroom(
             packet = await resource_router.search(
                 ResourceQuery(
                     topic=body.topic,
-                    track=body.track.value,
+                    track="TRUTH_HISTORY" if cherokee_land_inquiry(body.topic) else body.track.value,
                     grade_level=learners.resource_grade(),
-                    limit=5,
+                    limit=9 if cherokee_land_inquiry(body.topic) else 5,
+                    resource_types=("PRIMARY_SOURCE",) if cherokee_land_inquiry(body.topic) or body.track.value in {"TRUTH_HISTORY", "JUSTICE_CHANGEMAKING", "GOVERNMENT_ECONOMICS"} else (),
                 )
             )
             source_context = (
                 packet.get("resources", []) if isinstance(packet, dict) else []
             )
+            if cherokee_land_inquiry(body.topic) and not participant_comparison(
+                item.get("id") for item in source_context if item.get("availability") == "VERIFIED_ARCHIVE_ITEM"
+            ):
+                raise HTTPException(503, "The comparative Cherokee source records are temporarily unavailable. Retry before teaching this investigation.")
             shared_plan = canonical_metadata.get("classroom_blueprint")
             blueprint = (
                 Blueprint.model_validate(shared_plan)
@@ -1017,6 +1036,7 @@ async def prepare_classroom(
                 raise ValueError("The blueprint omitted the requested track")
             doc = {
                 "format_version": CLASSROOM_VERSION,
+                "truth_policy_revision": TRUTH_POLICY_REVISION,
                 "authoring_revision": CLASSROOM_AUTHORING_REVISION,
                 "rubric_contract": RUBRIC_CONTRACT_REVISION,
                 "visual_contract": VISUAL_CONTRACT_REVISION,

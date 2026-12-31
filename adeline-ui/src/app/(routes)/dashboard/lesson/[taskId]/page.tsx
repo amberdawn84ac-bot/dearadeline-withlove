@@ -107,6 +107,19 @@ function StudentExperience({ student, itemId }: { student: NonNullable<ReturnTyp
     }
     finally { setBusy(false); }
   }
+  async function reviseWithCurrentPolicy() {
+    if (busy || !state?.request) return;
+    setBusy(true); setError('');
+    try {
+      const id='new-'+crypto.randomUUID();
+      await prepareClassroom(student.id,id,{...state.request,action:'plan'});
+      const query=new URLSearchParams({resume:itemId});
+      const returnTo=new URLSearchParams(window.location.search).get('journeyReturn');
+      if(returnTo && /^new-[a-zA-Z0-9-]{1,64}$/.test(returnTo))query.set('journeyReturn',returnTo);
+      window.location.assign('/dashboard/lesson/'+encodeURIComponent(id)+'?'+query.toString());
+    } catch(reason) {setError(reason instanceof Error?reason.message:'Could not prepare a revised copy. Your original is unchanged.');}
+    finally {setBusy(false);}
+  }
   const custom=itemId.startsWith('new-') && !request.targets.length;
   async function mapUnit(){
     setBusy(true); setError('');
@@ -139,6 +152,11 @@ function StudentExperience({ student, itemId }: { student: NonNullable<ReturnTyp
     {back && /^new-[a-zA-Z0-9-]+$/.test(back)&&<Link className="ml-5 underline" href={'/dashboard/lesson/'+back}>Back to unit</Link>}
     {error && <p role="alert" className="mb-5 rounded-xl bg-red-50 p-4 text-red-800">{error}</p>}
     {waitingToRetry && <p role="status" className="mb-5">You can try again after {new Date(retryTime).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.</p>}
+    {state?.truth_policy_status === 'legacy' && state.request && state.phase !== 'building' && <section aria-label="Updated instructional standard" className="mb-5 rounded-xl border border-[#c9bfa9] bg-[#fffdf7] p-4">
+      <p className="font-semibold">This lesson was planned before the updated truth-first teaching standard.</p>
+      <p className="mt-1 text-sm">Prepare an evidence-led revision with the same curriculum objective. Your original lesson and saved work will remain available. If you are editing work, save it before opening a revision.</p>
+      <button type="button" className="mt-2 min-h-11 font-semibold underline" disabled={busy || waitingToRetry} onClick={()=>void reviseWithCurrentPolicy()}>{busy?'Preparing…':'Prepare revised lesson'}</button>
+    </section>}
     {state?.phase === 'ready' && state.classroom ? <ClassroomPlayer key={`${student.id}:${itemId}`} state={state} studentId={student.id} itemId={itemId} grade={student.gradeLevel ?? '8'} /> : <section className="mx-auto max-w-3xl rounded-3xl border border-[#d9cfbc] bg-[#fffdf7] min-w-0 w-full p-4 sm:p-7 md:p-10">
       <p className="text-xs uppercase tracking-[.2em]">Dear Adeline</p><h1 className="mt-3 text-4xl">{reference?.title ?? ((isLibrary || isReview) ? request.topic || (isReview ? 'Review earlier work' : 'Curriculum lesson') : 'What do you want to explore or learn about?')}</h1>
       {!state && reference && <div className="mt-7 space-y-4">

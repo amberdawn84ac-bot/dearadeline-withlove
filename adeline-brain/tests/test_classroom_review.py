@@ -250,3 +250,55 @@ def test_review_can_cite_actual_interaction_without_revealing_solver_keys():
     visible = scene_evidence_text(matching)
     assert "Name this observation." in visible and "Evidence from equal volumes" in visible
     assert not any("hidden" in passage for passage in visible)
+
+
+@pytest.mark.asyncio
+async def test_truth_first_comparison_gate_overrides_model_pass_without_changing_old_work():
+    from app.curriculum.classroom import SourceUse
+    from app.curriculum.truth_policy import TRUTH_POLICY_REVISION
+
+    bp = reviewed_blueprint()
+    bp.scenes[1] = bp.scenes[1].model_copy(update={"purpose": "practice"})
+    scenes = [Scene.model_validate(basic_scene(i)) for i in range(4)]
+    original = [scene.model_dump() for scene in scenes]
+    repaired = scenes[1].model_copy(update={
+        "learner_task": "Open both original records, compare commitments and claims, and distinguish evidence from inference.",
+        "source_uses": [
+            SourceUse(source_id="history:cherokee-laws-1828", supports="Inspect Cherokee property rights."),
+            SourceUse(source_id="history:holston-treaty-1791", supports="Inspect written treaty obligations."),
+        ],
+    })
+    generate = AsyncMock(side_effect=[review(), repaired, review()])
+    persist = AsyncMock()
+    updated, _ = await review_and_repair(
+        bp, scenes, generate=generate,
+        make_scene_context=lambda brief, earlier, diagnostic: {
+            "requested_scene": brief.model_dump(), "quality_review_feedback": diagnostic,
+        },
+        on_repair=persist,
+        review_context={"truth_policy_revision": TRUTH_POLICY_REVISION,
+                        "request": {"topic": "Cherokee land ownership", "track": "TRUTH_HISTORY"}},
+    )
+    assert updated[1].source_uses == repaired.source_uses
+    assert updated[0].model_dump() == original[0]
+    assert updated[2].model_dump() == original[2]
+    assert updated[3].model_dump() == original[3]
+    assert set(generate.await_args_list[1].args[2]["quality_repair_fields"]) == {"learner_task", "source_uses"}
+    persist.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_truth_first_missing_comparison_withholds_publication():
+    from app.curriculum.truth_policy import TRUTH_POLICY_REVISION
+    bp = reviewed_blueprint()
+    bp.scenes[1] = bp.scenes[1].model_copy(update={"purpose": "practice"})
+    scenes = [Scene.model_validate(basic_scene(i)) for i in range(4)]
+    persist = AsyncMock()
+    with pytest.raises(ClassroomQualityPending):
+        await review_and_repair(
+            bp, scenes, generate=AsyncMock(return_value=review()),
+            make_scene_context=lambda *_: {}, on_repair=persist, max_passes=1,
+            review_context={"truth_policy_revision": TRUTH_POLICY_REVISION,
+                            "request": {"topic": "Cherokee land ownership", "track": "TRUTH_HISTORY"}},
+        )
+    persist.assert_not_awaited()

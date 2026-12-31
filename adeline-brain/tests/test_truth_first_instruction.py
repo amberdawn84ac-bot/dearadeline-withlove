@@ -1,0 +1,61 @@
+"""Cross-track evidence constitution, source fidelity, and scoped regression."""
+from app.agents.persona import ADELINE_CLASSROOM_PERSONA, ADELINE_SYSTEM_PROMPT
+from app.curriculum.canonical_author import CANONICAL_LESSON_AUTHOR_SYSTEM_PROMPT
+from app.curriculum.classroom_review import POLICY
+from app.curriculum.scene_materials import available_sources
+from app.curriculum.teaching_policy import TEACHING_POLICY
+from app.curriculum.truth_policy import (
+    TRACK_EVIDENCE, TRUTH_FIRST_POLICY, authoring_truth_policy,
+    cherokee_land_inquiry, participant_comparison,
+)
+from app.schemas.api_models import Track
+from app.services.resource_router import ResourceQuery, _history_packs
+
+
+def test_every_track_has_a_distinct_evidence_method_and_shared_constitution():
+    assert set(TRACK_EVIDENCE) == {t.value for t in Track}
+    assert len(set(TRACK_EVIDENCE.values())) == 10
+    for track in Track:
+        assert TRACK_EVIDENCE[track.value] in authoring_truth_policy({"track": track.value})
+        assert TRACK_EVIDENCE[track.value] in authoring_truth_policy({"request": {"track": track.value}})
+        assert TRACK_EVIDENCE[track.value] in authoring_truth_policy({"subject": {"track": track.value}})
+    for prompt in (ADELINE_CLASSROOM_PERSONA, ADELINE_SYSTEM_PROMPT, TEACHING_POLICY,
+                   CANONICAL_LESSON_AUTHOR_SYSTEM_PROMPT):
+        assert TRUTH_FIRST_POLICY in prompt
+    assert "TRUTH-FIRST REVIEW" in POLICY
+    assert "source fidelity" in CANONICAL_LESSON_AUTHOR_SYSTEM_PROMPT.lower() or "firsthand" in CANONICAL_LESSON_AUTHOR_SYSTEM_PROMPT.lower()
+
+
+def test_screenshot_curriculum_objective_routes_to_real_participant_records():
+    title = "Compare cultural perspectives of American Indians and settlers regarding land ownership, social structures (e.g., kinship)"
+    assert cherokee_land_inquiry(title)
+    for track in ("TRUTH_HISTORY", "JUSTICE_CHANGEMAKING", "GOVERNMENT_ECONOMICS"):
+        assert "cherokee" in _history_packs(ResourceQuery(topic=title, track=track))
+    assert not _history_packs(ResourceQuery(topic=title, track="CREATION_SCIENCE"))
+    assert not cherokee_land_inquiry("Cherokee syllabary and spelling")
+    assert not cherokee_land_inquiry("How do we calculate a rectangle area?")
+    assert not _history_packs(ResourceQuery(topic="How do we calculate a rectangle area?", track="APPLIED_MATHEMATICS"))
+
+
+def test_comparison_cannot_pass_with_only_one_side_or_metadata():
+    assert not participant_comparison(["history:john-ross-protest"])
+    assert not participant_comparison(["history:holston-treaty-1791", "history:jackson-removal-message-1830"])
+    assert participant_comparison(["history:cherokee-laws-1828", "history:holston-treaty-1791"])
+    assert not participant_comparison(["invented-record", "history:jackson-removal-message-1830"])
+
+
+def test_source_provenance_survives_without_turning_metadata_into_original_text():
+    source = {
+        "id": "history:john-ross-protest", "title": "Protest",
+        "source_url": "https://example.org/record", "description": "Catalog description.",
+        "creator_or_issuer": "John Ross", "source_date": "1836",
+        "holding_institution": "Archive", "source_identifier": "item-1",
+        "resource_type": "PRIMARY_SOURCE", "availability": "VERIFIED_ARCHIVE_ITEM",
+        "evidence_scope": "The protest records the author's claims, not every person's view.",
+    }
+    item = available_sources([source], include_catalog=False)[source["id"]]
+    assert item["evidence_scope"] == "link_metadata"
+    assert item["source_claim_boundary"] == source["evidence_scope"]
+    for key in ("creator_or_issuer", "source_date", "holding_institution", "source_identifier", "resource_type", "availability"):
+        assert item[key] == source[key]
+    assert item["content"] == "Catalog description."

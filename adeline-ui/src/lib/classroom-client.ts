@@ -19,7 +19,7 @@ export type LearnerContext = {
 export type ClassroomRequest = { topic: string; track: ClassroomTrack; level: string; targets: string[]; materials: string; learning_need?: string; learner_context?: LearnerContext | null; action: 'plan' | 'build' };
 export type SceneType = 'slide' | 'interactive' | 'quiz' | 'pbl';
 type Variable = { label: string; unit: string; minimum: number; maximum: number; initial: number; step: number };
-export type SceneMaterial = { id: string; kind: 'text' | 'link' | 'image'; evidence_scope?: 'link_metadata' | 'image_description' | 'illustrative_example'; evidence_purpose?: 'inspect_source' | 'metadata_evidence'; metadata_excerpt?: string | null; title: string; content?: string; url?: string; image_url?: string; attribution?: string; license_url?: string; supports?: string };
+export type SceneMaterial = { id: string; kind: 'text' | 'link' | 'image'; evidence_scope?: 'link_metadata' | 'image_description' | 'illustrative_example'; evidence_purpose?: 'inspect_source' | 'metadata_evidence'; metadata_excerpt?: string | null; title: string; content?: string; url?: string; image_url?: string; attribution?: string; license_url?: string; supports?: string; source_claim_boundary?: string; resource_type?: string; creator_or_issuer?: string; source_date?: string; holding_institution?: string; source_identifier?: string };
 export type VisualElement = {
   id: string; type: 'text' | 'image' | 'shape' | 'line' | 'table' | 'formula' | 'chart' | 'layer_stack' | 'number_line' | 'fraction_area' | 'process' | 'timeline';
   text?: string; alt?: string; url?: string | null; labels?: string[]; values?: number[];
@@ -69,7 +69,7 @@ export type InstructionalContext = {
   unresolved_targets: string[]; additional_foundations: number; graph_incomplete: boolean;
 };
 export type ReadinessItem = { id: string; title: string; status: 'unknown' | 'developing' | 'demonstrated' | 'secure'; action: 'diagnose_then_teach' | 'reinforce' | 'reteach' | 'retrieve' | 'transfer' };
-export type ClassroomState = { instructional_context?: InstructionalContext; unbound_curriculum_targets?: {id:string;title:string}[]; id?: string; request?: ClassroomRequest; phase: 'planned' | 'building' | 'ready' | 'failed'; position?: ClassroomPosition; drafts_available?: boolean; title: string; built_scenes?: number; error?: string; retry_at?: number | null; plan?: Blueprint; classroom?: { blueprint: Blueprint; scenes: ClassroomScene[] }; responses?: Record<string, { text: string; feedback: Feedback; activity?: SavedActivity }>; dialogue?: Record<string, ClassroomTurn[]> };
+export type ClassroomState = { truth_policy_status?: 'current' | 'legacy' | 'reference'; instructional_context?: InstructionalContext; unbound_curriculum_targets?: {id:string;title:string}[]; id?: string; request?: ClassroomRequest; phase: 'planned' | 'building' | 'ready' | 'failed'; position?: ClassroomPosition; drafts_available?: boolean; title: string; built_scenes?: number; error?: string; retry_at?: number | null; plan?: Blueprint; classroom?: { blueprint: Blueprint; scenes: ClassroomScene[] }; responses?: Record<string, { text: string; feedback: Feedback; activity?: SavedActivity }>; dialogue?: Record<string, ClassroomTurn[]> };
 
 export class ClassroomRequestError extends Error {
   constructor(message: string, readonly retryAt?: number, readonly status?: number) {

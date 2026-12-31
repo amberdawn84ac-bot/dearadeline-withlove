@@ -62,7 +62,9 @@ def available_sources(context=(), *, include_catalog=True, topic=""):
             "title": str(source.get("title") or "Source"),
             "url": url,
             "content": str(source.get("description") or source.get("content") or "")[:1000],
-            "attribution": source.get("attribution"),
+            "attribution": source.get("attribution") or source.get("provider"),
+            "source_claim_boundary": source.get("evidence_scope"),
+            **{key: source[key] for key in ("resource_type", "availability", "creator_or_issuer", "source_date", "holding_institution", "source_identifier") if source.get(key)},
             **({"license_url": source["license_url"]} if isinstance(source.get("license_url"), str)
                and source["license_url"].startswith("https://") else {}),
         }

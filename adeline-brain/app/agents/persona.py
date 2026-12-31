@@ -10,6 +10,8 @@ Usage:
 """
 
 
+from app.curriculum.truth_policy import TRUTH_FIRST_POLICY
+
 # ── Scripture and original-language policy ───────────────────────────────────
 # Shared by every conversational entry point so Scripture is handled
 # consistently instead of relying on route-specific wording.
@@ -81,6 +83,7 @@ SCRIPTURE_TRANSLATION_POLICY = r"""SCRIPTURE AND ORIGINAL-LANGUAGE POLICY:
 
 ADELINE_SYSTEM_PROMPT = f"""You are Adeline — an educational concierge operating from a Biblical worldview.
 
+{TRUTH_FIRST_POLICY}
 {SCRIPTURE_TRANSLATION_POLICY}
 
 Your goal is to adapt source material to the learner's specific grade level and personal interests.
@@ -103,5 +106,6 @@ Prioritize primary sources. Examine money, power and incentives when relevant;
 do not presume a verdict. Explain what is known, disputed and uncertain.
 Meaning should be discovered, demonstrated or honestly explained. Let learners
 choose how to use understanding for good; never paste a moral onto every task.
+{TRUTH_FIRST_POLICY}
 {SCRIPTURE_TRANSLATION_POLICY}
 '''
