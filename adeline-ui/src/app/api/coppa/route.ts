@@ -2,7 +2,8 @@
  * /api/coppa — COPPA parental verification
  *
  * POST /api/coppa  — generate token, send verification email to parent
- * GET  /api/coppa?token=xxx — parent clicks link, activate account
+ * POST /api/coppa with action=approve — explicitly approve the current notice
+ * GET never activates an account. Email links lead to the review screen.
  *
  * Email sent via Resend (RESEND_API_KEY env var).
  * Token is a 32-byte hex string, expires in 72 hours.
@@ -14,9 +15,29 @@ import { coppaVerificationUrl, sendCoppaVerificationEmail } from '@/lib/server/c
 import { resolveBrainBaseUrl } from '@/lib/server/brain-url';
 
 const BRAIN_URL = resolveBrainBaseUrl();
+const PRIVACY_NOTICE_VERSION = '2026-08-23';
+const NO_STORE = { 'Cache-Control': 'private, no-store' };
 
-// ── POST — request parent verification ───────────────────────────────────────
+// ── POST — request parent verification or explicitly approve ─────────────────
 export async function POST(req: NextRequest): Promise<NextResponse> {
+  let body: {
+    action?: unknown; token?: unknown; consent?: unknown; privacyNoticeVersion?: unknown;
+    studentId?: string; studentName?: string; parentName?: string; parentEmail?: string;
+  };
+  try {
+    body = await req.json() as typeof body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw Error('Invalid JSON object');
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON" }, { status: 400, headers: NO_STORE });
+  }
+  if (body.action === 'approve') {
+    return approveConsent(body);
+  }
+  // Preserve the existing token request for onboarding, but never interpret an
+  // incomplete approval payload as a request to issue a new token.
+  if (body.action !== undefined || body.token !== undefined || body.consent !== undefined || body.privacyNoticeVersion !== undefined) {
+    return NextResponse.json({ error: 'Invalid verification request.' }, { status: 422, headers: NO_STORE });
+  }
   if (!process.env.RESEND_API_KEY) {
     return NextResponse.json({ error: 'Parental verification email is not configured.' }, { status: 503 });
   }
@@ -26,15 +47,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  let body: { studentId: string; studentName: string; parentName: string; parentEmail: string };
-  try {
-    body = await req.json() as typeof body;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
-  }
-
   const { studentId, studentName, parentName, parentEmail } = body;
-  if (!studentId || !studentName || !parentName || !parentEmail) {
+  if (typeof studentId !== 'string' || !studentId || typeof studentName !== 'string' || !studentName ||
+      typeof parentName !== 'string' || !parentName || typeof parentEmail !== 'string' || !parentEmail) {
     return NextResponse.json({ error: "studentId, studentName, parentName, parentEmail required" }, { status: 422 });
   }
 
@@ -70,34 +85,48 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   return NextResponse.json({ ok: true, emailSent: true });
 }
 
-// ── GET — parent clicks verification link ────────────────────────────────────
-export async function GET(req: NextRequest): Promise<NextResponse> {
-  const token = req.nextUrl.searchParams.get("token");
-  if (!token) {
-    return NextResponse.json({ error: "token is required" }, { status: 400 });
+// ── GET — explicitly nonmutating; crawlers and email scanners cannot approve ──
+export async function GET(): Promise<NextResponse> {
+  return NextResponse.json({ error: 'Open the parent review link and explicitly approve the notice.' }, {
+    status: 405, headers: { ...NO_STORE, Allow: 'POST' },
+  });
+}
+
+async function approveConsent(body: { token?: unknown; consent?: unknown; privacyNoticeVersion?: unknown }): Promise<NextResponse> {
+  const { token, consent, privacyNoticeVersion } = body;
+  if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token) ||
+      consent !== true || privacyNoticeVersion !== PRIVACY_NOTICE_VERSION) {
+    return NextResponse.json({ error: 'An approval token and explicit consent to the current notice are required.' }, {
+      status: 422, headers: NO_STORE,
+    });
   }
 
   try {
     const res = await fetch(`${BRAIN_URL}/api/coppa/verify`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token }),
+      body: JSON.stringify({ token, consent, privacyNoticeVersion }),
+      cache: 'no-store',
     });
 
     if (res.status === 404) {
-      return NextResponse.json({ error: "Token not found or already used" }, { status: 404 });
+      return NextResponse.json({ error: "Token not found or already used" }, { status: 404, headers: NO_STORE });
     }
     if (res.status === 410) {
-      return NextResponse.json({ error: "Verification link has expired" }, { status: 410 });
+      return NextResponse.json({ error: "Verification link has expired" }, { status: 410, headers: NO_STORE });
     }
     if (!res.ok) {
       throw new Error(`Brain verify failed: ${res.status}`);
     }
 
-    const data = await res.json() as { studentId: string };
-    return NextResponse.json({ ok: true, studentId: data.studentId });
-  } catch (e) {
-    console.error("[COPPA GET] verify failed:", e);
-    return NextResponse.json({ error: "Verification failed" }, { status: 502 });
+    const data = await res.json() as { ok?: boolean; studentId?: string };
+    if (data.ok !== true || typeof data.studentId !== 'string' || !data.studentId) {
+      throw Error('Invalid approval result');
+    }
+    return NextResponse.json({ ok: true, studentId: data.studentId }, { headers: NO_STORE });
+  } catch {
+    console.error("[COPPA POST] verify failed");
+    return NextResponse.json({ error: "Verification failed" }, { status: 502, headers: NO_STORE });
   }
 }
+

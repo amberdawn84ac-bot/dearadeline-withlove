@@ -15,7 +15,12 @@ function CoppaVerifyContent() {
   function approve() {
     if (!token || !consent) return;
     setStatus('loading');
-    fetch(`/api/coppa?token=${encodeURIComponent(token)}`, { cache: 'no-store' })
+    fetch('/api/coppa', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'approve', token, consent, privacyNoticeVersion: '2026-08-23' }),
+      cache: 'no-store',
+    })
       .then(async (res) => {
         if (res.ok) {
           setStatus('success');
@@ -109,3 +114,4 @@ export default function CoppaVerifyPage() {
     </div>
   );
 }
+

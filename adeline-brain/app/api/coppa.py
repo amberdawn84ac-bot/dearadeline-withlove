@@ -9,10 +9,10 @@ POST /api/coppa/verify  — validate token, mark coppaVerified = true
 import hashlib
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Header
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from app.api.middleware import get_current_user_id
 
@@ -35,6 +35,8 @@ class TokenRequest(BaseModel):
 
 class VerifyRequest(BaseModel):
     token: str = Field(min_length=64, max_length=64, pattern=r"^[a-f0-9]+$")
+    consent: StrictBool
+    privacyNoticeVersion: Literal["2026-08-23"]
 
 
 # ── Routes ────────────────────────────────────────────────────────────────────
@@ -82,30 +84,37 @@ async def store_token(
 
 @router.post("/verify", status_code=200)
 async def verify_token(request: VerifyRequest):
-    """Parent clicks verification link. Validates token, sets coppaVerified = true."""
+    """Consume a consent token only after explicit approval of the current notice."""
+    if not request.consent:
+        raise HTTPException(status_code=422, detail="Explicit parental consent is required")
     conn = await _get_conn()
     try:
         token_hash = hashlib.sha256(request.token.encode("utf-8")).hexdigest()
-        row = await conn.fetchrow(
-            """
-            SELECT "id", name, "gradeLevel", "parentEmail", "coppaTokenExpiresAt", "coppaVerified"
-            FROM "User"
-            WHERE "coppaPendingToken" = $1 OR "coppaPendingToken" = $2
-            """,
-            token_hash, request.token,
-        )
-        if not row:
-            raise HTTPException(status_code=404, detail="Token not found or already used")
-
-        if row["coppaVerified"]:
-            # Already verified — idempotent success
-            return {"ok": True, "studentId": str(row["id"])}
-
-        expires = row["coppaTokenExpiresAt"]
-        if expires and expires.replace(tzinfo=timezone.utc) < datetime.now(timezone.utc):
-            raise HTTPException(status_code=410, detail="Verification link has expired")
-
         async with conn.transaction():
+            # Lock & recheck the still-pending token within the same transaction
+            # as the account activation, consent record, and profile creation.
+            # PostgreSQL rechecks the WHERE clause after a concurrent row update.
+            # Preserve older unexpired raw-token links as well as hashed links.
+            rows = await conn.fetch(
+                """
+                SELECT "id", name, "gradeLevel", "parentEmail", "coppaTokenExpiresAt"
+                FROM "User"
+                WHERE role = 'STUDENT' AND "coppaVerified" = false
+                  AND ("coppaPendingToken" = $1 OR "coppaPendingToken" = $2)
+                ORDER BY "id" FOR UPDATE
+                """,
+                token_hash, request.token,
+            )
+            if len(rows) != 1:
+                raise HTTPException(status_code=404, detail="Token not found or already used")
+            row = rows[0]
+            expires = row["coppaTokenExpiresAt"]
+            if expires is None:
+                raise HTTPException(status_code=410, detail="Verification link has expired")
+            if expires.tzinfo is None:
+                expires = expires.replace(tzinfo=timezone.utc)
+            if expires <= datetime.now(timezone.utc):
+                raise HTTPException(status_code=410, detail="Verification link has expired")
             await conn.execute(
                 """
                 UPDATE "User"
@@ -120,8 +129,9 @@ async def verify_token(request: VerifyRequest):
             await conn.execute(
                 '''INSERT INTO "ChildPrivacyConsent"
                      ("studentId", "parentEmail", method, "privacyNoticeVersion", "consentedAt")
-                   VALUES ($1, $2, 'verified_parent_email', '2026-08-23', NOW())''',
+                   VALUES ($1, $2, 'verified_parent_email', $3, NOW())''',
                 str(row["id"]), str(row["parentEmail"] or "").lower(),
+                request.privacyNoticeVersion,
             )
             await conn.execute(
                 '''INSERT INTO student_profiles (id, name, grade_level, is_homestead)
@@ -137,6 +147,7 @@ async def verify_token(request: VerifyRequest):
         raise
     except Exception as e:
         logger.exception("[POST /api/coppa/verify] DB error")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Verification failed; please try again") from e
     finally:
         await conn.close()
+

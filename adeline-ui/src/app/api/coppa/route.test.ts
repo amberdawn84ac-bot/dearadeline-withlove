@@ -1,0 +1,93 @@
+import { NextRequest } from 'next/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { sendCoppaVerificationEmail } from '@/lib/server/coppa-email';
+import { GET, POST } from './route';
+
+vi.mock('@/lib/server/coppa-email', () => ({
+  coppaVerificationUrl: (token: string) => 'https://dearadeline.co/coppa-verify?token=' + token,
+  sendCoppaVerificationEmail: vi.fn(async () => undefined),
+}));
+
+const token = 'a'.repeat(64);
+const approval = { action: 'approve', token, consent: true, privacyNoticeVersion: '2026-08-23' };
+
+function request(body: unknown, authorization?: string) {
+  const headers = new Headers({ 'Content-Type': 'application/json' });
+  if (authorization) headers.set('Authorization', authorization);
+  return new NextRequest('https://dearadeline.co/api/coppa', {
+    method: 'POST', body: JSON.stringify(body), headers,
+  });
+}
+
+describe('parental consent approval', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    vi.clearAllMocks();
+  });
+
+  it('never verifies or issues a token in response to GET', async () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+    const response = await GET();
+    expect(response.status).toBe(405);
+    expect(response.headers.get('allow')).toBe('POST');
+    expect(response.headers.get('cache-control')).toContain('no-store');
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(sendCoppaVerificationEmail).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { ...approval, consent: false },
+    { ...approval, consent: 'true' },
+    { ...approval, privacyNoticeVersion: 'wrong' },
+    { ...approval, token: 'bad-token' },
+    { token },
+  ])('rejects incomplete approval %j without backend access', async body => {
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+    expect((await POST(request(body))).status).toBe(422);
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(sendCoppaVerificationEmail).not.toHaveBeenCalled();
+  });
+
+  it('relays explicit approval and the notice version in a noncached POST', async () => {
+    const fetcher = vi.fn().mockResolvedValue(Response.json({ ok: true, studentId: 'synthetic' }));
+    vi.stubGlobal('fetch', fetcher);
+    const response = await POST(request(approval));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true, studentId: 'synthetic' });
+    expect(response.headers.get('cache-control')).toContain('no-store');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher.mock.calls[0][0]).toMatch(/\/api\/coppa\/verify$/);
+    expect(fetcher.mock.calls[0][1]).toMatchObject({
+      method: 'POST',
+      body: JSON.stringify({ token, consent: true, privacyNoticeVersion: '2026-08-23' }),
+      cache: 'no-store',
+    });
+    expect(sendCoppaVerificationEmail).not.toHaveBeenCalled();
+  });
+
+  it.each([404, 410])('preserves expired or consumed token status (%d)', async status => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({}, { status })));
+    expect((await POST(request(approval))).status).toBe(status);
+  });
+
+  it('does not report approval after malformed upstream success', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ ok: true })));
+    expect((await POST(request(approval))).status).toBe(502);
+  });
+
+  it('preserves the current authenticated onboarding token issuance request', async () => {
+    vi.stubEnv('RESEND_API_KEY', 'unit-test-placeholder');
+    const fetcher = vi.fn().mockResolvedValue(Response.json({ ok: true }));
+    vi.stubGlobal('fetch', fetcher);
+    const response = await POST(request({
+      studentId: 'synthetic', studentName: 'Learner', parentName: 'Guardian', parentEmail: 'parent@example.invalid',
+    }, 'Bearer synthetic'));
+    expect(response.status).toBe(200);
+    expect(fetcher.mock.calls[0][0]).toMatch(/\/api\/coppa\/token$/);
+    expect(fetcher.mock.calls[0][1].headers.Authorization).toBe('Bearer synthetic');
+    expect(sendCoppaVerificationEmail).toHaveBeenCalledOnce();
+  });
+});
