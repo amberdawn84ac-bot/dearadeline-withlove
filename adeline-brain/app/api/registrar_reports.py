@@ -3,7 +3,7 @@ Registrar Reports API - /api/registrar/reports endpoints
 Provides reading progress analytics, OAS standards tracking, and graduation readiness reports.
 """
 import logging
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Literal
 from datetime import datetime
 
 import asyncpg
@@ -304,22 +304,61 @@ class OASStandardsProgress(BaseModel):
 
 
 class OSRHECoreStatus(BaseModel):
-    """OSRHE 15-unit core compliance status."""
-    english: float
-    math: float
-    lab_science: float
-    social_studies: float
+    """Deprecated compatibility fields: external compliance is not evaluated."""
+    english: Optional[float] = None
+    math: Optional[float] = None
+    lab_science: Optional[float] = None
+    social_studies: Optional[float] = None
 
 
 class GraduationReadiness(BaseModel):
-    """Complete graduation readiness report."""
+    """Recorded academic evidence, not an external graduation determination."""
     student_id: str
     osrhe_core_status: OSRHECoreStatus
     total_credits: float
     oas_saturation: float
-    readiness_score: float  # 0-100
+    oas_record_count: int
+    oas_mastered_record_count: int
+    approved_course_credits_by_bucket: Dict[str, float]
+    readiness_score: Optional[float] = None
+    graduation_status: Literal["not_evaluated"] = "not_evaluated"
+    scope: str
     recommendations: list[str]
     last_updated: datetime
+
+
+class RecordedCourse(BaseModel):
+    """An actual parent-approved, sealed course record; no external equivalency."""
+    title: str
+    track: str
+    oas_codes: list[str]
+    credit_hours: float
+    grade_letter: Optional[str] = None
+    bucket: str
+    rationale: str
+
+
+async def _require_recorded_student(db: AsyncSession, student_id: str) -> None:
+    result = await db.execute(text('SELECT 1 FROM "User" WHERE id=:student_id AND role=\'STUDENT\''),
+                              {"student_id": student_id})
+    if result.scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="Student not found")
+
+
+async def _recorded_approved_courses(db: AsyncSession, student_id: str) -> list[RecordedCourse]:
+    # Require all three records to belong to the requested learner. CourseAward
+    # is unique by scope and transcript; a sealed transcript record is required.
+    result = await db.execute(text("""
+        SELECT t."courseTitle" AS title,t.track::text AS track,
+               t."oasStandards" AS oas_codes,t."creditHours" AS credit_hours,
+               t."gradeLetter"::text AS grade_letter,s.bucket,s.rationale
+        FROM "CourseAward" a
+        JOIN "CourseScope" s ON s.id=a."scopeId" AND s."studentId"=a."studentId"
+        JOIN "TranscriptEntry" t ON t.id=a."transcriptId" AND t."studentId"=a."studentId"
+        WHERE a."studentId"=:student_id AND t."sealedAt" IS NOT NULL
+        ORDER BY a."approvedAt",a."scopeId"
+        """), {"student_id": student_id})
+    return [RecordedCourse(**row) for row in result.mappings()]
 
 
 @router.get(
@@ -377,224 +416,80 @@ async def get_graduation_readiness(
     student_id: str,
     db: AsyncSession = Depends(get_db_session),
 ):
-    """
-    Get student's graduation readiness report.
-    
-    Combines:
-    - OSRHE 15-unit core compliance
-    - OAS standards saturation
-    - Credit accumulation
-    - Readiness score (composite)
-    
-    Uses cached materialized view when available for performance.
-    """
+    """Report sealed credit records and recorded standards progress separately."""
     try:
-        # Try cached view first
-        cached = await db.execute(
-            text("""
-                SELECT student_id, subject, mastered_count, saturation_pct
-                FROM graduation_readiness_cache
-                WHERE student_id = :student_id
-            """),
-            {"student_id": student_id},
-        )
-        cached_rows = cached.mappings().all()
-        
-        if cached_rows:
-            # Use cached data
-            by_subject = {row["subject"]: row for row in cached_rows}
-            overall_saturation = sum(r["saturation_pct"] for r in cached_rows) / len(cached_rows)
-        else:
-            # Compute fresh
-            mapper = StandardsMapper(db)
-            report = await mapper.get_student_standards_progress(
-                student_id=student_id,
-                pg_session=db,
+        await _require_recorded_student(db, student_id)
+        # Use the same proficiency definition as StandardsMapper, but report
+        # the denominator explicitly: observed mastery rows, not full standards.
+        # The old cached saturation average and legacy hours ledger cannot
+        # establish OSRHE course requirements or external graduation eligibility.
+        result = await db.execute(text("""
+            WITH mastery AS (
+                SELECT COUNT(*) AS recorded,
+                    COUNT(*) FILTER (WHERE proficiency IN ('UNDERSTANDING','EXTENDING')) AS mastered
+                FROM "StandardMastery" WHERE "studentId"=:student_id
             )
-            by_subject = report.by_subject
-            overall_saturation = report.overall_saturation
-        
-        # Get credit hours from CreditLedger
-        conn = await _get_conn()
-        try:
-            credit_result = await conn.fetchrow(
-                """
-                SELECT COALESCE(SUM(hours), 0) as total_hours
-                FROM "CreditLedgerEntry"
-                WHERE "studentId" = $1
-                """,
-                student_id,
-            )
-            total_credits = credit_result["total_hours"] if credit_result else 0
-        finally:
-            await conn.close()
-        
-        # Calculate OSRHE core status (simplified - use actual bucket data)
-        osrhe_status = OSRHECoreStatus(
-            english=by_subject.get("ELA", {}).get("saturation_percentage", 0) if isinstance(by_subject.get("ELA"), dict) else getattr(by_subject.get("ELA"), "saturation_percentage", 0),
-            math=by_subject.get("MATH", {}).get("saturation_percentage", 0) if isinstance(by_subject.get("MATH"), dict) else getattr(by_subject.get("MATH"), "saturation_percentage", 0),
-            lab_science=by_subject.get("SCIENCE", {}).get("saturation_percentage", 0) if isinstance(by_subject.get("SCIENCE"), dict) else getattr(by_subject.get("SCIENCE"), "saturation_percentage", 0),
-            social_studies=by_subject.get("SOCIAL_STUDIES", {}).get("saturation_percentage", 0) if isinstance(by_subject.get("SOCIAL_STUDIES"), dict) else getattr(by_subject.get("SOCIAL_STUDIES"), "saturation_percentage", 0),
-        )
-        
-        # Calculate readiness score (0-100)
-        readiness = (
-            osrhe_status.english * 0.25 +
-            osrhe_status.math * 0.25 +
-            osrhe_status.lab_science * 0.25 +
-            osrhe_status.social_studies * 0.25
-        )
-        
-        # Generate recommendations
-        recommendations = []
-        if osrhe_status.english < 70:
-            recommendations.append("Increase ELA practice to reach 70% saturation")
-        if osrhe_status.math < 70:
-            recommendations.append("Focus on math fundamentals for college readiness")
-        if total_credits < 15:
-            recommendations.append(f"Accumulate more credits (currently {total_credits:.1f}/15)")
-        if overall_saturation < 80:
-            recommendations.append("Work toward 80% OAS standards mastery")
-        
+            SELECT mastery.recorded,mastery.mastered,
+                (SELECT COALESCE(SUM("creditHours"),0)
+                 FROM "TranscriptEntry" WHERE "studentId"=:student_id
+                 AND "sealedAt" IS NOT NULL) AS total_credits
+            FROM mastery
+            """), {"student_id": student_id})
+        row = result.mappings().one()
+        recorded, mastered = row["recorded"], row["mastered"]
+        courses = await _recorded_approved_courses(db, student_id)
+        buckets: Dict[str, float] = {}
+        for course in courses:
+            buckets[course.bucket] = buckets.get(course.bucket, 0.0) + course.credit_hours
+
         return GraduationReadiness(
             student_id=student_id,
-            osrhe_core_status=osrhe_status,
-            total_credits=round(total_credits, 2),
-            oas_saturation=round(overall_saturation, 2),
-            readiness_score=round(readiness, 2),
-            recommendations=recommendations or ["On track for graduation"],
+            osrhe_core_status=OSRHECoreStatus(),
+            total_credits=round(float(row["total_credits"]), 2),
+            oas_saturation=round(mastered / recorded * 100, 2) if recorded else 0.0,
+            oas_record_count=recorded,
+            oas_mastered_record_count=mastered,
+            approved_course_credits_by_bucket={bucket: round(units, 2) for bucket, units in buckets.items()},
+            scope="Total credits are amounts on sealed transcript records, including legacy records. "
+                  "Bucket totals include only sealed parent-approved course awards. "
+                  "OAS saturation is the percentage of existing mastery records rated understanding or extending, "
+                  "not completeness of the curriculum, OSRHE core compliance, or graduation eligibility.",
+            recommendations=["External graduation and college-admission requirements have not been evaluated. "
+                             "Review the recorded course scopes, transcript and applicable requirements independently."],
             last_updated=datetime.utcnow(),
         )
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"[Registrar] Failed to get graduation readiness: {e}")
         raise HTTPException(status_code=500, detail="Failed to get graduation readiness")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# Wire 3: Transcript Translation (10-Track → Traditional Oklahoma Courses)
+# Transcript Translation — compatibility endpoint, no inferred external awards
 # ═══════════════════════════════════════════════════════════════════════════════
 
 class TranslatedCourse(BaseModel):
-    """Traditional Oklahoma course name mapped from 10-track progress."""
-    traditional_name: str  # e.g., "Algebra I"
-    oas_codes: list[str]   # Contributing OAS standards
-    track_sources: list[str]  # e.g., ["APPLIED_MATHEMATICS", "JUSTICE_CHANGEMAKING"]
+    """Legacy response shape for an externally validated course equivalency."""
+    traditional_name: str
+    oas_codes: list[str]
+    track_sources: list[str]
     credit_hours: float
     grade_letter: str
     rationale: str
 
 
 class TranscriptTranslationResponse(BaseModel):
-    """Public School Parity transcript for external institutions."""
+    """Recorded courses and explicit availability of external equivalency."""
     student_id: str
-    profile: str  # "oklahoma_college_prep" or "oklahoma_public_school_parity"
+    profile: str
     courses: list[TranslatedCourse]
-    total_credits: float
-    osrhe_core_compliant: bool
-
-
-# Credit translation map: 10-track → Traditional Oklahoma courses
-# Example: APPLIED_MATHEMATICS + JUSTICE (finance) = Personal Financial Literacy
-CREDIT_TRANSLATION_MAP = {
-    # Math track combinations
-    "ALGEBRA_I": {
-        "tracks": ["APPLIED_MATHEMATICS"],
-        "min_saturation": 70,
-        "credit_hours": 1.0,
-        "bucket": "MATH_CORE",
-        "description": "Linear equations, functions, and graphing",
-    },
-    "GEOMETRY": {
-        "tracks": ["APPLIED_MATHEMATICS"],
-        "min_saturation": 70,
-        "credit_hours": 1.0,
-        "bucket": "MATH_CORE",
-        "description": "Euclidean geometry and proofs",
-    },
-    "ALGEBRA_II": {
-        "tracks": ["APPLIED_MATHEMATICS"],
-        "min_saturation": 75,
-        "credit_hours": 1.0,
-        "bucket": "MATH_CORE",
-        "description": "Advanced algebraic concepts",
-    },
-    # Personal Financial Literacy (special combo)
-    "PERSONAL_FINANCIAL_LITERACY": {
-        "tracks": ["APPLIED_MATHEMATICS", "GOVERNMENT_ECONOMICS"],
-        "min_saturation": 60,  # Lower threshold for combined tracks
-        "credit_hours": 0.5,
-        "bucket": "PERSONAL_FINANCE",
-        "description": "Budgeting, investing, and economic decision-making",
-        "requires_both": True,  # Must have progress in BOTH tracks
-    },
-    # English/Language Arts
-    "ENGLISH_I": {
-        "tracks": ["ENGLISH_LITERATURE"],
-        "min_saturation": 70,
-        "credit_hours": 1.0,
-        "bucket": "ENGLISH_CORE",
-        "description": "Literature, composition, and grammar",
-    },
-    "ENGLISH_II": {
-        "tracks": ["ENGLISH_LITERATURE", "TRUTH_HISTORY"],  # Includes research writing
-        "min_saturation": 70,
-        "credit_hours": 1.0,
-        "bucket": "ENGLISH_CORE",
-        "description": "Advanced composition and research skills",
-    },
-    # Science
-    "BIOLOGY": {
-        "tracks": ["CREATION_SCIENCE"],
-        "min_saturation": 70,
-        "credit_hours": 1.0,
-        "bucket": "SCIENCE_CORE",
-        "description": "Life sciences and biology fundamentals",
-    },
-    "PHYSICAL_SCIENCE": {
-        "tracks": ["CREATION_SCIENCE", "APPLIED_MATHEMATICS"],  # Physics + Math
-        "min_saturation": 65,
-        "credit_hours": 1.0,
-        "bucket": "SCIENCE_CORE",
-        "description": "Chemistry and physics foundations",
-    },
-    # Social Studies
-    "OKLAHOMA_HISTORY": {
-        "tracks": ["TRUTH_HISTORY", "GOVERNMENT_ECONOMICS"],
-        "min_saturation": 70,
-        "credit_hours": 0.5,
-        "bucket": "SOCIAL_STUDIES",
-        "description": "Oklahoma state history and government",
-    },
-    "US_HISTORY": {
-        "tracks": ["TRUTH_HISTORY", "JUSTICE_CHANGEMAKING"],
-        "min_saturation": 75,
-        "credit_hours": 1.0,
-        "bucket": "SOCIAL_STUDIES",
-        "description": "United States history with primary sources",
-    },
-    "US_GOVERNMENT": {
-        "tracks": ["GOVERNMENT_ECONOMICS", "JUSTICE_CHANGEMAKING"],
-        "min_saturation": 70,
-        "credit_hours": 0.5,
-        "bucket": "SOCIAL_STUDIES",
-        "description": "Civics and American government",
-    },
-    # Electives (from specialized tracks)
-    "ENVIRONMENTAL_SCIENCE": {
-        "tracks": ["HOMESTEADING", "CREATION_SCIENCE"],
-        "min_saturation": 60,
-        "credit_hours": 1.0,
-        "bucket": "ELECTIVES",
-        "description": "Sustainable agriculture and ecology",
-    },
-    "HEALTH_WELLNESS": {
-        "tracks": ["HEALTH_NATUROPATHY", "DISCIPLESHIP"],
-        "min_saturation": 65,
-        "credit_hours": 0.5,
-        "bucket": "ELECTIVES",
-        "description": "Holistic health and wellness practices",
-    },
-}
+    total_credits: Optional[float] = None
+    osrhe_core_compliant: Optional[bool] = None
+    translation_status: Literal["not_evaluated"] = "not_evaluated"
+    recorded_courses: list[RecordedCourse]
+    recorded_course_credits: float
+    scope: str
 
 
 @router.get(
@@ -604,125 +499,26 @@ CREDIT_TRANSLATION_MAP = {
 )
 async def get_transcript_translation(
     student_id: str,
-    profile: str = Query("oklahoma_college_prep", description="Transcript profile: oklahoma_college_prep or oklahoma_public_school_parity"),
+    profile: str = Query("oklahoma_college_prep", description="Requested transcript profile; external equivalency is not evaluated"),
     db: AsyncSession = Depends(get_db_session),
 ):
-    """
-    Translate 10-track progress into traditional Oklahoma course names.
-
-    **Wire 3: Public School Parity Translation Layer**
-
-    This endpoint converts Dear Adeline's 10-track mastery into course names
-    that technical schools and colleges understand.
-
-    Example translation:
-    - APPLIED_MATHEMATICS (75% saturation) + JUSTICE (finance unit) 
-      → "Personal Financial Literacy" (0.5 credits)
-    - TRUTH_HISTORY (80% saturation) + JUSTICE (civics unit) 
-      → "US Government" (0.5 credits)
-
-    Query Parameters:
-    - profile: "oklahoma_college_prep" (default) or "oklahoma_public_school_parity"
-
-    Returns:
-    - List of traditional courses with credit hours and grade estimates
-    - OSRHE core compliance status
-    - Total credits for transcript
-    """
+    """Return actual approved records without inventing an external transcript."""
     try:
-        # Get student's track mastery data
-        mapper = StandardsMapper(db)
-        report = await mapper.get_student_standards_progress(
-            student_id=student_id,
-            pg_session=db,
-        )
-
-        # Build track saturation map
-        track_saturation = {}
-        for subject_progress in report.by_subject.values():
-            # Map subject back to track
-            track_name = subject_progress.subject.replace("ELA", "ENGLISH_LITERATURE")
-            track_saturation[track_name] = subject_progress.saturation_percentage
-
-        # Calculate traditional courses
-        translated_courses: list[TranslatedCourse] = []
-        
-        for course_name, rules in CREDIT_TRANSLATION_MAP.items():
-            tracks_required = rules["tracks"]
-            min_saturation = rules["min_saturation"]
-            requires_both = rules.get("requires_both", False)
-            
-            # Check if student meets requirements
-            track_saturations = [
-                track_saturation.get(t, 0) 
-                for t in tracks_required
-            ]
-            
-            if requires_both:
-                # Must meet threshold in ALL required tracks
-                qualifies = all(s >= min_saturation for s in track_saturations)
-            else:
-                # Can meet threshold in ANY required track
-                qualifies = any(s >= min_saturation for s in track_saturations)
-            
-            if qualifies:
-                # Calculate grade based on average saturation
-                avg_saturation = sum(track_saturations) / len(track_saturations)
-                if avg_saturation >= 90:
-                    grade = "A"
-                elif avg_saturation >= 80:
-                    grade = "B"
-                elif avg_saturation >= 70:
-                    grade = "C"
-                elif avg_saturation >= 60:
-                    grade = "D"
-                else:
-                    grade = "F"
-                
-                # Get contributing OAS standards
-                # In production, this would query which specific standards
-                # from these tracks contributed to the credit
-                contributing_codes = [
-                    f"OAS.{t[:3].upper()}.X.X"  # Placeholder - would be actual codes
-                    for t in tracks_required
-                ]
-                
-                translated_courses.append(TranslatedCourse(
-                    traditional_name=course_name.replace("_", " "),
-                    oas_codes=contributing_codes,
-                    track_sources=tracks_required,
-                    credit_hours=rules["credit_hours"],
-                    grade_letter=grade,
-                    rationale=rules["description"],
-                ))
-        
-        # Calculate total credits
-        total_credits = sum(c.credit_hours for c in translated_courses)
-        
-        # Check OSRHE core compliance
-        core_buckets = {"ENGLISH_CORE": 4, "MATH_CORE": 3, "SCIENCE_CORE": 3, "SOCIAL_STUDIES": 3}
-        bucket_credits = {bucket: 0.0 for bucket in core_buckets}
-        
-        for course in translated_courses:
-            for course_name, rules in CREDIT_TRANSLATION_MAP.items():
-                if course.traditional_name == course_name.replace("_", " "):
-                    bucket = rules.get("bucket", "ELECTIVES")
-                    if bucket in bucket_credits:
-                        bucket_credits[bucket] += course.credit_hours
-        
-        osrhe_compliant = all(
-            bucket_credits[b] >= required 
-            for b, required in core_buckets.items()
-        )
-        
+        await _require_recorded_student(db, student_id)
+        courses = await _recorded_approved_courses(db, student_id)
         return TranscriptTranslationResponse(
             student_id=student_id,
             profile=profile,
-            courses=translated_courses,
-            total_credits=round(total_credits, 2),
-            osrhe_core_compliant=osrhe_compliant,
+            courses=[],
+            recorded_courses=courses,
+            recorded_course_credits=round(sum(c.credit_hours for c in courses), 2),
+            scope="The requested profile is not an external equivalency determination. "
+                  "No translated courses, grades, credit total or OSRHE compliance are inferred from saturation. "
+                  "Recorded courses preserve sealed parent-approved awards with actual stored titles, standards, "
+                  "credits and grades (if recorded); legacy transcript records are unchanged.",
         )
-        
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"[Registrar] Transcript translation failed: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to translate transcript: {str(e)}")
+        raise HTTPException(status_code=500, detail="Failed to retrieve recorded courses")
