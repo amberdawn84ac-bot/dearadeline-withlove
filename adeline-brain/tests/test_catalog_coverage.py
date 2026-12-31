@@ -37,15 +37,45 @@ def test_matrix_keeps_published_local_unmapped_and_source_gaps_separate():
 
 def test_source_baseline_matches_exact_ids_without_count_substitution():
     expected = {k: {"subject":"Science","grade":5,"track":"CREATION_SCIENCE"} for k in ("present","missing","changed")}
-    rows = [{"id":"present","grade":5,"track":"CREATION_SCIENCE"},
-            {"id":"changed","grade":6,"track":"CREATION_SCIENCE"},
-            {"id":"unrelated","grade":5,"track":"CREATION_SCIENCE"}]
+    rows = [{"id":"present", **standard(5, "VERIFIED_IDENTITY")},
+            {"id":"changed", **standard(6, "VERIFIED_IDENTITY")},
+            {"id":"unrelated", **standard(5, "VERIFIED_IDENTITY")}]
     report = compare_source_baseline(expected, rows)
     assert report["expected"] == 3 and report["present"] == 2 and report["missing"] == 1
     assert report["sample_missing_ids"] == ["missing"]
     assert report["sample_changed_ids"] == ["changed"]
     assert report["allocation_differences"] == 1
     assert not compare_source_baseline({}, rows)["available"]
+
+
+def test_source_baseline_distinguishes_presence_from_assignability_and_provenance():
+    identities = ("ready", "subskill", "contextual", "source-gap", "pending", "container", "wrong-grade", "wrong-track", "missing")
+    expected = {k: {"subject":"Science","grade":5,"track":"CREATION_SCIENCE"} for k in identities}
+    rows = [
+        {"id":"ready", **standard(5, "VERIFIED_IDENTITY")},
+        {"id":"subskill", **standard(5, "VERIFIED_SUBSKILL")},
+        {"id":"contextual", **standard(5, "CONTEXTUAL")},
+        {"id":"source-gap", **standard(5, "VERIFIED_IDENTITY", valid_source=False)},
+        {"id":"pending", **standard(5, "LEGACY")},
+        {"id":"container", **standard(5, "VERIFIED_IDENTITY", terminal=False)},
+        {"id":"wrong-grade", **standard(99, "VERIFIED_IDENTITY")},
+        {"id":"wrong-track", **standard(5, "VERIFIED_IDENTITY", track="UNKNOWN")},
+        {"id":"unrelated", **standard(5, "VERIFIED_IDENTITY")},
+    ]
+    report = compare_source_baseline(expected, rows)
+    assert report["present"] == 8 and report["missing"] == 1
+    assert report["allocation_differences"] == 2
+    assert report["present_status"] == {
+        "nonterminal": 1, "invalid_allocation": 2, "not_assignable": 1,
+        "assignable_missing_source_metadata": 1, "assignable_with_source_metadata": 3,
+    }
+    assert sum(report["present_status"].values()) == report["present"]
+    assert report["sample_present_status_ids"] == {
+        "invalid_allocation": ["wrong-grade", "wrong-track"],
+        "not_assignable": ["pending"],
+        "assignable_missing_source_metadata": ["source-gap"],
+    }
+    assert "graduation eligibility" in report["scope"]
 
 
 def test_shipped_baseline_is_source_anchored_and_uses_ten_track_catalog():

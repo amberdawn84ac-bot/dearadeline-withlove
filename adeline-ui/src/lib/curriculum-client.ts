@@ -89,6 +89,9 @@ export type CatalogCoverage = {
   dangling_reviewed_edges:number;scope:string;
   source_baseline?: {available:boolean;expected:number;present:number;missing:number;allocation_differences:number;
     subjects:{subject:string;expected:number;present:number;missing:number;allocation_differences:number}[];
+    present_status?: {nonterminal:number;invalid_allocation:number;not_assignable:number;
+      assignable_missing_source_metadata:number;assignable_with_source_metadata:number};
+    sample_present_status_ids?: {invalid_allocation:string[];not_assignable:string[];assignable_missing_source_metadata:string[]};
     sample_missing_ids:string[];sample_changed_ids:string[];scope:string;};
 };
 export const getCatalogCoverage = () => request<CatalogCoverage>('/library/coverage');

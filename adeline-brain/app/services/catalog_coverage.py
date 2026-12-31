@@ -82,6 +82,10 @@ def compare_source_baseline(expected, standards):
     grouped = {}
     missing = []
     changed = []
+    # An exact ID match is not evidence that the objective can be assigned.
+    # These categories are mutually exclusive and account for every present ID.
+    statuses = {key: [] for key in ("nonterminal", "invalid_allocation", "not_assignable",
+                                    "assignable_missing_source_metadata", "assignable_with_source_metadata")}
     for identity, source in expected.items():
         subject = source["subject"]
         summary = grouped.setdefault(subject, {"expected":0,"present":0,"missing":0,"allocation_differences":0})
@@ -95,6 +99,17 @@ def compare_source_baseline(expected, standards):
             if (row["track"], row["grade"]) != (source["track"], source["grade"]):
                 summary["allocation_differences"] += 1
                 changed.append(identity)
+            if not row["terminal"]:
+                key = "nonterminal"
+            elif row["track"] not in TRACK_NAMES or row["grade"] not in range(-1, 13):
+                key = "invalid_allocation"
+            elif row["review_status"] not in ASSIGNABLE:
+                key = "not_assignable"
+            elif not (row["source_title"] and row["source_url"] and row["source_version"]):
+                key = "assignable_missing_source_metadata"
+            else:
+                key = "assignable_with_source_metadata"
+            statuses[key].append(identity)
     return {
         "available": bool(expected),
         "expected": len(expected),
@@ -104,7 +119,10 @@ def compare_source_baseline(expected, standards):
         "subjects": [{"subject":subject, **summary} for subject, summary in sorted(grouped.items())],
         "sample_missing_ids": sorted(missing)[:20],
         "sample_changed_ids": sorted(changed)[:20],
-        "scope": "Exact identifiers anchored to the repository's reviewed primary-source snapshots; not a fresh external standards review.",
+        "present_status": {key: len(ids) for key, ids in statuses.items()},
+        "sample_present_status_ids": {key: sorted(statuses[key])[:20] for key in
+                                      ("invalid_allocation", "not_assignable", "assignable_missing_source_metadata")},
+        "scope": "Exact identifiers anchored to the repository's reviewed primary-source snapshots; not a fresh external standards review. The status breakdown reports catalog eligibility and metadata presence, not verified source contents, learner mastery, earned credits, or graduation eligibility.",
     }
 
 

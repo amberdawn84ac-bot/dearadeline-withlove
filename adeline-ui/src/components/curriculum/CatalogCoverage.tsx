@@ -26,6 +26,18 @@ export default function CatalogCoverage() {
         {!data.source_baseline.available?<p className="text-sm">The shipped source baseline is unavailable. Completeness cannot be assessed.</p>:<>
           <p className="mt-2 text-sm">{data.source_baseline.present.toLocaleString()} of {data.source_baseline.expected.toLocaleString()} exact reviewed objective IDs present; {data.source_baseline.missing} missing, {data.source_baseline.allocation_differences} grade or track differences.</p>
           <p className="mt-1 text-sm">{data.source_baseline.scope}</p>
+          {data.source_baseline.present_status&&<dl className="mt-2 grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 text-sm">
+            <dt>Assignable with source metadata</dt><dd>{data.source_baseline.present_status.assignable_with_source_metadata}</dd>
+            <dt>Assignable but missing source metadata</dt><dd>{data.source_baseline.present_status.assignable_missing_source_metadata}</dd>
+            <dt>Nonterminal containers</dt><dd>{data.source_baseline.present_status.nonterminal}</dd>
+            <dt>Invalid grade or track</dt><dd>{data.source_baseline.present_status.invalid_allocation}</dd>
+            <dt>Not assignable under current review</dt><dd>{data.source_baseline.present_status.not_assignable}</dd>
+          </dl>}
+          {data.source_baseline.sample_present_status_ids&&([
+            ['Missing source metadata ID examples', data.source_baseline.sample_present_status_ids.assignable_missing_source_metadata],
+            ['Invalid allocation ID examples', data.source_baseline.sample_present_status_ids.invalid_allocation],
+            ['Nonassignable objective ID examples', data.source_baseline.sample_present_status_ids.not_assignable],
+          ] as const).map(([label,ids])=>ids.length>0&&<details key={label} className="mt-2"><summary>{label}</summary><ul className="break-all text-sm">{ids.map(id=><li key={id}>{id}</li>)}</ul></details>)}
           <ul className="mt-2 text-sm">{data.source_baseline.subjects.map(s=><li key={s.subject}>{s.subject}: {s.present}/{s.expected} present; {s.missing} missing; {s.allocation_differences} allocation differences</li>)}</ul>
           {data.source_baseline.sample_missing_ids.length>0&&<details className="mt-2"><summary>Missing objective ID examples</summary><ul className="break-all text-sm">{data.source_baseline.sample_missing_ids.map(id=><li key={id}>{id}</li>)}</ul></details>}
           {data.source_baseline.sample_changed_ids.length>0&&<details className="mt-2"><summary>Allocation difference ID examples</summary><ul className="break-all text-sm">{data.source_baseline.sample_changed_ids.map(id=><li key={id}>{id}</li>)}</ul></details>}
