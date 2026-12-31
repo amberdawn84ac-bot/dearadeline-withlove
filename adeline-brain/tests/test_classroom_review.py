@@ -302,3 +302,114 @@ async def test_truth_first_missing_comparison_withholds_publication():
                             "request": {"topic": "Cherokee land ownership", "track": "TRUTH_HISTORY"}},
         )
     persist.assert_not_awaited()
+
+
+def independent_fraction_draft(scene_id="s3"):
+    # Synthetic negative control mirroring the inspected provider artifact:
+    # the task requests two comparisons, but its sole rendered fraction is
+    # 1/1; other apparent examples are in ignored renderer fields.
+    return {
+        **basic_scene(3),
+        "id": scene_id,
+        "type": "pbl",
+        "content": "Solve fresh problems using the given fraction representations.",
+        "learner_task": "Identify two equivalent pairs from the given representations and justify each.",
+        "question": None,
+        "steps": ["Identify the two equivalent pairs from the given representations.", "Explain each comparison."],
+        "actions": [
+            {"role_id": "adeline", "text": "Use the representation to reason about the pairs.",
+             "kind": "annotate", "target_id": "fraction_area_model", "note": "These fractions are already equivalent."}
+        ],
+        "visual": {
+            "reading": "Using fraction area models will help you reason about these pairs.",
+            "elements": [{
+                "id": "fraction_area_model", "type": "fraction_area",
+                "text": "Fraction area model", "alt": "Visual representation of equivalent fractions.",
+                "values": [1, 1], "labels": ["1/2", "2/4"],
+                "headers": ["Pre-matched first fraction", "Pre-matched second fraction"],
+                "rows": [["1/2", "2/4"], ["1/3", "2/6"]],
+            }],
+        },
+    }
+
+
+def test_independent_review_cites_actual_visual_caption_and_annotation_not_ignored_data():
+    from app.curriculum.classroom_review import scene_evidence_catalog, scene_evidence_text
+    draft = independent_fraction_draft()
+    visible = scene_evidence_text(draft)
+    catalog = scene_evidence_catalog([draft])
+    assert "Fraction area model" in visible
+    assert "Using fraction area models will help you reason about these pairs." in visible
+    assert "These fractions are already equivalent." in visible
+    assert "Pre-matched first fraction" not in visible
+    assert "1/2" not in visible and "2/6" not in visible
+    assert not any("Pre-matched" in entry["text"] for entry in catalog)
+    # Actual table cells and headers, unlike unused fraction_area fields, are
+    # legitimate learner-facing text. Open-ended physical/source tasks need
+    # not contain a table or numbers.
+    draft["visual"]["elements"][0].update(type="table", text="Given data table")
+    visible = scene_evidence_text(draft)
+    assert "Pre-matched first fraction" in visible and "2/6" in visible
+
+
+def test_independent_scene_delivery_instructions_require_real_inputs_and_fresh_work():
+    from app.curriculum.classroom_authoring_contract import scene_delivery_rules
+    for purpose in ("independent_attempt", "independent_check", "apply"):
+        rules = scene_delivery_rules({"requested_scene": {
+            "id": "transfer", "type": "pbl", "purpose": purpose,
+            "review_targets": ["target-id"],
+        }})
+        assert "concrete fresh task now" in rules
+        assert "accessible supplied source" in rules
+        assert "pre-matched results" in rules and "alt text" in rules
+        assert "equal-sized wholes" in rules and "unequal whole sizes" in rules
+    practice = scene_delivery_rules({"requested_scene": {"id": "practice", "purpose": "practice", "type": "pbl"}})
+    assert "concrete fresh task now" not in practice  # Supported practice can still teach and coach.
+    assert "equal-sized wholes" in practice  # Conceptual accuracy applies throughout.
+
+
+@pytest.mark.asyncio
+async def test_unusable_independent_fraction_task_can_be_rejected_with_actual_evidence():
+    import json
+    from app.curriculum.classroom_review import (
+        POLICY, resolve_quality_review, scene_evidence_catalog, validate_review_decisions,
+    )
+
+    bp = reviewed_blueprint()
+    bp.scenes[3] = bp.scenes[3].model_copy(update={"type": "pbl", "purpose": "independent_check"})
+    scenes = [Scene.model_validate(basic_scene(i)) for i in range(3)]
+    scenes.append(Scene.model_validate(independent_fraction_draft()))
+    payloads = [scene.model_dump() for scene in scenes]
+    catalog = scene_evidence_catalog(payloads)
+    task = next(entry for entry in catalog if entry["text"] == scenes[3].learner_task)
+    explanation = next(entry for entry in catalog if entry["scene_id"] == "s0")
+    findings = {"findings": [
+        {"criterion_id": "accuracy", "scene_id": "s0", "verdict": "pass",
+         "observation": "The first scene describes proportional reasoning.", "scene_evidence_ref": explanation["ref"],
+         "revision": None, "required_gap": None, "gap_type": None, "repair_fields": []},
+        {"criterion_id": "practice", "scene_id": "s3", "verdict": "revise",
+         "observation": "The task requests two given fraction comparisons, but its only rendered model is one whole; the data are missing.",
+         "scene_evidence_ref": task["ref"],
+         "revision": "Supply an unsolved fresh pair-comparison case with explicit equal-sized wholes, and remove annotations that state the conclusion.",
+         "required_gap": "Provide visible concrete independent comparisons without pre-matched answers.",
+         "gap_type": "independent_evidence", "repair_fields": ["learner_task", "visual", "actions"]},
+    ]}
+    judgment = resolve_quality_review(json.dumps(findings), payloads)
+    validate_review_decisions(judgment, [brief.model_dump() for brief in bp.scenes])
+    assert judgment.findings[1].scene_quote == scenes[3].learner_task
+    assert checked_review(judgment, bp)["s3"]
+    assert "fresh transfer case" in POLICY and "actual rendered problem inputs" in POLICY
+    assert "equal-sized wholes" in POLICY and "answer leakage" in POLICY
+
+    # A reviewer rejection leaves the lesson pending, rather than publishing
+    # a structural pass. The review is mocked: this test does not certify
+    # model reasoning or claim the policy automatically detects every defect.
+    generate, persist = AsyncMock(return_value=judgment), AsyncMock()
+    with pytest.raises(ClassroomQualityPending):
+        await review_and_repair(
+            bp, scenes, generate=generate,
+            make_scene_context=lambda *args: {},
+            on_repair=persist, max_passes=1,
+        )
+    persist.assert_not_awaited()
+    generate.assert_awaited_once()

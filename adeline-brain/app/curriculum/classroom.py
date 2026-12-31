@@ -14,7 +14,7 @@ from app.schemas.api_models import Track
 CLASSROOM_VERSION = "openmaic-classroom-v1"
 CLASSROOM_AUTHORING_REVISION = "rich-lessons-v2"
 RUBRIC_CONTRACT_REVISION = "autonomous-rubrics-v1"
-VISUAL_CONTRACT_REVISION = "visual-first-v1"
+VISUAL_CONTRACT_REVISION = "visual-first-v2"
 TARGET_BINDING_REVISION = "scene-target-bindings-v1"
 
 TeachingRepresentation = Literal[
@@ -707,6 +707,13 @@ comparisons; layer_stack for spatial cross-sections; image only if an actual
 supplied cited image makes an important observation possible. native_activity
 requires an installed visual model or diagram in an interactive explain scene.
 No arbitrary decorative graphics. Do not force a simulation onto a topic.
+Each independent_attempt, independent_check and evidence-producing application
+must plan a concrete situation: named case or supplied source/data/materials,
+specific work product, and fresh comparable transfer, not a rephrased demonstration.
+For comparisons of fractional amounts via models or measures, use explicitly
+equal-sized wholes and equal subdivisions unless different whole sizes are
+intentionally the thing to investigate; distinguish fraction value from
+physical amount.
 """
 
 SCENE_POLICY += """
@@ -716,8 +723,15 @@ The reader needs a clear title and a concise text alternative, labels and
 units where applicable. A number_line has 2–8 strictly increasing finite
 values and corresponding labels; number positions are proportional to the
 numeric scale. A fraction_area uses values [numerator, denominator] with whole
-numbers, denominator 1–12, numerator 0..denominator; equal shaded areas represent
-the fraction of ONE whole. A process has 2–6 distinct stage labels in order
+numbers, denominator 1–12, numerator 0..denominator. Each element renders exactly
+ONE strip from those two integers; labels, headers and rows must be empty.
+For multiple fractions, supply a separate fraction_area element per fraction,
+not a pair in labels or a hidden comparison in rows. The strip is a model of
+one shared size of whole, not a measurement of different-sized objects.
+A table renders only headers and matching rows; leave labels and values empty.
+Put all data in visible table cells, with explicit headers and meaningful row
+labels (for example numerator/denominator when needed).
+A process has 2–6 distinct stage labels in order
 and empty values. A timeline has 2–8 named events and nondecreasing integer
 years, negative for BCE, positive for CE (no year zero), and requires an actual
 supplied source for its dates. Its cards show order, not temporal spacing.
@@ -726,6 +740,15 @@ put measurement units in the title; clearly identify illustrative model data
 rather than asserting it is measured or historical. Do not invent source data.
 Use visual.reading to explain how to interpret the visual, not repeat its title
 or recite all of the prose. Focus narration on a real element when explaining it.
-Do not reveal an independent question's answer in a visual.
+For independent attempts, checks and evidence-producing application, provide
+all task inputs the learner needs now (actual numerical values, a concrete case,
+observable material/setup or exact supplied source records accessible here), not
+a promise of a later set. Visuals may label the supplied data, but must not
+pre-match or encode the intended conclusion, or solve the same task; no answer
+in visual text, alt/captions/rows, narration, hints or worked_example.
+Use a fresh example with its own data and independent response. Fraction amounts
+modeled side by side must make equal-sized wholes and equal subdivisions
+explicit (unless intentionally investigating different whole sizes); distinguish
+equivalent numbers from equal physical amounts.
 """
 

@@ -64,8 +64,11 @@ not the lesson's author. Assess every criterion once, citing a real scene ID,
 a specific observable strength or defect, and an actionable revision if deficient.
 For each verdict choose a scene_evidence_ref from the supplied current
 scene_evidence_catalog, from the SAME named scene. The referenced passage must
-support your specific observation. If identifying an omission, select the nearest
-relevant task or explanation and explain what required element is absent.
+support your specific observation. If identifying an omission or a defect in
+numeric values, select the nearest visible task, explanation or visual caption
+and describe the absent requirement or actual numeric values from the full
+supplied scene. Numeric arrays are included in that payload; evidence references
+are verbatim textual anchors, not reconstructed quotations of rendered numbers.
 The server resolves the reference to exact learner-facing text; do not
 generate or paraphrase a quote. Do not repeat a prior review as scene evidence.
 Flag generic exposition, unsupported scientific or historical claims, missing
@@ -126,9 +129,33 @@ NONNEGOTIABLE PEDAGOGICAL BOUNDARIES (the rubric cannot override these):
 - Judge the whole class's use of meaningful learning actions, not whether every
   scene is interactive. Individual work can be highly engaging; do not require
   peer collaboration or roleplay for an individual learner.
-- Independent checks and evidence-producing applications must be independently
-  answerable. Require clear deliverables and success criteria (not solutions).
-  Do not request worked answers, peer correction, or step-by-step solution hints
+- Independent attempts, checks and evidence-producing applications must be
+  independently answerable. Verify concrete task inputs actually delivered by
+  the scene: real or illustrative data, named case, feasible materials and setup,
+  or an accessible supplied source for inspection. "From the given problems or
+  representations" without the actual problems or usable representations is a
+  blocking independent_evidence gap, not proof of a complete task. Deliberately
+  open-ended investigations are valid if the task specifies what to observe or
+  produce, how to access the input, and a clear independently submitted output.
+  Compare with earlier teaching: changing the wording alone cannot make the
+  same solved example a fresh transfer case.
+- Inspect every visible task input, including visual values, titles, labels,
+  table cells, reading/caption, accessible text and annotation notes. A visual
+  may provide observations and given quantities for learners to reason from,
+  but an already matched or labelled conclusion, solved equation, or narration
+  giving the solution is answer leakage. Never mistake inactive schema fields
+  for usable task data: a fraction_area displays only one numeric pair
+  [numerator, denominator], its title and alt text; its labels/rows/headers
+  are not rendered. A table displays its headers and rows, not chart values.
+  Require actual rendered problem inputs before passing an independent check.
+- Distinguish mathematical fraction value from physical amount. When comparing
+  fraction amounts or shaded lengths/areas, check that the instruction and task
+  explicitly establish equal-sized wholes and equal parts within each whole,
+  except in an intentional unequal-wholes investigation which makes that
+  distinction explicit. Equivalent fraction numbers can describe different
+  physical amounts when the wholes differ. Do not credit a misleading visual.
+- Require clear deliverables and success criteria (not solutions). Do not
+  request worked answers, peer correction, or step-by-step solution hints
   immediately before the learner's independently submitted evidence. Practice
   and family collaboration can occur earlier, or feedback after submission.
 - A criterion passes when the applicable substantive teaching requirements are
@@ -176,13 +203,27 @@ def scene_evidence_text(scene: dict) -> list[str]:
         collect(scene.get(name))
     for action in scene.get("actions") or []:
         collect(action.get("text"))
+        if action.get("kind") == "annotate":
+            collect(action.get("note"))
     question = scene.get("question") or {}
     collect(question.get("prompt"))
     for choice in question.get("choices", []):
         collect(choice.get("label"))
-    for element in (scene.get("visual") or {}).get("elements", []):
-        for name in ("text", "alt", "labels", "headers", "rows"):
-            collect(element.get(name))
+    visual = scene.get("visual") or {}
+    collect(visual.get("reading"))
+    for element in visual.get("elements", []):
+        kind = element.get("type")
+        # Match the currently installed SceneVisual renderer. Unused legacy
+        # arrays are still available in the full scene payload for detecting a
+        # missing input, but are not quotable as if a learner saw those fields.
+        collect(element.get("text"))
+        if kind in {"image", "chart", "number_line", "fraction_area", "process", "timeline"}:
+            collect(element.get("alt"))
+        if kind in {"chart", "number_line", "layer_stack", "process", "timeline"}:
+            collect(element.get("labels"))
+        if kind == "table":
+            collect(element.get("headers"))
+            collect(element.get("rows"))
     interaction = scene.get("interaction") or {}
     for name in ("prediction_prompt", "observation_prompt"):
         collect(interaction.get(name))

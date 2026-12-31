@@ -169,6 +169,25 @@ def scene_delivery_rules(context):
               "the supplied title or content establishing a specific claim; this is metadata, not the full source). ")
     if brief.get("purpose") == "explain":
         rules += "Include a separate worked-through example (conceptual or numerical) distinct from the main explanation and learner task. "
+    independent = brief.get("purpose") in {"independent_attempt", "independent_check"} or (
+        brief.get("purpose") == "apply" and (brief.get("review_targets") or brief.get("portfolio_title"))
+    )
+    if independent:
+        rules += (
+            "Supply a concrete fresh task now: all necessary data, a specific real or illustrative "
+            "case, feasible materials/setup, or an accessible supplied source to inspect, plus its "
+            "independent deliverable. Do not merely announce problems or representations to be provided "
+            "later. Visuals must contain actual rendered inputs, not pre-matched results or the "
+            "answer revealed in titles, alt text, captions, table cells, labels or annotations. "
+            "A learner may inspect observations or given values and derive the conclusion independently. "
+            "Do not recycle the case just demonstrated; no worked solution, coaching or peer correction "
+            "before this response. "
+        )
+    rules += (
+        "When comparing physical fractional amounts or fraction areas, explicitly establish equal-sized "
+        "wholes and equal subdivisions within each whole, unless unequal whole sizes are the intended "
+        "investigation; equal fraction numbers do not imply equal physical amounts from unequal wholes. "
+    )
     if mechanism in INTERACTION_AUTHORING_FIELDS:
         allowed = ("kind", "prediction_prompt", "observation_prompt",
                    *INTERACTION_AUTHORING_FIELDS[mechanism])

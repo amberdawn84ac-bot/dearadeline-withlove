@@ -1,9 +1,10 @@
 """Regression for visual-first authoring, deterministic representations and saved reference lessons."""
 from copy import deepcopy
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from fastapi import HTTPException, Response
 from pydantic import ValidationError
 
 from app.api import classrooms as api
@@ -88,6 +89,116 @@ def test_visual_first_plan_and_scene_cannot_silently_fall_back_to_prose():
     explanation["visual"] = {"reading": "The events happened in this order.", "elements": [timeline]}
     with pytest.raises(ValueError, match="supplied cited source"):
         validate_teaching_scene(Scene(**explanation), {**brief, "visual_kind": "timeline"}, [], [])
+
+
+def test_new_fraction_scene_rejects_hidden_comparison_data_but_saved_schema_is_readable():
+    lesson = fraction_classroom()
+    scene = lesson.scenes[1].model_dump()
+    brief = lesson.blueprint.scenes[1].model_dump()
+    brief["purpose"] = "independent_check"
+    scene["actions"] = [{"role_id": "adeline", "text": "Compare the shown values."}]
+    scene["visual"] = {
+        "reading": "Compare the given representations and explain your reasoning.",
+        "elements": [{
+            "id": "fraction_area_model", "type": "fraction_area", "text": "Fraction Area Model",
+            "alt": "Visual representation of equivalent fractions with area models.",
+            "labels": ["1/2", "2/4"], "values": [1, 1], "headers": ["Part A", "Part B"],
+            "rows": [["1/2", "2/4"], ["1/3", "2/6"]],
+        }],
+    }
+    # Saved documents still parse. The new authoring gate must not approve a
+    # task whose visible strip is 1/1 but whose comparison data disappears.
+    legacy_scene = Scene(**scene)
+    assert legacy_scene.visual.elements[0].values == [1, 1]
+    with pytest.raises(ValueError, match="fraction_area renders one strip"):
+        validate_teaching_scene(legacy_scene, brief, [], [])
+    scene["visual"]["elements"] = [
+        {"id": "first", "type": "fraction_area", "text": "First strip",
+         "alt": "One of two equal parts shaded.", "values": [1, 2]},
+        {"id": "second", "type": "fraction_area", "text": "Second strip",
+         "alt": "Three of six equal parts shaded.", "values": [3, 6]},
+    ]
+    # Two separate elements carry all inputs without relying on ignored fields.
+    validate_teaching_scene(Scene(**scene), brief, [], [])
+
+
+def test_new_table_scene_rejects_data_in_fields_the_renderer_does_not_show():
+    lesson = fraction_classroom()
+    scene = lesson.scenes[1].model_dump()
+    brief = {**lesson.blueprint.scenes[1].model_dump(), "visual_kind": "table"}
+    scene["actions"] = [{"role_id": "adeline", "text": "Compare the shown values."}]
+    scene["visual"] = {
+        "reading": "Compare the numerator and denominator for the two fractions.",
+        "elements": [{
+            "id": "example", "type": "table", "text": "Example of Equivalent Fractions",
+            "labels": ["Fraction", "Equivalent Fraction"], "values": [1, 2, 2, 4],
+            "headers": ["1/2", "2/4"], "rows": [["1", "2"], ["2", "4"]],
+        }],
+    }
+    legacy_scene = Scene(**scene)
+    assert legacy_scene.visual.elements[0].rows == [["1", "2"], ["2", "4"]]
+    with pytest.raises(ValueError, match="table renders headers and rows"):
+        validate_teaching_scene(legacy_scene, brief, [], [])
+    scene["visual"]["elements"][0].update(
+        labels=[], values=[], headers=["Quantity", "First fraction", "Second fraction"],
+        rows=[["Numerator", "1", "2"], ["Denominator", "2", "4"]],
+    )
+    validate_teaching_scene(Scene(**scene), brief, [], [])
+
+
+@pytest.mark.asyncio
+async def test_visual_cache_revision_isolated_but_saved_attempt_locks_survive():
+    request = api.ClassroomRequest(topic="Synthetic fractions", track=Track.APPLIED_MATHEMATICS, level="6")
+    assert VISUAL_CONTRACT_REVISION == "visual-first-v2"
+    assert CLASSROOM_AUTHORING_REVISION == "rich-lessons-v2"
+    with patch.object(api, "VISUAL_CONTRACT_REVISION", "visual-first-v1"):
+        legacy_slug = api.classroom_slug(request, "student")
+    assert legacy_slug != api.classroom_slug(request, "student")
+    lesson = fraction_classroom()
+    # Existing private experience keeps its prior opaque slug/request and
+    # authoring revision. Do not reconstruct or replace it from a new cache.
+    doc = {
+        **lesson.model_dump(),
+        "canonical_slug": legacy_slug,
+        "visual_contract": "visual-first-v1",
+        "authoring_revision": "rich-lessons-v2",
+        "request": request.model_dump(mode="json"),
+        "phase": "ready",
+        "responses": {},
+    }
+    record = {"id": "saved", "title": "Saved lesson", "metadata": doc}
+    original = deepcopy(record)
+    with (
+        patch("app.services.rate_limit.enforce_rate_limit", AsyncMock()),
+        patch.object(api.student_experience_store, "get", AsyncMock(return_value=record)),
+        patch.object(api.student_experience_store, "claim", AsyncMock()) as claim,
+        patch.object(api.canonical_store, "get", AsyncMock()) as shared,
+        patch.object(api, "generate_json", AsyncMock()) as generate,
+    ):
+        reopened = await api.prepare_classroom("student", "saved-item", request)
+        assert reopened["phase"] == "ready"
+        assert reopened["classroom"]["scenes"][0]["response_required"]
+        claim.assert_not_called()
+        shared.assert_not_called()
+        generate.assert_not_called()
+        assert record == original
+
+    # The server navigation guard still rejects skipping the first unsaved
+    # attempt on that same legacy private document, not only the UI flag.
+    conn = AsyncMock()
+    conn.transaction = MagicMock()
+    conn.fetchrow.return_value = {"id": "saved", "metadataJson": doc}
+    with patch.object(api, "get_db_conn", AsyncMock(return_value=conn)):
+        with pytest.raises(HTTPException) as denied:
+            await api.save_classroom_position(
+                "student", "saved-item",
+                api.ClassroomPositionBody(scene_id=lesson.scenes[1].id, revision=0),
+                Response(),
+            )
+    assert denied.value.status_code == 422
+    assert "required attempt" in denied.value.detail
+    conn.execute.assert_not_called()
+    assert record == original
 
 
 @pytest.mark.parametrize("provider", ["openai", "gemini"])

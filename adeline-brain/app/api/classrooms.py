@@ -172,6 +172,9 @@ def classroom_slug(request, learner_id=None, readiness=None):
                 CLASSROOM_AUTHORING_REVISION,
                 TRUTH_POLICY_REVISION,
                 RUBRIC_CONTRACT_REVISION,
+                # New visual authoring rules require a cold canonical namespace,
+                # not an authoring/document version bump that unlocks saved work.
+                VISUAL_CONTRACT_REVISION,
                 READINESS_REVISION,
                 readiness,
                 TARGET_BINDING_REVISION,
@@ -712,6 +715,7 @@ async def build_document(student_id, item_id):
                     "runtime_capabilities": authoring_capabilities(),
                     "authoring_revision": doc.get("authoring_revision"),
                     "rubric_contract": doc.get("rubric_contract"),
+                    "visual_contract": doc.get("visual_contract"),
                 },
             )
             if (scene.id, scene.type) != (brief.id, brief.type):
@@ -747,6 +751,7 @@ async def build_document(student_id, item_id):
                     "runtime_capabilities": authoring_capabilities(),
                     "authoring_revision": doc.get("authoring_revision"),
                     "rubric_contract": doc.get("rubric_contract"),
+                    "visual_contract": doc.get("visual_contract"),
                     "quality_review_feedback": diagnostic,
                 }
 
@@ -980,6 +985,7 @@ async def prepare_classroom(
                 **({} if is_reference else {"truth_policy_revision": TRUTH_POLICY_REVISION}),
                 "authoring_revision": CLASSROOM_AUTHORING_REVISION,
                 "rubric_contract": RUBRIC_CONTRACT_REVISION,
+                **({} if is_reference else {"visual_contract": VISUAL_CONTRACT_REVISION}),
                 "request": body.model_dump(mode="json"),
                 "canonical_slug": slug,
                 "responses": {},

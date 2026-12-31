@@ -116,6 +116,21 @@ def validate_teaching_scene(
         if source["id"] in cited and source.get("image_url")
     }
     elements = scene.visual.elements if scene.visual else []
+    # The wire format is intentionally shared with saved lessons, but not every
+    # field is rendered for every type. Reject data silently lost by the native
+    # renderers when authoring a new scene; do not change saved-scene parsing.
+    for element in elements:
+        if element.type == "fraction_area" and (element.labels or element.headers or element.rows):
+            raise ValueError(
+                f"{element.id}: fraction_area renders one strip from values=[numerator, denominator]; "
+                "leave labels, headers and rows empty. Use one fraction_area element per equal-sized whole "
+                "and a separate table for tabular data."
+            )
+        if element.type == "table" and (element.labels or element.values):
+            raise ValueError(
+                f"{element.id}: table renders headers and rows, not labels or values; "
+                "put all required input data in matching rows, with explicit headers, and leave labels and values empty."
+            )
     if any(element.type == "image" and element.url not in approved_images for element in elements):
         raise ValueError(
             "Use the exact image_url of a supplied, cited image. Otherwise replace it with a native visual or a worked example."
