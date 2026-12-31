@@ -28,6 +28,7 @@ import { useStudentMonitor } from '@/hooks/useStudentMonitor';
 import { getLessonPortfolio, type LessonPortfolioItem } from '@/lib/brain-client';
 import { AddStudentDialog } from '@/components/parent/AddStudentDialog';
 import { ClaimStudentDialog } from '@/components/parent/ClaimStudentDialog';
+import { PendingLearnerApproval } from '@/components/parent/PendingLearnerApproval';
 import { ParentAdelinePanel } from '@/components/parent/ParentAdelinePanel';
 
 const TRACK_LABELS: Record<string, string> = {
@@ -308,7 +309,7 @@ function FamilyHome({ parentId }: { parentId: string }) {
     getLessonPortfolio(selectedStudentId).then(setPortfolio).catch(() => setPortfolio([])).finally(() => setPortfolioLoading(false));
   }, [selectedStudentId]);
 
-  const selectedStudent = dashboard?.students.find((item) => item.student_id === selectedStudentId) ?? null;
+  const selectedStudent = dashboard?.students.find((item) => item.student_id === selectedStudentId && !item.consent_pending) ?? null;
 
   async function handleAddStudent(name: string, username: string, pin: string, gradeLevel: string, privacyConsent: boolean) {
     await addStudent({ name, username, pin, grade_level: gradeLevel, privacy_consent: privacyConsent, privacy_notice_version: '2026-08-23' });
@@ -333,9 +334,9 @@ function FamilyHome({ parentId }: { parentId: string }) {
     <StudyGroup family />
           <OpportunityBoard family accountId={dashboard.parent_id} />
           <FamilyTimeline householdId={dashboard.parent_id} />
-          <SpacesInsightsFeed students={dashboard.students.map((student) => ({ id: student.student_id, name: student.student_name }))} />
+          <SpacesInsightsFeed students={dashboard.students.filter((student) => !student.consent_pending).map((student) => ({ id: student.student_id, name: student.student_name }))} />
 
-          <section><div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between"><div><p className="text-xs font-black uppercase tracking-[.18em] text-[#BD6809]">Each child&rsquo;s learning</p><h2 className="mt-1 text-3xl font-bold" style={{ fontFamily: 'var(--font-emilys-candy), cursive' }}>One family, distinct learners</h2><p className="mt-2 text-sm text-[#2F4731]/62">No impersonating children. Choose one only when you want details.</p></div><div className="flex gap-2"><button onClick={() => setShowClaimStudent(true)} className="inline-flex items-center gap-2 rounded-xl border border-[#CFC1A8] bg-white px-4 py-2.5 text-xs font-bold"><Link2 className="h-4 w-4" /> Connect learner</button><button onClick={() => setShowAddStudent(true)} className="inline-flex items-center gap-2 rounded-xl bg-[#BD6809] px-4 py-2.5 text-xs font-bold text-white"><Plus className="h-4 w-4" /> Create learner</button></div></div><div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-4">{dashboard.students.map((student) => <ChildCard key={student.student_id} student={student} onSelect={() => setSelectedStudentId(student.student_id)} />)}</div></section>
+          <section><div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between"><div><p className="text-xs font-black uppercase tracking-[.18em] text-[#BD6809]">Each child&rsquo;s learning</p><h2 className="mt-1 text-3xl font-bold" style={{ fontFamily: 'var(--font-emilys-candy), cursive' }}>One family, distinct learners</h2><p className="mt-2 text-sm text-[#2F4731]/62">No impersonating children. Choose one only when you want details.</p></div><div className="flex gap-2"><button onClick={() => setShowClaimStudent(true)} className="inline-flex items-center gap-2 rounded-xl border border-[#CFC1A8] bg-white px-4 py-2.5 text-xs font-bold"><Link2 className="h-4 w-4" /> Connect learner</button><button onClick={() => setShowAddStudent(true)} className="inline-flex items-center gap-2 rounded-xl bg-[#BD6809] px-4 py-2.5 text-xs font-bold text-white"><Plus className="h-4 w-4" /> Create learner</button></div></div><div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-4">{dashboard.students.map((student) => student.consent_pending ? <PendingLearnerApproval key={student.student_id} studentId={student.student_id} studentName={student.student_name} onApproved={fetchData} /> : <ChildCard key={student.student_id} student={student} onSelect={() => setSelectedStudentId(student.student_id)} />)}</div></section>
 
           {selectedStudent && <ChildOverview student={selectedStudent} portfolio={portfolio} portfolioLoading={portfolioLoading} onClose={() => setSelectedStudentId(null)} />}
           <ParentAdelinePanel key={dashboard.parent_id} onPlanDirection={text=>{setWeeklyDirection(old=>({text,revision:(old?.revision||0)+1}));document.getElementById('weekly-family-teaching')?.scrollIntoView({behavior:'smooth'});}} />

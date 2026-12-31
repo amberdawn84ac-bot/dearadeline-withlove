@@ -153,8 +153,8 @@ def test_get_family_dashboard_uses_bounded_batch_queries(mock_rate_limit, mock_p
     mock_conn.fetchrow.return_value = {"role": "PARENT"}
     mock_conn.fetch.side_effect = [
         [
-            {"id": "student-1", "name": "Alice", "gradeLevel": "8", "interests": ["science"]},
-            {"id": "student-2", "name": "Ben", "gradeLevel": "10", "interests": ["history"]},
+            {"id": "student-1", "name": "Alice", "gradeLevel": "8", "interests": ["science"], "consent_pending": False},
+            {"id": "student-2", "name": "Ben", "gradeLevel": "10", "interests": ["history"], "consent_pending": True},
         ],
         [
             {"studentId": "student-1", "credits": 2.5},
@@ -190,6 +190,8 @@ def test_get_family_dashboard_uses_bounded_batch_queries(mock_rate_limit, mock_p
     assert data["students"][0]["lessons_completed"] == 5
     assert data["students"][0]["learning"]["current_learning"][0]["title"] == "Water evidence"
     assert data["students"][1]["learning"]["current_learning"][0]["title"] == "Labor records"
+    assert data["students"][0]["consent_pending"] is False
+    assert data["students"][1]["consent_pending"] is True
     assert mock_conn.fetch.await_count == 6
     assert mock_conn.fetchval.await_count == 0
     issued_sql = "\n".join(

@@ -18,7 +18,7 @@ from typing import Optional, List, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Header, Query, Response
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StrictBool, field_validator
 
 from app.api.middleware import get_current_user_id
 
@@ -89,6 +89,14 @@ class StudentProgress(BaseModel):
     grade_level: str = "K"
     interests: List[str] = []
     learning: Optional[dict] = None
+    consent_pending: bool = False
+
+
+class ReconsentRequest(BaseModel):
+    """Explicit current-notice approval by a learner's existing household owner."""
+    guardian_confirmed: StrictBool
+    privacy_consent: StrictBool
+    privacy_notice_version: Literal["2026-08-23"]
 
 
 class FamilyDashboard(BaseModel):
@@ -346,6 +354,69 @@ async def add_student(
         )
 
 
+@router.post("/students/{student_id}/consent")
+async def reapprove_linked_student(
+    student_id: str,
+    payload: ReconsentRequest,
+    response: Response,
+    authorization: Optional[str] = Header(default=None),
+):
+    """A current household owner can explicitly approve their existing learner.
+
+    This is account recovery only; it neither links a student nor grants an
+    adult role, changes guardian contact, or replaces existing learner work.
+    """
+    from app.services.rate_limit import enforce_rate_limit
+
+    if not payload.guardian_confirmed or not payload.privacy_consent:
+        raise HTTPException(status_code=422, detail="Guardian confirmation and privacy consent are required.")
+    parent_id = get_current_user_id(authorization=authorization)
+    await enforce_rate_limit("parent-reconsent", parent_id, limit=20, window_seconds=60, fail_closed=True)
+    response.headers["Cache-Control"] = "private, no-store"
+    async with _get_conn() as conn:
+        async with conn.transaction():
+            parent = await conn.fetchrow(
+                'SELECT role, email FROM "User" WHERE id = $1 FOR SHARE', parent_id,
+            )
+            if not parent or parent["role"] != "PARENT" or not str(parent["email"] or "").strip():
+                raise HTTPException(status_code=403, detail="An existing parent account with an email is required.")
+
+            # Lock only the authenticated parent's existing learner. Concurrency
+            # with another request, email approval or household unlink is
+            # serialized on the same row. Do not disclose unrelated accounts.
+            learner = await conn.fetchrow(
+                '''SELECT id, name, "gradeLevel", "coppaVerified" FROM "User"
+                   WHERE id = $1 AND "parentId" = $2 AND role = 'STUDENT'
+                   FOR UPDATE''',
+                student_id, parent_id,
+            )
+            if not learner:
+                raise HTTPException(status_code=404, detail="Learner not found in this household.")
+            if learner["coppaVerified"] is True:
+                return {"ok": True, "approved": True}
+
+            await conn.execute(
+                '''UPDATE "User" SET "coppaVerified" = TRUE, "coppaPendingToken" = NULL,
+                      "coppaTokenExpiresAt" = NULL, "updatedAt" = NOW()
+                   WHERE id = $1 AND "parentId" = $2 AND role = 'STUDENT' ''',
+                student_id, parent_id,
+            )
+            await conn.execute(
+                '''INSERT INTO "ChildPrivacyConsent"
+                     ("studentId", "parentId", "parentEmail", method, "privacyNoticeVersion", "consentedAt")
+                   VALUES ($1, $2, $3, 'authenticated_parent_reconsent', $4, NOW())''',
+                student_id, parent_id, str(parent["email"]).strip().lower(), payload.privacy_notice_version,
+            )
+            # Restore only a missing compatibility profile, never overwrite
+            # the student's existing profile or academic evidence.
+            await conn.execute(
+                '''INSERT INTO student_profiles (id, name, grade_level, is_homestead)
+                   VALUES ($1, $2, $3, TRUE) ON CONFLICT (id) DO NOTHING''',
+                student_id, str(learner["name"] or "Learner"), str(learner["gradeLevel"] or "PLACEMENT"),
+            )
+    return {"ok": True, "approved": True}
+
+
 @router.get("/dashboard", response_model=FamilyDashboard)
 async def get_family_dashboard(
     response: Response,
@@ -373,7 +444,8 @@ async def get_family_dashboard(
         
         # Fetch all children
         students_rows = await conn.fetch(
-            '''SELECT id, name, "gradeLevel", interests
+            '''SELECT id, name, "gradeLevel", interests,
+                      ("coppaVerified" IS NOT TRUE) AS consent_pending
                FROM "User" WHERE "parentId" = $1 AND role = 'STUDENT'
                ORDER BY name''',
             parent_id,
@@ -461,6 +533,7 @@ async def get_family_dashboard(
                 grade_level=student_row["gradeLevel"] or "K",
                 interests=student_row["interests"] or [],
                 learning=learning,
+                consent_pending=student_row["consent_pending"],
             ))
 
         family_total_credits = sum(credits.values())

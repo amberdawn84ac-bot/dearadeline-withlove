@@ -53,6 +53,7 @@ export interface StudentProgress {
   active_track: string | null;
   grade_level: string;
   interests: string[];
+  consent_pending?: boolean;
   learning: {
     current_learning: Array<{
       id: string;
@@ -187,6 +188,26 @@ export async function getFamilyDashboard(): Promise<FamilyDashboard> {
   });
   if (!res.ok) throw new Error(`getFamilyDashboard failed: ${res.status}`);
   return res.json();
+}
+
+/** Explicit approval for a learner already linked to this household. */
+export async function reapproveLinkedStudent(studentId: string, confirmed: boolean): Promise<void> {
+  if (!confirmed) throw new Error('Please confirm guardian status and consent first.');
+  const res = await accountFetch(`${BRAIN_URL}/api/parent/students/${encodeURIComponent(studentId)}/consent`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(await getAuthHeaders()) },
+    credentials: 'include',
+    cache: 'no-store',
+    body: JSON.stringify({
+      guardian_confirmed: confirmed,
+      privacy_consent: confirmed,
+      privacy_notice_version: '2026-08-23',
+    }),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok || body?.ok !== true || body?.approved !== true) {
+    throw new Error('The approval could not be saved. Please try again.');
+  }
 }
 
 export interface SpaceInsight {
