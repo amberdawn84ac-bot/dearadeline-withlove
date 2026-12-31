@@ -45,7 +45,7 @@ async def quality_accounts(monkeypatch):
             (sibling, "STUDENT", "6", parent),
         ]:
             await conn.execute(
-                'INSERT INTO "User"(id,name,email,role,"gradeLevel","parentId") VALUES ($1,$2,$3,$4,$5,$6)',
+                'INSERT INTO "User"(id,name,email,role,"gradeLevel","parentId","coppaVerified") VALUES ($1,$2,$3,$4,$5,$6,TRUE)',
                 uid, uid, f"{uid}@example.test", role, grade, owner,
             )
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -58,3 +58,4 @@ async def quality_accounts(monkeypatch):
         pool = config._db_pool
         if pool is not None:
             await pool.close()
+

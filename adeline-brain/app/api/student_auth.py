@@ -9,6 +9,7 @@ accepts as its HS256 fallback path. Every other brain endpoint that depends
 on get_current_user_id / verify_student_access therefore works unmodified
 for these tokens.
 """
+import asyncio
 import json
 import hashlib
 import logging
@@ -27,6 +28,7 @@ from slowapi.util import get_remote_address
 
 from app.config import STUDENT_JWT_SECRET, get_db_conn
 from app.api.consent_relay import require_consent_relay
+from app.services.rate_limit import enforce_rate_limit
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth/student", tags=["student-auth"])
@@ -63,6 +65,10 @@ class StudentRegisterRequest(BaseModel):
 class StudentLoginRequest(BaseModel):
     username: str = Field(..., min_length=1, max_length=20)
     pin: str = Field(..., min_length=4, max_length=4, pattern=r"^[0-9]{4}$")
+
+
+class ConsentResendRequest(StudentLoginRequest):
+    parent_verification_token: str = Field(..., min_length=64, max_length=64, pattern=r"^[a-f0-9]+$")
 
 
 class StudentUserOut(BaseModel):
@@ -309,7 +315,9 @@ async def login_student(request: Request, body: StudentLoginRequest):
         )
         if not row or not row["pinHash"] or not bcrypt.checkpw(body.pin.encode(), row["pinHash"].encode()):
             raise HTTPException(status_code=401, detail="Username or PIN is incorrect.")
-        if not row["parentId"] and not row["coppaVerified"]:
+        # A household link is not a durable consent decision. Parent-created
+        # and parent-claimed learners already persist coppaVerified=true.
+        if row["coppaVerified"] is not True:
             raise HTTPException(status_code=403, detail="A parent or guardian must approve this learner account before sign in.")
         student_id = str(row["id"])
         user = await load_student_user(conn, student_id)
@@ -320,4 +328,78 @@ async def login_student(request: Request, body: StudentLoginRequest):
         raise HTTPException(status_code=404, detail="Student profile was not found.")
     token = mint_student_token(student_id)
     return StudentAuthResponse(token=token, student_id=student_id, user=user)
+
+
+
+# A fixed, valid bcrypt hash for a nonexistent account. This keeps unsuccessful
+# attempts on the same password-verification path without generating a real PIN.
+_RESEND_DUMMY_PIN_HASH = "$2b$12$abcdefghijklmnopqrstuu.i0Eco6ACtIC4YygTAd4uL0NHUkImoG"
+
+
+@router.post("/resend-consent")
+@limiter.limit("30/minute;300/hour")
+async def resend_student_consent(
+    request: Request, body: ConsentResendRequest,
+    consent_relay: str | None = Header(default=None, alias="X-Adeline-Consent-Relay"),
+):
+    """Authorize recovery without opening a session or changing guardian contact."""
+    require_consent_relay(consent_relay)
+    username = body.username.strip().lower()
+    # Bound PIN guesses across replicas. The key is derived from every submitted
+    # name, including nonexistent accounts, and never contains the actual name.
+    try:
+        await asyncio.wait_for(enforce_rate_limit(
+            "consent-resend", hashlib.sha256(username.encode()).hexdigest(),
+            limit=10, window_seconds=900, fail_closed=True,
+        ), timeout=5)
+    except TimeoutError as exc:
+        raise HTTPException(status_code=503, detail="Please try again later.") from exc
+    conn = await get_db_conn()
+    try:
+        row = await conn.fetchrow(
+            """SELECT id, "pinHash" FROM "User" WHERE username = $1 AND role = 'STUDENT'""",
+            username,
+        )
+        pin_hash = row["pinHash"] if row and row["pinHash"] else _RESEND_DUMMY_PIN_HASH
+        try:
+            correct_pin = bcrypt.checkpw(body.pin.encode(), pin_hash.encode())
+        except (ValueError, TypeError):
+            # A malformed stored hash must not authorize recovery.
+            bcrypt.checkpw(body.pin.encode(), _RESEND_DUMMY_PIN_HASH.encode())
+            correct_pin = False
+        if not row or not row["pinHash"] or not correct_pin:
+            return {"delivery": None}
+
+        token_hash = hashlib.sha256(body.parent_verification_token.encode()).hexdigest()
+        # UPDATE takes a row lock and rechecks its predicates after concurrent
+        # updates. Both concurrent requests and approval races stay fail-closed.
+        # Since tokens expire after 72h, expiry also bounds recovery to once
+        # per 15 minutes without storing additional child data.
+        delivery = await conn.fetchrow(
+            """
+            UPDATE "User"
+            SET "coppaPendingToken" = $1,
+                "coppaTokenExpiresAt" = NOW() + INTERVAL '72 hours',
+                "updatedAt" = NOW()
+            WHERE id = $2 AND role = 'STUDENT' AND "pinHash" = $3
+              AND "coppaVerified" = FALSE AND "parentId" IS NULL
+              AND "parentName" IS NOT NULL AND btrim("parentName") <> ''
+              AND "parentEmail" IS NOT NULL AND btrim("parentEmail") <> ''
+              AND ("coppaTokenExpiresAt" IS NULL
+                   OR "coppaTokenExpiresAt" <= NOW() + INTERVAL '72 hours' - INTERVAL '15 minutes')
+            RETURNING "parentEmail", "parentName", name
+            """,
+            token_hash, str(row["id"]), pin_hash,
+        )
+        if not delivery:
+            return {"delivery": None}
+
+        # Only the trusted server relay receives these existing contact fields.
+        return {"delivery": {
+            "parent_email": delivery["parentEmail"],
+            "parent_name": delivery["parentName"],
+            "student_name": delivery["name"],
+        }}
+    finally:
+        await conn.close()
 

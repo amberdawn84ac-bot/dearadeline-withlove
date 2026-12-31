@@ -8,6 +8,7 @@ POST /api/onboarding            — Complete initial onboarding (first-time setu
 PATCH /api/onboarding           — Update student profile from Settings page
 """
 import logging
+import re
 from datetime import datetime
 from typing import Optional
 
@@ -79,7 +80,27 @@ class OnboardingResponse(BaseModel):
     user: UserProfile
 
 
-UNDER_13_GRADES = {"K", "1", "2", "3", "4", "5", "6", "7"}
+def _requires_coppa_verification(row) -> bool:
+    """Consent follows the durable account record, never an editable grade."""
+    return row["role"] == "STUDENT" and not row["coppaVerified"]
+
+
+# Only an untouched legacy Supabase onboarding shell may initialize guardian
+# contact. A pending token, established contact, family link, PIN identity, or
+# completed onboarding means the learner cannot redirect guardian verification.
+# This predicate is evaluated against the locked conflicting row by PostgreSQL;
+# a separate preflight read would race guardian approval or another onboarding.
+_INITIAL_GUARDIAN_CONTACT = """
+    NOT "User"."onboardingComplete"
+    AND NOT "User"."coppaVerified"
+    AND "User"."parentId" IS NULL
+    AND "User"."username" IS NULL
+    AND "User"."pinHash" IS NULL
+    AND NULLIF(BTRIM("User"."parentName"), '') IS NULL
+    AND NULLIF(BTRIM("User"."parentEmail"), '') IS NULL
+    AND "User"."coppaPendingToken" IS NULL
+    AND "User"."coppaTokenExpiresAt" IS NULL
+"""
 
 
 class OnboardingRequest(BaseModel):
@@ -148,6 +169,22 @@ class OnboardingRequest(BaseModel):
     def validate_coppa(cls, v):
         if not v:
             raise ValueError("coppaConsent must be true")
+        return v
+
+    @field_validator("parentName")
+    @classmethod
+    def validate_parent_name(cls, v):
+        v = v.strip()
+        if not v or len(v) > 100:
+            raise ValueError("A parent or guardian name (up to 100 characters) is required")
+        return v
+
+    @field_validator("parentEmail")
+    @classmethod
+    def validate_parent_email(cls, v):
+        v = v.strip().lower()
+        if len(v) > 254 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", v):
+            raise ValueError("A valid parent or guardian email is required")
         return v
 
 
@@ -264,7 +301,7 @@ async def get_onboarding(authorization: Optional[str] = Header(None)):
                 "mathLevel", "elaLevel", "scienceLevel", "historyLevel",
                 "interests", "learningStyle", "pacingMultiplier",
                 "state", "targetGraduationYear", "onboardingComplete",
-                "coppaVerified"
+                "coppaVerified", role
             FROM "User"
             WHERE "id" = $1
             """,
@@ -298,7 +335,7 @@ async def get_onboarding(authorization: Optional[str] = Header(None)):
         targetGraduationYear=row["targetGraduationYear"],
         onboardingComplete=row["onboardingComplete"],
         coppaVerified=row["coppaVerified"],
-        requiresCoppaVerification=grade in UNDER_13_GRADES and not row["coppaVerified"],
+        requiresCoppaVerification=_requires_coppa_verification(row),
     )
 
     logger.info(f"[GET /api/onboarding] Fetched profile for user {user_id}")
@@ -315,8 +352,10 @@ async def post_onboarding(
     """
     Complete initial onboarding (first-time setup after signup).
 
-    Validates all required fields and COPPA consent, then creates/updates
-    User record with onboardingComplete = true.
+    Validates onboarding fields and the learner's acknowledgment, then
+    creates/updates the User record with onboardingComplete = true.
+    This endpoint cannot approve parental consent or overwrite existing
+    guardian contact.
 
     Request body must include:
     - name: student name (required)
@@ -325,7 +364,7 @@ async def post_onboarding(
     - learningStyle: EXPEDITION or CLASSIC (required)
     - state: valid US state name (required)
     - targetGraduationYear: 4-digit year in reasonable range (required)
-    - coppaConsent: must be true (required)
+    - coppaConsent: acknowledgment must be true, not guardian approval
 
     Returns:
     - 201: User profile with onboardingComplete = true
@@ -350,20 +389,18 @@ async def post_onboarding(
                 if code_row["isUsed"]:
                     raise HTTPException(status_code=403, detail="This invite code has already been used.")
 
-            needs_coppa = request.gradeLevel in UNDER_13_GRADES
-            # A checkbox entered in the learner session is not verifiable
-            # parental consent. Under-13 learners remain gated until the parent
-            # completes the emailed verification flow.
-            coppa_verified = not needs_coppa
-
+            # This legacy authenticated flow has no age-band evidence. A chosen
+            # learning grade and a learner checkbox cannot grant consent. A new
+            # legacy account stays pending; existing verification is immutable
+            # here (the guardian-approval and parent-provisioning paths own it).
             row = await conn.fetchrow(
-                """
+                f"""
                 INSERT INTO "User" (
                     "id", "name", "email", "role", "gradeLevel", "interests", "learningStyle",
                     "state", "targetGraduationYear", "onboardingComplete",
                     "parentName", "parentEmail", "coppaVerified", "updatedAt"
                 )
-                VALUES ($1, $2, $3, 'STUDENT', $4, $5::text[], $6, $7, $8, true, $9, $10, $11, NOW())
+                VALUES ($1, $2, $3, 'STUDENT', $4, $5::text[], $6, $7, $8, true, $9, $10, false, NOW())
                 ON CONFLICT ("id") DO UPDATE SET
                     "name" = EXCLUDED."name",
                     "gradeLevel" = EXCLUDED."gradeLevel",
@@ -372,21 +409,25 @@ async def post_onboarding(
                     "state" = EXCLUDED."state",
                     "targetGraduationYear" = EXCLUDED."targetGraduationYear",
                     "onboardingComplete" = true,
-                    "parentName" = EXCLUDED."parentName",
-                    "parentEmail" = EXCLUDED."parentEmail",
-                    "coppaVerified" = EXCLUDED."coppaVerified",
+                    "parentName" = CASE WHEN {_INITIAL_GUARDIAN_CONTACT}
+                        THEN EXCLUDED."parentName" ELSE "User"."parentName" END,
+                    "parentEmail" = CASE WHEN {_INITIAL_GUARDIAN_CONTACT}
+                        THEN EXCLUDED."parentEmail" ELSE "User"."parentEmail" END,
                     "updatedAt" = NOW()
+                WHERE "User".role = 'STUDENT'
                 RETURNING
                     "id", "name", "gradeLevel",
                     "mathLevel", "elaLevel", "scienceLevel", "historyLevel",
                     "interests", "learningStyle", "pacingMultiplier",
                     "state", "targetGraduationYear", "onboardingComplete",
-                    "coppaVerified"
+                    "coppaVerified", role
                 """,
                 user_id, request.name, email, request.gradeLevel, request.interests,
                 request.learningStyle, request.state, request.targetGraduationYear,
-                request.parentName, request.parentEmail, coppa_verified,
+                request.parentName, request.parentEmail,
             )
+            if not row:
+                raise HTTPException(status_code=403, detail="Learner onboarding requires a learner account.")
 
             if request.inviteCode:
                 await conn.execute(
@@ -427,12 +468,12 @@ async def post_onboarding(
         targetGraduationYear=row["targetGraduationYear"],
         onboardingComplete=row["onboardingComplete"],
         coppaVerified=row["coppaVerified"],
-        requiresCoppaVerification=needs_coppa,
+        requiresCoppaVerification=_requires_coppa_verification(row),
     )
 
     logger.info(
         f"[Onboarding] User {user_id} completed onboarding: {request.name}, "
-        f"grade {request.gradeLevel}, coppaVerified={coppa_verified}"
+        f"grade {request.gradeLevel}, coppaVerified={row['coppaVerified']}"
     )
 
     return OnboardingResponse(ok=True, user=user_profile)
@@ -540,7 +581,8 @@ async def patch_onboarding(
                     "id", "name", "gradeLevel",
                     "mathLevel", "elaLevel", "scienceLevel", "historyLevel",
                     "interests", "learningStyle", "pacingMultiplier",
-                    "state", "targetGraduationYear", "onboardingComplete"
+                    "state", "targetGraduationYear", "onboardingComplete",
+                    "coppaVerified", role
             """
             row = await conn.fetchrow(update_query, *params)
         else:
@@ -551,7 +593,8 @@ async def patch_onboarding(
                     "id", "name", "gradeLevel",
                     "mathLevel", "elaLevel", "scienceLevel", "historyLevel",
                     "interests", "learningStyle", "pacingMultiplier",
-                    "state", "targetGraduationYear", "onboardingComplete"
+                    "state", "targetGraduationYear", "onboardingComplete",
+                    "coppaVerified", role
                 FROM "User"
                 WHERE "id" = $1
                 """,
@@ -584,8 +627,11 @@ async def patch_onboarding(
         state=row["state"],
         targetGraduationYear=row["targetGraduationYear"],
         onboardingComplete=row["onboardingComplete"],
+        coppaVerified=row["coppaVerified"],
+        requiresCoppaVerification=_requires_coppa_verification(row),
     )
 
     logger.info(f"[PATCH /api/onboarding] User {user_id} updated profile")
 
     return OnboardingResponse(ok=True, user=user_profile)
+

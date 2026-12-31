@@ -2,7 +2,7 @@
 Daily Bread API — /daily-bread
 Returns a daily source-text Bible study with explicitly labeled translation layers.
 Cached in Redis for 24 hours keyed by date.
-No auth required — public widget endpoints.
+The shared daily verse is public; personalized deep dives require a signed-in account.
 
 /daily-bread        GET  — today's verse (OpenAI, cached 24h)
 /daily-bread/deep-dive  POST — rich scripture study (Sefaria + Claude)
@@ -13,9 +13,10 @@ from datetime import datetime, timedelta
 from typing import Optional
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
 
+from app.api.middleware import get_current_user_id
 from app.config import (
     GEMINI_API_KEY,
     GEMINI_BASE_URL,
@@ -505,12 +506,13 @@ Return ONLY this JSON (no other text):
 
 
 @router.post("/daily-bread/deep-dive", response_model=DeepDiveResponse)
-async def deep_dive(body: DeepDiveRequest):
+async def deep_dive(body: DeepDiveRequest, _user_id: str = Depends(get_current_user_id)):
     """
     Generate a rich scripture deep-dive study.
     1. Fetch Everett Fox text from Sefaria (preferred)
     2. Build source-grounded study sections with Gemini
-    No auth required — same as the daily verse endpoint.
+    Requires a signed-in, durably enrolled account; the consent boundary also
+    covers the direct Brain origin and mounted route.
     """
     from app.services.sefaria import fetch_biblical_text
 

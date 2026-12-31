@@ -17,7 +17,7 @@ export async function sendCoppaVerificationEmail(input: {
   parentName: string;
   studentName: string;
   verifyUrl: string;
-}): Promise<void> {
+}, signal?: AbortSignal): Promise<void> {
   if (!RESEND_API_KEY) throw new Error('Parental-consent email service is not configured.');
   const parentName = escapeHtml(input.parentName);
   const studentName = escapeHtml(input.studentName);
@@ -32,6 +32,7 @@ export async function sendCoppaVerificationEmail(input: {
     </div>`;
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST',
+    ...(signal ? { signal } : {}),
     headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       from: FROM_EMAIL,
@@ -42,3 +43,4 @@ export async function sendCoppaVerificationEmail(input: {
   });
   if (!response.ok) throw new Error(`Consent email failed (${response.status}).`);
 }
+

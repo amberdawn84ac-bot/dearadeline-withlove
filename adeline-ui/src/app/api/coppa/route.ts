@@ -69,6 +69,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       redirect: 'error',
     });
     if (!dbRes.ok) {
+      if (dbRes.status === 429) {
+        return NextResponse.json(
+          { error: 'Please wait 15 minutes before requesting another approval link. A previous link may still be valid.' },
+          { status: 429, headers: { ...NO_STORE, 'Retry-After': '900' } },
+        );
+      }
       if ([401, 403, 404, 422, 503].includes(dbRes.status)) {
         return NextResponse.json({ error: 'Parental verification could not be started.' }, { status: dbRes.status, headers: NO_STORE });
       }
@@ -142,5 +148,6 @@ async function approveConsent(body: { token?: unknown; consent?: unknown; privac
     return NextResponse.json({ error: "Verification failed" }, { status: 502, headers: NO_STORE });
   }
 }
+
 
 

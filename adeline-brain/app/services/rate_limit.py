@@ -17,14 +17,17 @@ async def enforce_rate_limit(
     *,
     limit: int,
     window_seconds: int = 60,
+    fail_closed: bool = False,
 ) -> None:
-    """Fixed-window limit shared by every Railway replica; fail open if Redis is down."""
+    """Fixed-window limit shared by every Railway replica; opt in to fail-closed for sensitive recovery."""
     window = int(time.time()) // window_seconds
     key = f"rate:{bucket}:{identifier}:{window}"
     try:
         count = await redis_client.incr(key)
         if count == 1:
-            await redis_client.expire(key, window_seconds + 5)
+            expires = await redis_client.expire(key, window_seconds + 5)
+            if fail_closed and not expires:
+                raise HTTPException(status_code=503, detail="Please try again later.")
         if count > limit:
             raise HTTPException(
                 status_code=429,
@@ -35,3 +38,6 @@ async def enforce_rate_limit(
         raise
     except Exception as exc:
         logger.warning("Shared rate limiter unavailable for %s: %s", bucket, exc)
+        if fail_closed:
+            raise HTTPException(status_code=503, detail="Please try again later.") from exc
+

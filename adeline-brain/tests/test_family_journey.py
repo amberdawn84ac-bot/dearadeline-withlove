@@ -170,7 +170,7 @@ async def test_saved_family_investigation_preserves_evidence_and_credits_once(mo
                 (sibling, "STUDENT", "11", parent),
             ]:
                 await conn.execute(
-                    'INSERT INTO "User"(id,name,email,role,"gradeLevel","parentId") VALUES ($1,$2,$3,$4,$5,$6)',
+                    'INSERT INTO "User"(id,name,email,role,"gradeLevel","parentId","coppaVerified") VALUES ($1,$2,$3,$4,$5,$6,TRUE)',
                     user_id, user_id, f"{user_id}@example.test", role, grade, owner,
                 )
         finally:
@@ -586,7 +586,7 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
             for user_id, role, owner in [(parent, "PARENT", None), (learner, "STUDENT", parent),
                                          (admin, "ADMIN", None), (outsider, "STUDENT", None)]:
                 await conn.execute(
-                    'INSERT INTO "User"(id,name,email,role,"parentId") VALUES ($1,$1,$2,$3,$4)',
+                    'INSERT INTO "User"(id,name,email,role,"parentId","coppaVerified") VALUES ($1,$1,$2,$3,$4,TRUE)',
                     user_id, f"{user_id}@example.test", role, owner,
                 )
             await conn.execute(
@@ -896,11 +896,11 @@ async def test_four_day_household_work_and_review(monkeypatch):
         conn = await config.get_db_conn()
         try:
             await conn.execute(
-                'INSERT INTO "User"(id,name,email,role) VALUES ($1,$1,$2,\'PARENT\')',
+                'INSERT INTO "User"(id,name,email,role,"coppaVerified") VALUES ($1,$1,$2,\'PARENT\',TRUE)',
                 parent, f"{parent}@example.test")
             for child, (_, grade) in zip(children, ages):
                 await conn.execute(
-                    'INSERT INTO "User"(id,name,email,role,"parentId","gradeLevel") VALUES ($1,$1,$2,\'STUDENT\',$3,$4)',
+                    'INSERT INTO "User"(id,name,email,role,"parentId","gradeLevel","coppaVerified") VALUES ($1,$1,$2,\'STUDENT\',$3,$4,TRUE)',
                     child, f"{child}@example.test", parent, str(grade))
             await conn.execute(
                 'INSERT INTO "CurriculumConcept"(id,title,description,track,difficulty) '
@@ -980,7 +980,7 @@ async def test_study_invitation_and_moderation(monkeypatch):
         conn = await config.get_db_conn()
         try:
             for uid, owner in [(parent, None), (guardian, None), (student, parent), (guest, guardian), (outsider, parent)]:
-                await conn.execute('INSERT INTO "User"(id,name,email,role,"parentId") VALUES($1,$1,$2,$3,$4)',
+                await conn.execute('INSERT INTO "User"(id,name,email,role,"parentId","coppaVerified") VALUES($1,$1,$2,$3,$4,TRUE)',
                                    uid, uid + "@example.test", "STUDENT" if owner else "PARENT", owner)
         finally:
             await conn.close()
@@ -1034,7 +1034,7 @@ async def test_unit_map(monkeypatch):
     try:
         conn = await config.get_db_conn()
         try:
-            await conn.execute('INSERT INTO "User"(id,name,email,role) VALUES ($1,$1,$2,$3)', learner, learner+"@example.org", "STUDENT")
+            await conn.execute('INSERT INTO "User"(id,name,email,role,"coppaVerified") VALUES ($1,$1,$2,$3,TRUE)', learner, learner+"@example.org", "STUDENT")
         finally:
             await conn.close()
         async with AsyncClient(transport=ASGITransport(app=production_app), base_url="http://test",
@@ -1068,8 +1068,8 @@ async def test_unit_map(monkeypatch):
             parent, child, skill = (str(uuid4()) for _ in range(3))
             conn = await config.get_db_conn()
             try:
-                await conn.execute('INSERT INTO "User"(id,name,email,role) VALUES ($1,$1,$2,$3)', parent, parent+"@example.org", "PARENT")
-                await conn.execute('INSERT INTO "User"(id,name,email,role,"parentId") VALUES ($1,$1,$2,$3,$4)',
+                await conn.execute('INSERT INTO "User"(id,name,email,role,"coppaVerified") VALUES ($1,$1,$2,$3,TRUE)', parent, parent+"@example.org", "PARENT")
+                await conn.execute('INSERT INTO "User"(id,name,email,role,"parentId","coppaVerified") VALUES ($1,$1,$2,$3,$4,TRUE)',
                                    child, child+"@example.org", "STUDENT", parent)
                 await conn.execute('INSERT INTO "CurriculumConcept"(id,title,description,track,difficulty) '
                                    "VALUES ($1,'Heat transfer','Heat transfer','CREATION_SCIENCE','EMERGING')", skill)
@@ -1132,7 +1132,7 @@ async def test_unit_map(monkeypatch):
             sibling_id, attempt_id = str(uuid4()), str(uuid4())
             conn = await config.get_db_conn()
             try:
-                await conn.execute('INSERT INTO "User"(id,name,email,role,"parentId","gradeLevel") VALUES($1,$1,$2,$3,$4,$5)',
+                await conn.execute('INSERT INTO "User"(id,name,email,role,"parentId","gradeLevel","coppaVerified") VALUES($1,$1,$2,$3,$4,$5,TRUE)',
                                    sibling_id, sibling_id+"@example.org", "STUDENT", parent, "6")
                 await conn.execute("""INSERT INTO "EvidenceAttempt"(id,"studentId","canonicalSlug","lessonId",kind,content,"submissionKey")
                     VALUES($1,$2,'synthetic','another-unit','response','{"text":"compared temperature"}'::jsonb,$1)""",
@@ -1184,7 +1184,8 @@ async def test_unit_map(monkeypatch):
             assert all(p["guide"]["reading"] and not p["guide"]["teacher_key"] for p in copy_week["parts"])
             assert checked(await client.get(root+"/adaptive/progress", headers=kid))["credits"] == before_credit
 
-            assert (await client.get(path,headers={"Authorization":"Bearer "+token(str(uuid4()))})).json() is None
+            unknown = await client.get(path, headers={"Authorization": "Bearer " + token(str(uuid4()))})
+            assert unknown.status_code == 403  # No durable account is no longer an allowed identity.
     finally:
         await config.close_db_pool()
         await redis.aclose()
@@ -1222,7 +1223,7 @@ async def test_parent_and_student_chat_history_survives_new_sessions(monkeypatch
                 (child, "STUDENT", parent), (other_child, "STUDENT", other_parent),
             ]:
                 await conn.execute(
-                    'INSERT INTO "User"(id,name,email,role,"parentId") VALUES ($1,$1,$2,$3,$4)',
+                    'INSERT INTO "User"(id,name,email,role,"parentId","coppaVerified") VALUES ($1,$1,$2,$3,$4,TRUE)',
                     uid, f"{uid}@example.test", role, owner,
                 )
         finally:
@@ -1322,7 +1323,7 @@ async def test_mounted_account_roles_and_opportunity_board_device_sync(monkeypat
                                      (other, "PARENT", None), (outsider, "STUDENT", other),
                                      (admin, "ADMIN", None)]:
                 await conn.execute(
-                    'INSERT INTO "User"(id,name,email,role,"parentId","gradeLevel") VALUES ($1,$1,$2,$3,$4,$5)',
+                    'INSERT INTO "User"(id,name,email,role,"parentId","gradeLevel","coppaVerified") VALUES ($1,$1,$2,$3,$4,$5,TRUE)',
                     uid, f"{uid}@example.test", role, owner, "8",
                 )
         finally:
@@ -1437,7 +1438,7 @@ async def test_learner_chat_question_reservation_retry_and_exact_display(monkeyp
         try:
             for uid, role, owner in [(parent, "PARENT", None), (learner, "STUDENT", parent), (stranger, "STUDENT", None)]:
                 await conn.execute(
-                    'INSERT INTO "User"(id,name,email,role,"parentId") VALUES ($1,$1,$2,$3,$4)',
+                    'INSERT INTO "User"(id,name,email,role,"parentId","coppaVerified") VALUES ($1,$1,$2,$3,$4,TRUE)',
                     uid, f"{uid}@example.test", role, owner,
                 )
         finally:
@@ -1546,7 +1547,7 @@ async def test_opportunity_private_drafts_recover_without_submitting_or_overwrit
             for uid, role, owner in [(parent, "PARENT", None), (learner, "STUDENT", parent),
                                      (other, "PARENT", None)]:
                 await conn.execute(
-                    'INSERT INTO "User"(id,name,email,role,"parentId","gradeLevel") VALUES ($1,$1,$2,$3,$4,$5)',
+                    'INSERT INTO "User"(id,name,email,role,"parentId","gradeLevel","coppaVerified") VALUES ($1,$1,$2,$3,$4,$5,TRUE)',
                     uid, f"{uid}@example.test", role, owner, "8",
                 )
         finally:
@@ -1644,7 +1645,7 @@ async def test_classroom_position_is_durable_revisioned_and_not_evidence(monkeyp
         try:
             for user_id, role, owner in ((parent, "PARENT", None), (learner, "STUDENT", parent), (outsider, "STUDENT", None)):
                 await conn.execute(
-                    'INSERT INTO "User"(id,name,email,role,"parentId") VALUES ($1,$1,$2,$3,$4)',
+                    'INSERT INTO "User"(id,name,email,role,"parentId","coppaVerified") VALUES ($1,$1,$2,$3,$4,TRUE)',
                     user_id, f"{user_id}@example.test", role, owner,
                 )
         finally:
@@ -1715,7 +1716,7 @@ async def test_classroom_private_drafts_resume_without_awarding_evidence(monkeyp
         conn = await config.get_db_conn()
         try:
             for user_id, role, owner in ((parent, "PARENT", None), (learner, "STUDENT", parent), (outsider, "STUDENT", None), (admin, "ADMIN", None)):
-                await conn.execute('INSERT INTO "User"(id,name,email,role,"parentId") VALUES ($1,$1,$2,$3,$4)',
+                await conn.execute('INSERT INTO "User"(id,name,email,role,"parentId","coppaVerified") VALUES ($1,$1,$2,$3,$4,TRUE)',
                                    user_id, f"{user_id}@example.test", role, owner)
         finally:
             await conn.close()
@@ -1830,7 +1831,7 @@ async def test_reading_checkpoint_survives_device_switch_and_is_private():
         try:
             for user_id in (learner, sibling):
                 await conn.execute(
-                    'INSERT INTO "User"(id,name,email,role,"gradeLevel") VALUES ($1,$1,$2,\'STUDENT\',\'8\')',
+                    'INSERT INTO "User"(id,name,email,role,"gradeLevel","coppaVerified") VALUES ($1,$1,$2,\'STUDENT\',\'8\',TRUE)',
                     user_id, f"{user_id}@example.test",
                 )
             # A new disposable CI database can use the same compatibility path as production.
@@ -1886,7 +1887,7 @@ async def test_monitor_ticket_and_snapshot_enforce_household_and_single_use(monk
         try:
             for user_id, role, owner in ((parent, "PARENT", None), (learner, "STUDENT", parent), (outsider, "PARENT", None)):
                 await conn.execute(
-                    'INSERT INTO "User"(id,name,email,role,"parentId") VALUES ($1,$1,$2,$3,$4)',
+                    'INSERT INTO "User"(id,name,email,role,"parentId","coppaVerified") VALUES ($1,$1,$2,$3,$4,TRUE)',
                     user_id, f"{user_id}@example.test", role, owner,
                 )
         finally:
@@ -1955,7 +1956,7 @@ async def test_everyday_activity_and_opportunity_evidence_require_parent_review(
         try:
             for user_id, role, owner in ((parent, "PARENT", None), (learner, "STUDENT", parent), (outsider, "STUDENT", None)):
                 await conn.execute(
-                    'INSERT INTO "User"(id,name,email,role,"parentId","gradeLevel",state) VALUES ($1,$1,$2,$3,$4,$5,$6)',
+                    'INSERT INTO "User"(id,name,email,role,"parentId","gradeLevel",state,"coppaVerified") VALUES ($1,$1,$2,$3,$4,$5,$6,TRUE)',
                     user_id, f"{user_id}@example.test", role, owner, "8" if role == "STUDENT" else None, "Oklahoma",
                 )
             await conn.execute(
@@ -2056,7 +2057,7 @@ async def test_curriculum_library_is_read_only_and_learner_scoped(monkeypatch):
             for user_id, role, owner in ((parent, "PARENT", None), (learner, "STUDENT", parent),
                                          (sibling, "STUDENT", parent), (outsider, "PARENT", None)):
                 await conn.execute(
-                    'INSERT INTO "User"(id,name,email,role,"parentId","gradeLevel") VALUES ($1,$1,$2,$3,$4,$5)',
+                    'INSERT INTO "User"(id,name,email,role,"parentId","gradeLevel","coppaVerified") VALUES ($1,$1,$2,$3,$4,$5,TRUE)',
                     user_id, f"{user_id}@example.test", role, owner, "5" if role == "STUDENT" else None,
                 )
             for identifier, status in ((skill, "VERIFIED_IDENTITY"), (historical, "LEGACY")):
@@ -2137,7 +2138,7 @@ async def test_cross_unit_review_queue_is_current_learner_owned_and_read_only():
     conn = await config.get_db_conn()
     try:
         for uid, role in ((learner, "STUDENT"), (sibling, "STUDENT"), (adult, "PARENT")):
-            await conn.execute('INSERT INTO "User"(id,name,email,role,"gradeLevel") VALUES($1,$1,$2,$3,$4)',
+            await conn.execute('INSERT INTO "User"(id,name,email,role,"gradeLevel","coppaVerified") VALUES($1,$1,$2,$3,$4,TRUE)',
                                uid, uid+"@example.org", role, "6")
         for label, skill in keys.items():
             if label != "unmapped":
@@ -2196,3 +2197,4 @@ async def test_cross_unit_review_queue_is_current_learner_owned_and_read_only():
             assert {r["title"] for r in checked(await client.get(path, headers=headers(learner)))} == {"developing", "secure"}
     finally:
         await config.close_db_pool()
+

@@ -146,19 +146,58 @@ def test_under_13_registration_requires_parent_contact():
     assert "parent or guardian" in str(response.json()).lower()
 
 
-def test_unverified_unlinked_learner_cannot_log_in():
+@pytest.mark.parametrize("parent_id", [None, "parent-1"])
+def test_unverified_learner_cannot_log_in_even_with_parent_link(parent_id):
     import bcrypt
 
     conn = AsyncMock()
     conn.fetchrow.return_value = {
         "id": "student-1",
-        "pinHash": bcrypt.hashpw(b"1234", bcrypt.gensalt()).decode(),
-        "parentId": None,
+        "pinHash": bcrypt.hashpw(b"1234", bcrypt.gensalt(rounds=4)).decode(),
+        "parentId": parent_id,
         "coppaVerified": False,
     }
-    with patch("app.api.student_auth.get_db_conn", new=AsyncMock(return_value=conn)):
+    with (
+        patch("app.api.student_auth.get_db_conn", new=AsyncMock(return_value=conn)),
+        patch("app.api.student_auth.load_student_user", new=AsyncMock()) as load_user,
+        patch("app.api.student_auth.mint_student_token") as mint,
+    ):
         response = client.post("/auth/student/login", json={"username": "learner_1", "pin": "1234"})
 
     assert response.status_code == 403
     assert "parent or guardian" in response.json()["detail"].lower()
+    load_user.assert_not_awaited()
+    mint.assert_not_called()
+
+
+@pytest.mark.parametrize("parent_id", [None, "parent-1"])
+def test_verified_linked_and_unlinked_learner_can_still_log_in(parent_id):
+    import bcrypt
+
+    from app.api.student_auth import StudentUserOut
+
+    conn = AsyncMock()
+    conn.fetchrow.return_value = {
+        "id": "student-1",
+        "pinHash": bcrypt.hashpw(b"1234", bcrypt.gensalt(rounds=4)).decode(),
+        "parentId": parent_id,
+        "coppaVerified": True,
+    }
+    user = StudentUserOut(
+        id="student-1", display_name="Learner", username="learner_1", xp=0,
+        ade_coins=0, avatar_data={}, grade_level="6", link_code="ABCDEF123456",
+        parent_id=parent_id, parent_display_name="Guardian" if parent_id else None,
+        town_id=None, reputation=0,
+    )
+    with (
+        patch("app.api.student_auth.get_db_conn", new=AsyncMock(return_value=conn)),
+        patch("app.api.student_auth.load_student_user", new=AsyncMock(return_value=user)),
+        patch("app.api.student_auth.mint_student_token", return_value="student-session") as mint,
+    ):
+        response = client.post("/auth/student/login", json={"username": "learner_1", "pin": "1234"})
+
+    assert response.status_code == 200
+    assert response.json()["token"] == "student-session"
+    assert response.json()["user"]["parent_id"] == parent_id
+    mint.assert_called_once_with("student-1")
 

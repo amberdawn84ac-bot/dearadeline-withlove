@@ -35,6 +35,7 @@ from fastapi.websockets import WebSocketState
 
 from app.agents.cognitive_twin import get_twin, recommend_intervention
 from app.api.middleware import verify_student_access, verify_student_access_for_user
+from app.api.consent_boundary import _account_state, account_access_denial
 from app.connections.redis_client import redis_client
 
 logger = logging.getLogger(__name__)
@@ -138,6 +139,15 @@ async def create_monitor_ticket(student_id: str, response: Response,
     return {"ticket": ticket, "expires_in": 45}
 
 
+async def _verify_monitor_caller(caller: str, student_id: str) -> str:
+    # HTTP middleware protects ticket issuance; re-check durable consent at
+    # ticket redemption and periodic reauthorization for WebSocket connections.
+    denial = account_access_denial(await _account_state(caller))
+    if denial:
+        raise HTTPException(status_code=403, detail=denial)
+    return await verify_student_access_for_user(caller, student_id)
+
+
 async def _authorize_monitor(ws: WebSocket, student_id: str) -> str | None:
     # WebSocket subprotocols avoid putting credentials into URL/query logs.
     protocols = [part.strip() for part in ws.headers.get("sec-websocket-protocol", "").split(",")]
@@ -148,7 +158,7 @@ async def _authorize_monitor(ws: WebSocket, student_id: str) -> str | None:
         record = json.loads(raw) if raw else {}
         if record.get("student") != student_id or not record.get("caller"):
             return None
-        return await verify_student_access_for_user(record["caller"], student_id)
+        return await _verify_monitor_caller(record["caller"], student_id)
     except Exception:
         return None
 
@@ -184,7 +194,7 @@ async def monitor_ws(ws: WebSocket, student_id: str):
         # connection indefinitely. A client gets a new one-use ticket to reconnect.
         deadline = asyncio.get_running_loop().time() + 300
         while asyncio.get_running_loop().time() < deadline:
-            await verify_student_access_for_user(caller, student_id)
+            await _verify_monitor_caller(caller, student_id)
             try:
                 # Accept pings from client to keep connection alive
                 data = await asyncio.wait_for(ws.receive_text(), timeout=min(30.0, max(0.1, deadline - asyncio.get_running_loop().time())))
@@ -238,3 +248,4 @@ async def get_monitor_snapshot(student_id: str, response: Response, _caller: str
         "intervention": recommend_intervention(twin),
         "active_monitors": connection_manager.active_monitor_count(student_id),
     }
+

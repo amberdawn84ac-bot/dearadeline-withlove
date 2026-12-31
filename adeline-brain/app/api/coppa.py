@@ -60,20 +60,46 @@ async def store_token(
         if expires <= now or expires > now + timedelta(hours=73):
             raise HTTPException(status_code=422, detail="Consent link expiry must be within 73 hours")
         token_hash = hashlib.sha256(request.token.encode("utf-8")).hexdigest()
+        # Keep the caller's expiry validation for wire compatibility, but use a
+        # fixed 72-hour DB lifetime for both issuance and recovery. A shorter
+        # relay timestamp cannot weaken the per-record cooldown.
+        # UPDATE rechecks the expiry predicate after any concurrent row update.
         row = await conn.fetchrow(
             """
             UPDATE "User"
             SET "coppaPendingToken" = $2,
-                "coppaTokenExpiresAt" = $3,
+                "coppaTokenExpiresAt" = NOW() + INTERVAL '72 hours',
                 "updatedAt" = NOW()
             WHERE "id" = $1 AND role = 'STUDENT' AND "coppaVerified" = false
               AND NULLIF(BTRIM("parentEmail"), '') IS NOT NULL
               AND NULLIF(BTRIM("parentName"), '') IS NOT NULL
+              AND ("coppaPendingToken" IS NULL OR "coppaTokenExpiresAt" IS NULL
+                   OR "coppaTokenExpiresAt" <= NOW() + INTERVAL '72 hours' - INTERVAL '15 minutes')
             RETURNING "id", name, "parentName", "parentEmail"
             """,
-            request.studentId, token_hash, expires,
+            request.studentId, token_hash,
         )
         if not row:
+            # Only an authenticated learner may reach their own cooldown result.
+            # Preserve the existing not-found response for ineligible records.
+            cooling_down = await conn.fetchval(
+                """
+                SELECT EXISTS (
+                    SELECT 1 FROM "User"
+                    WHERE id = $1 AND role = 'STUDENT' AND "coppaVerified" = false
+                      AND NULLIF(BTRIM("parentEmail"), '') IS NOT NULL
+                      AND NULLIF(BTRIM("parentName"), '') IS NOT NULL
+                      AND "coppaPendingToken" IS NOT NULL
+                      AND "coppaTokenExpiresAt" > NOW() + INTERVAL '72 hours' - INTERVAL '15 minutes'
+                )
+                """, request.studentId,
+            )
+            if cooling_down:
+                raise HTTPException(
+                    status_code=429,
+                    detail="Wait 15 minutes before requesting another approval link.",
+                    headers={"Retry-After": "900"},
+                )
             raise HTTPException(status_code=404, detail="Student not found")
     except HTTPException:
         raise
@@ -162,5 +188,6 @@ async def verify_token(request: VerifyRequest):
         raise HTTPException(status_code=500, detail="Verification failed; please try again") from e
     finally:
         await conn.close()
+
 
 

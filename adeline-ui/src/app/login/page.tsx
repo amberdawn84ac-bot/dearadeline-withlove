@@ -311,6 +311,7 @@ function LoginContent() {
           </button>
         </form>
 
+        {audience === 'student' && <p className="mt-4 text-center text-sm"><Link href="/coppa-pending" className="font-bold underline">Need a new parent approval link?</Link></p>}
         {audience === 'parent' && <p className="mt-4 text-center text-sm"><Link href="/privacy" className="font-bold underline">Children’s Privacy Notice</Link></p>}
         <p className="mt-6 text-center text-[11px] leading-relaxed text-[#73786f]">
           {audience === 'parent' ? 'One family account securely connects siblings while preserving each learner’s own plan and evidence.' : 'One student identity keeps learning, projects, games, portfolio work, and graduation progress together.'}
@@ -327,3 +328,4 @@ export default function LoginPage() {
     </Suspense>
   );
 }
+

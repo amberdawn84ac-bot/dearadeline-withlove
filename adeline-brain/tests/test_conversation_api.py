@@ -36,9 +36,12 @@ def test_conversation_stream_requires_auth():
     assert resp.status_code == 401
 
 
-def test_conversation_stream_rejects_missing_message():
+def test_conversation_stream_rejects_missing_message(monkeypatch):
     from fastapi.testclient import TestClient
     from app.main import app
+    from unittest.mock import AsyncMock
+    from app.api import consent_boundary
+    monkeypatch.setattr(consent_boundary, "_account_state", AsyncMock(return_value={"role": "STUDENT", "coppaVerified": True}))
     client = TestClient(app)
     resp = client.post(
         "/conversation/stream",
@@ -127,3 +130,4 @@ def test_experiment_catalog_prefers_kitchen_work_for_middle_grades():
     assert block["block_type"] == "EXPERIMENT"
     assert block["experiment"]["materials"]
     assert block["experiment"]["steps"]
+

@@ -15,7 +15,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from slowapi import Limiter
 from slowapi.util import get_remote_address
-from app.api.middleware import get_current_user_id, verify_student_access, require_account_role
+from app.api.middleware import (
+    get_current_user_id, verify_student_access, verify_student_profile_access, require_account_role,
+)
 from app.api.student_auth import load_student_user, StudentUserOut
 from app.schemas.api_models import UserRole
 
@@ -132,7 +134,7 @@ async def register_student(
 @router.get("/{student_id}", response_model=StudentProfile)
 async def get_profile(
     student_id: str,
-    _user_id: str = Depends(verify_student_access),
+    _user_id: str = Depends(verify_student_profile_access),
 ):
     """Fetch a student's profile by ID."""
     conn = await _get_conn()
@@ -318,7 +320,7 @@ class ClaimStudentResponse(BaseModel):
 @router.get("/{student_id}/profile", response_model=StudentUserOut)
 async def get_student_profile(
     student_id: str,
-    _user_id: str = Depends(verify_student_access),
+    _user_id: str = Depends(verify_student_profile_access),
 ):
     conn = await _get_conn()
     try:
@@ -337,7 +339,7 @@ async def get_student_profile(
 async def update_student_profile(
     student_id: str,
     body: UpdateProfileRequest,
-    _user_id: str = Depends(verify_student_access),
+    _user_id: str = Depends(verify_student_profile_access),
 ):
     conn = await _get_conn()
     try:

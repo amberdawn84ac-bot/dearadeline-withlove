@@ -16,6 +16,7 @@ def stored_student(monkeypatch):
     from app import config
 
     conn = AsyncMock()
+    conn.fetchrow.return_value = {"role": "STUDENT", "coppaVerified": True}
     conn.fetchval.return_value = "STUDENT"
     monkeypatch.setattr(config, "get_db_conn", AsyncMock(return_value=conn))
     return conn
@@ -47,7 +48,8 @@ def test_student_cannot_read_admin_env_check(stored_student):
     assert response.status_code == 403
     assert "users_total" not in response.text
     stored_student.fetchval.assert_awaited_once_with('SELECT role FROM "User" WHERE id = $1', "student-123")
-    stored_student.close.assert_awaited_once()
+    stored_student.fetchrow.assert_awaited_once_with('SELECT role, "coppaVerified" FROM "User" WHERE id = $1', "student-123")
+    assert stored_student.close.await_count == 2
 
 
 def test_experiments_list_requires_auth():
@@ -78,7 +80,8 @@ def test_signed_in_student_can_list_experiments(stored_student):
     assert any(item.get("id") == "exp-elephant-toothpaste" for item in body)
     assert any(item.get("id") == "exp-yeast-balloon" for item in body)
     stored_student.fetchval.assert_awaited_once_with('SELECT role FROM "User" WHERE id = $1', "student-123")
-    stored_student.close.assert_awaited_once()
+    stored_student.fetchrow.assert_awaited_once_with('SELECT role, "coppaVerified" FROM "User" WHERE id = $1', "student-123")
+    assert stored_student.close.await_count == 2
 
 
 def test_experiments_seal_requires_auth():
@@ -87,3 +90,4 @@ def test_experiments_seal_requires_auth():
         json={"student_id": "student-123", "reflection": "The balloon stood up because yeast made CO2."},
     )
     assert response.status_code == 401
+

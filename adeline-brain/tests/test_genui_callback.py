@@ -34,7 +34,7 @@ async def household(monkeypatch):
         for role, parent in [("parent", None), ("learner", ids["parent"]), ("outsider", None)]:
             user = ids[role]
             await conn.execute(
-                'INSERT INTO "User"(id,name,email,role,"parentId") VALUES ($1,$1,$2,$3,$4)',
+                'INSERT INTO "User"(id,name,email,role,"parentId","coppaVerified") VALUES ($1,$1,$2,$3,$4,TRUE)',
                 user, f"{user}@example.test", "PARENT" if role == "parent" else "STUDENT", parent,
             )
     finally:
@@ -194,3 +194,4 @@ async def test_widget_persistence_failure_is_not_reported_as_success(household):
             resp = await client.post("/genui/callback", json=callback(learner, "onComplete"), headers=auth(learner))
     assert resp.status_code == 503
     assert not await records(learner)
+

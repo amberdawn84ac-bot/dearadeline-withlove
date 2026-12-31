@@ -185,6 +185,11 @@ class ForceHTTPSMiddleware(BaseHTTPMiddleware):
 
 app.add_middleware(ForceHTTPSMiddleware)
 
+# Check durable guardian approval before any authenticated learning route,
+# including the direct Railway origin and /brain aliases.
+from app.api.consent_boundary import ConsentBoundaryMiddleware  # noqa: E402
+app.add_middleware(ConsentBoundaryMiddleware)
+
 
 class RequestTelemetryMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
@@ -432,3 +437,4 @@ async def list_tracks():
             for t in Track
         ]
     }
+

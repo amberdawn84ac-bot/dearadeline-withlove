@@ -159,6 +159,22 @@ async def verify_student_access(
     return await verify_student_access_for_user(user_id, student_id, token_role=role_str)
 
 
+async def verify_student_profile_access(
+    student_id: str,
+    authorization: Optional[str] = Header(default=None),
+    auth_token: Optional[str] = Cookie(default=None),
+) -> str:
+    """Allow existing guardian management of a pending child's basic account profile.
+
+    Do not use this dependency for learning work, resource generation, progress,
+    credits, or classroom access. Pending callers themselves are gated by the
+    durable enrollment middleware.
+    """
+    token = _token_from_sources(authorization, auth_token)
+    user_id = _extract_user_id(_decode_jwt(token))
+    return await verify_student_access_for_user(user_id, student_id, allow_pending_guardian=True)
+
+
 async def verify_learner_author(
     student_id: str,
     authorization: Optional[str] = Header(default=None),
@@ -185,6 +201,7 @@ async def verify_student_access_for_user(
     student_id: str,
     *,
     token_role: str | None = None,
+    allow_pending_guardian: bool = False,
 ) -> str:
     """Enforce tenant ownership when a route already resolved the caller identity."""
     from app.config import get_db_conn
@@ -201,10 +218,14 @@ async def verify_student_access_for_user(
         if role_str == UserRole.ADMIN.value:
             return user_id
         if role_str == UserRole.PARENT.value:
+            # Guardian profile management remains available during approval.
+            # Academic access is otherwise gated by the learner's durable consent.
             owns_student = await conn.fetchval(
-                'SELECT EXISTS(SELECT 1 FROM "User" WHERE id = $1 AND "parentId" = $2 AND role = \'STUDENT\')',
+                '''SELECT EXISTS(SELECT 1 FROM "User" WHERE id = $1 AND "parentId" = $2
+                      AND role = 'STUDENT' AND ($3::boolean OR "coppaVerified" IS TRUE))''',
                 student_id,
                 user_id,
+                allow_pending_guardian,
             )
             if owns_student:
                 return user_id

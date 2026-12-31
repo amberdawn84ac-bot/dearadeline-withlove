@@ -97,18 +97,21 @@ async def bootstrap_parent_account(
         raise HTTPException(status_code=400, detail="A verified parent email is required.")
     conn = await get_db_conn()
     try:
-        existing = await conn.fetchrow('SELECT role FROM "User" WHERE id = $1', user_id)
-        if existing and str(existing["role"]).upper() != "PARENT":
-            raise HTTPException(status_code=409, detail="This login already belongs to a learner account.")
-        await conn.execute(
+        # Creation can race legacy learner onboarding. The role check must
+        # be part of the conflicting-row write, not a stale preflight read.
+        account = await conn.fetchrow(
             '''
             INSERT INTO "User" (id, name, email, role, "onboardingComplete", "coppaVerified", "createdAt", "updatedAt")
             VALUES ($1, $2, $3, 'PARENT', TRUE, TRUE, NOW(), NOW())
             ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, email = EXCLUDED.email,
-                role = 'PARENT', "updatedAt" = NOW()
+                "updatedAt" = NOW()
+            WHERE "User".role = 'PARENT'
+            RETURNING id
             ''',
             user_id, body.name.strip(), email.lower(),
         )
+        if not account:
+            raise HTTPException(status_code=409, detail="This login already belongs to a learner account.")
     finally:
         await conn.close()
     return SessionResponse(ok=True, user_id=user_id)
@@ -180,3 +183,4 @@ async def dashboard_identity(
     if not account or account["role"] not in {"PARENT", "STUDENT"}:
         raise HTTPException(status_code=403, detail="A parent or learner account is required.")
     return {"user_id": user_id, "role": account["role"], "name": account["name"]}
+

@@ -120,3 +120,25 @@ describe('parental consent approval', () => {
   });
 });
 
+
+it('preserves legacy cooldown without sending another email or exposing upstream details', async () => {
+  vi.stubEnv('RESEND_API_KEY', 'unit-test-placeholder');
+  vi.stubEnv('COPPA_BRAIN_RELAY_SECRET', 'test-consent-relay-not-production-0001');
+  const fetcher = vi.fn().mockResolvedValue(Response.json({
+    detail: 'private backend data',
+  }, { status: 429 }));
+  vi.stubGlobal('fetch', fetcher);
+  try {
+    const response = await POST(request({ studentId: 'synthetic' }, 'Bearer synthetic'));
+    expect(response.status).toBe(429);
+    expect(response.headers.get('retry-after')).toBe('900');
+    expect(response.headers.get('cache-control')).toContain('no-store');
+    expect(await response.json()).toEqual({ error: 'Please wait 15 minutes before requesting another approval link. A previous link may still be valid.' });
+    expect(sendCoppaVerificationEmail).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    vi.clearAllMocks();
+  }
+});
+

@@ -172,7 +172,13 @@ export default function OnboardingPage() {
             parentEmail: data.parentEmail,
           }),
         });
-        if (!verification.ok) throw new Error('Your profile was saved, but the parental verification email could not be sent.');
+        if (verification.status === 429) {
+          // An existing review request remains valid; the pending page supports
+          // recovery for this authenticated legacy account after the cooldown.
+          window.location.href = '/coppa-pending';
+          return;
+        }
+        if (!verification.ok) throw new Error('Your profile was saved, but the parental verification email could not be sent. Please wait 15 minutes before retrying.');
         window.location.href = '/coppa-pending';
         return;
       }
@@ -261,3 +267,4 @@ export default function OnboardingPage() {
     </div>
   );
 }
+

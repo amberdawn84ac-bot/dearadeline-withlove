@@ -102,7 +102,7 @@ async def test_student_chosen_water_journey_survives_sessions_without_implied_cr
         conn = await config.get_db_conn()
         try:
             for uid in (learner, outsider):
-                await conn.execute('INSERT INTO "User"(id,name,email,role) VALUES ($1,$1,$2,$3)',
+                await conn.execute('INSERT INTO "User"(id,name,email,role,"coppaVerified") VALUES ($1,$1,$2,$3,TRUE)',
                                    uid, uid+"@example.org", "STUDENT")
             await conn.execute('INSERT INTO "CurriculumConcept"(id,title,description,track,difficulty) '
                                "VALUES ($1,'Water infiltration field kit','Compare infiltration rates','CREATION_SCIENCE','EMERGING')", skill)
@@ -183,4 +183,5 @@ async def test_student_chosen_water_journey_survives_sessions_without_implied_cr
     finally:
         await config.close_db_pool()
         await redis.aclose()
+
 
