@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       track:
-        description: 'One track to calibrate (one plan and two sample scenes)'
+        description: 'One track to calibrate (default: one plan and two sample scenes)'
         required: true
         type: choice
         options:
@@ -17,6 +17,14 @@ on:
           - TRUTH_HISTORY
           - ENGLISH_LITERATURE
           - CREATIVE_ECONOMY
+      scenario:
+        description: 'Default track smoke or optional Cherokee source-comparison case (requires TRUTH_HISTORY)'
+        required: true
+        default: track_smoke
+        type: choice
+        options:
+          - track_smoke
+          - cherokee_source_comparison
       provider:
         description: 'Explicitly configured provider; never uses production database credentials'
         required: true
@@ -37,6 +45,7 @@ jobs:
       ADELINE_ENV: test
       RUN_LIVE_TRACK_AUTHORING: "1"
       TRACK: ${{ inputs.track }}
+      SCENARIO: ${{ inputs.scenario }}
       PROVIDER: ${{ inputs.provider }}
       POSTGRES_DSN: postgresql://localhost:5432/adeline_test
       OPENAI_API_KEY: ${{ inputs.provider == 'openai' && secrets.OPENAI_API_KEY || '' }}
@@ -48,6 +57,10 @@ jobs:
           python-version: "3.12"
       - name: Verify selected test credential exists (do not print it)
         run: |
+          if [ "$SCENARIO" = cherokee_source_comparison ] && [ "$TRACK" != TRUTH_HISTORY ]; then
+            echo 'The Cherokee comparison scenario requires TRUTH_HISTORY.'
+            exit 1
+          fi
           if [ "$PROVIDER" = openai ]; then
             test -n "$OPENAI_API_KEY" || { echo 'Configure the OPENAI_API_KEY repository secret for this isolated paid test.'; exit 1; }
           else
@@ -56,7 +69,11 @@ jobs:
       - name: Install dependencies
         working-directory: adeline-brain
         run: pip install -r requirements.lock
-      - name: Generate and structurally validate one synthetic track sample
+      - name: Generate and structurally validate one selected sample
         working-directory: adeline-brain
         run: |
-          python -m pytest tests/test_live_track_authoring.py -k "$TRACK" -s -q
+          if [ "$SCENARIO" = cherokee_source_comparison ]; then
+            python -m pytest tests/test_live_track_authoring.py::test_live_cherokee_source_comparison -s -q
+          else
+            python -m pytest "tests/test_live_track_authoring.py::test_live_track_plans_and_teaches[$TRACK]" -s -q
+          fi

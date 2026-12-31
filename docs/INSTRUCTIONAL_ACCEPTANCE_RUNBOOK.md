@@ -41,9 +41,42 @@ Use the GitHub Actions manual workflow **Live instructional acceptance (paid,
 synthetic)**. Select one track and one configured provider. If the credential
 is absent, the workflow fails before calling the provider. Do not copy
 production database or student credentials to GitHub. A separately budgeted
-provider credential is preferable. The workflow generates one blueprint, one
-explanation and one independently bound application scene for a synthetic
-objective at a declared grade. It has a timeout and does not use a live DB.
+provider credential is preferable. The default `track_smoke` scenario generates one blueprint, one explanation
+and one independently bound application scene for a synthetic objective at a
+declared grade. It has a timeout and does not use a live DB. The existing ten
+track selections remain unchanged.
+
+### Separate Cherokee source-comparison acceptance (additional paid case)
+
+The optional `cherokee_source_comparison` scenario requires `TRUTH_HISTORY`.
+It generates one blueprint and three sample scenes (explanation, practice,
+independent application/check), with a synthetic request about land ownership.
+It supplies the reviewed Cherokee laws, Treaty of Holston and Andrew Jackson's
+message catalog records through the same runtime source projection as a
+classroom. It checks the practice scene attaches actual supplied inspection
+IDs of both participant perspectives. A metadata citation alone does not
+qualify, nor does an unsupplied catalog ID.
+
+The source packet is a frozen copy of the reviewed migration's metadata, links
+and evidence boundaries, **not** copied passages or fetched originals. The
+test does not establish that the provider, teacher or learner read the
+originals. Independently open those records and inspect the scene's factual
+claims, quotations, task, moral discernment and source limits; use the
+artifact rubric below. Keep this separate from the ten-track smoke result.
+The output records the exact supplied metadata, generated plan/scenes and
+inspected source IDs. A structural failure remains a failure.
+
+Before spending on this case, run the offline source regressions (no provider
+key, live DB or student records needed):
+
+```sh
+cd adeline-brain
+python -m pytest tests/test_instructional_source_acceptance.py -q
+```
+
+These exercise fixture fidelity, provider source-ID schema, metadata boundaries
+and negative controls for missing, one-sided, invented and unverified
+references; they do not certify original-source contents.
 
 Run mathematics first. Inspect the actual authored scenes and compare their
 explanation and task to known mathematical reasoning, then run the remaining

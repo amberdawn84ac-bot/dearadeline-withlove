@@ -74,3 +74,75 @@ async def test_live_track_plans_and_teaches(track, topic, objective, grade):
     print("LIVE_TRACK_AUTHORING", track, json.dumps({
         "plan": bp.model_dump(), "sample_scenes": previous,
     }, ensure_ascii=False), flush=True)
+
+
+@pytest.mark.asyncio
+async def test_live_cherokee_source_comparison():
+    """Optional source-grounded smoke: plan, explanation, practice and independent check.
+
+    The supplied materials contain actual reviewed catalog links and metadata,
+    not the original texts. The provider must ask learners to inspect them and
+    must not claim to have read them. Human original-source review remains open.
+    """
+    from app.curriculum.truth_policy import TRUTH_POLICY_REVISION
+    from tests.instructional_source_fixture import (
+        cherokee_source_context, require_participant_inspection,
+    )
+
+    track = "TRUTH_HISTORY"
+    grade = "8"
+    topic = "Compare cultural perspectives of American Indians and settlers regarding land ownership"
+    objective = (
+        "Compare the Cherokee Nation's land and property laws with actual treaty commitments "
+        "and another participant's stated rationale; distinguish what records establish, "
+        "what needs corroboration, and what is interpretation."
+    )
+    request = api.ClassroomRequest(
+        topic=topic, track=Track(track), level=grade,
+        targets=["synthetic-source-comparison"],
+        learning_need=objective + " Use the supplied original-record links and have learners inspect the records. "
+        "The supplied text is catalog metadata, not historical quotations.",
+    )
+    targets = [{"id": "synthetic-source-comparison", "title": topic, "description": objective}]
+    sources = cherokee_source_context()
+    context = {
+        **request.model_dump(mode="json"),
+        "learner_context": from_legacy_level(grade).authoring_context(),
+        "supplied_resources": sources,
+        "curriculum_targets": targets,
+        "instructional_context": unmapped_context(track),
+        "skill_binding_contract": TARGET_BINDING_REVISION,
+        "runtime_capabilities": authoring_capabilities(),
+        "authoring_revision": CLASSROOM_AUTHORING_REVISION,
+        "rubric_contract": RUBRIC_CONTRACT_REVISION,
+        "visual_contract": VISUAL_CONTRACT_REVISION,
+        "truth_policy_revision": TRUTH_POLICY_REVISION,
+    }
+    bp = await api.generate_json(PLAN_POLICY, Blueprint, context)
+    explanation = next(b for b in bp.scenes if b.purpose == "explain")
+    practice = next(b for b in bp.scenes if b.purpose == "practice")
+    check = next(b for b in bp.scenes if b.purpose in {"independent_check", "apply"}
+                 and "synthetic-source-comparison" in b.review_targets
+                 and bp.scenes.index(b) > bp.scenes.index(practice))
+    previous = []
+    practice_scene = None
+    for brief in (explanation, practice, check):
+        scene_context = {
+            **context, "blueprint": bp.model_dump(), "requested_scene": brief.model_dump(),
+            "request": request.model_dump(mode="json"), "previous_scenes": previous,
+        }
+        rendered = await api.generate_json(SCENE_POLICY, Scene, scene_context)
+        assert rendered.id == brief.id and rendered.type == brief.type
+        previous.append(rendered.model_dump())
+        if brief.id == practice.id:
+            practice_scene = rendered
+    # Log the actual generated synthetic artifacts even if the comparison
+    # assertion fails; a teacher can diagnose the failed practice scene.
+    print("LIVE_CHEROKEE_SOURCE_COMPARISON", json.dumps({
+        "track": track, "grade": grade, "truth_policy_revision": TRUTH_POLICY_REVISION,
+        "source_access": "Reviewed link metadata only; original documents were not fetched by this test.",
+        "supplied_resources": sources, "plan": bp.model_dump(), "sample_scenes": previous,
+    }, ensure_ascii=False), flush=True)
+    assert practice_scene is not None
+    inspected = require_participant_inspection(practice_scene, sources)
+    print("LIVE_CHEROKEE_SOURCE_INSPECTION_IDS", json.dumps(inspected), flush=True)
