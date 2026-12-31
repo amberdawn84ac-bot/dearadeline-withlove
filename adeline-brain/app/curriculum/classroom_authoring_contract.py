@@ -7,7 +7,7 @@ from app.curriculum.classroom import (
 )
 from app.curriculum.classroom_quality import (
     validate_teaching_plan, validate_teaching_scene, portfolio_requested,
-    validate_review_target_bindings,
+    validate_review_target_bindings, independent_evidence_scene,
 )
 from app.curriculum.classroom_review import (
     QualityReview, checked_review_ids, resolve_quality_review, scene_evidence_catalog,
@@ -367,6 +367,9 @@ def authoring_contract(schema, context):
             },
         }
         brief = context.get("requested_scene", {})
+        if (context.get("authoring_revision") == CLASSROOM_AUTHORING_REVISION
+                and independent_evidence_scene(brief)):
+            properties["worked_example"] = {"type": "null"}
         if brief.get("id"):
             properties["id"] = {"type": "string", "enum": [brief["id"]]}
         if brief.get("type"):
@@ -539,5 +542,3 @@ def authoring_response_format(provider, schema, context):
             "schema": authoring_contract(schema, context),
         },
     }
-
-

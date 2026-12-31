@@ -14,7 +14,7 @@ from app.schemas.api_models import Track
 CLASSROOM_VERSION = "openmaic-classroom-v1"
 CLASSROOM_AUTHORING_REVISION = "rich-lessons-v2"
 RUBRIC_CONTRACT_REVISION = "autonomous-rubrics-v1"
-VISUAL_CONTRACT_REVISION = "visual-first-v2"
+VISUAL_CONTRACT_REVISION = "visual-first-v3"
 TARGET_BINDING_REVISION = "scene-target-bindings-v1"
 
 TeachingRepresentation = Literal[
@@ -745,10 +745,17 @@ all task inputs the learner needs now (actual numerical values, a concrete case,
 observable material/setup or exact supplied source records accessible here), not
 a promise of a later set. Visuals may label the supplied data, but must not
 pre-match or encode the intended conclusion, or solve the same task; no answer
-in visual text, alt/captions/rows, narration, hints or worked_example.
+in visual text, alt/captions/rows, narration or hints. Set worked_example
+to null on independent attempts, independent checks and evidence-producing
+application; worked examples belong in explanation or coached practice.
+The learner must determine the conclusion; do not presume that all given
+cases meet it. Use a different unsolved case from any demonstrated case.
+Family roles for these independent tasks must protect independent work:
+only facilitate access, materials, safe setup, or waiting until submission;
+do not formulate reasoning, supply or check answers, or collaborate before
+the learner submits. Give age-appropriate access support without coaching.
 Use a fresh example with its own data and independent response. Fraction amounts
 modeled side by side must make equal-sized wholes and equal subdivisions
 explicit (unless intentionally investigating different whole sizes); distinguish
 equivalent numbers from equal physical amounts.
 """
-

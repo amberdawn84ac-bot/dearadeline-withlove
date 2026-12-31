@@ -87,9 +87,22 @@ def validate_teaching_plan(blueprint: Blueprint, capabilities: dict, *, require_
         raise ValueError("\n".join(errors))
 
 
+def independent_evidence_scene(brief: dict) -> bool:
+    """Fresh independent work must not carry a learner-visible worked solution."""
+    purpose = brief.get("purpose")
+    return purpose in {"independent_attempt", "independent_check"} or (
+        purpose == "apply" and bool(brief.get("review_targets") or brief.get("portfolio_title"))
+    )
+
+
 def validate_teaching_scene(
     scene: Scene, brief: dict, previous: list[dict], sources: list[dict]
 ) -> None:
+    if independent_evidence_scene(brief) and scene.worked_example is not None:
+        raise ValueError(
+            "Independent evidence cannot include a worked_example. Set it to null. "
+            "Give concrete fresh unsolved inputs, with support limited to access and materials."
+        )
     roles = {normalized(value) for value in scene.family_roles.values()}
     if len(roles) != 3 or "" in roles:
         raise ValueError(

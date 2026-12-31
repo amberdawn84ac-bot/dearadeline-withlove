@@ -96,6 +96,7 @@ def test_new_fraction_scene_rejects_hidden_comparison_data_but_saved_schema_is_r
     scene = lesson.scenes[1].model_dump()
     brief = lesson.blueprint.scenes[1].model_dump()
     brief["purpose"] = "independent_check"
+    scene["worked_example"] = None  # isolate the hidden-fields regression
     scene["actions"] = [{"role_id": "adeline", "text": "Compare the shown values."}]
     scene["visual"] = {
         "reading": "Compare the given representations and explain your reasoning.",
@@ -149,9 +150,9 @@ def test_new_table_scene_rejects_data_in_fields_the_renderer_does_not_show():
 @pytest.mark.asyncio
 async def test_visual_cache_revision_isolated_but_saved_attempt_locks_survive():
     request = api.ClassroomRequest(topic="Synthetic fractions", track=Track.APPLIED_MATHEMATICS, level="6")
-    assert VISUAL_CONTRACT_REVISION == "visual-first-v2"
+    assert VISUAL_CONTRACT_REVISION == "visual-first-v3"
     assert CLASSROOM_AUTHORING_REVISION == "rich-lessons-v2"
-    with patch.object(api, "VISUAL_CONTRACT_REVISION", "visual-first-v1"):
+    with patch.object(api, "VISUAL_CONTRACT_REVISION", "visual-first-v2"):
         legacy_slug = api.classroom_slug(request, "student")
     assert legacy_slug != api.classroom_slug(request, "student")
     lesson = fraction_classroom()
@@ -361,3 +362,33 @@ def test_source_evidence_excerpt_must_come_from_actual_supplied_metadata():
         validate_teaching_scene(Scene(**scene),brief,[],supplied)
     scene["source_uses"][0].update(evidence_purpose="inspect_source", metadata_excerpt=None)
     validate_teaching_scene(Scene(**scene),brief,[],supplied)
+
+
+
+@pytest.mark.parametrize("purpose,targets,title", [
+    ("independent_attempt", [], None),
+    ("independent_check", ["synthetic"], None),
+    ("apply", ["synthetic"], None),
+    ("apply", [], "Independent comparison"),
+])
+def test_new_independent_evidence_rejects_learner_visible_worked_example(purpose, targets, title):
+    lesson = fraction_classroom()
+    scene = lesson.scenes[1].model_dump()
+    brief = {**lesson.blueprint.scenes[1].model_dump(), "purpose": purpose,
+             "review_targets": targets, "portfolio_title": title}
+    scene["worked_example"] = "1/2 and 2/4 are equivalent; 3/6 and 1/2 are also equivalent."
+    # Legacy scene schema remains readable; new authoring cannot accept this.
+    loaded = Scene(**scene)
+    assert loaded.worked_example
+    with pytest.raises(ValueError, match="Independent evidence cannot include"):
+        validate_teaching_scene(loaded, brief, [], [])
+    for provider in ("openai", "gemini"):
+        context = {
+            "authoring_revision": CLASSROOM_AUTHORING_REVISION,
+            "requested_scene": brief,
+            "blueprint": lesson.blueprint.model_dump(),
+            "runtime_capabilities": authoring_capabilities(),
+            "supplied_resources": [],
+        }
+        contract = api.authoring_response_format(provider, Scene, context)["json_schema"]["schema"]
+        assert contract["properties"]["worked_example"] == {"type": "null"}

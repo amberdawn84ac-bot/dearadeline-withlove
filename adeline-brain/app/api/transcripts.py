@@ -2,14 +2,16 @@
 Transcripts API — /transcripts/*
 
 GET /transcripts/generate/{student_id}
-    Aggregates standards mastery and journal data from Postgres
-    and streams back a formal Classical Education PDF transcript.
+    Exports historical journal activity, recorded standards, and references.
+    This is an activity report, not a credit transcript.
 
-Clock-hour calculation: each verified block = 30 minutes (0.5 hr).
+GET /transcripts/{student_id}/official/download
+    Exports the learner's sealed parent-approved course awards.
 """
 import io
 import logging
 from datetime import date
+from xml.sax.saxutils import escape, quoteattr
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
@@ -17,12 +19,11 @@ from fastapi.responses import StreamingResponse
 from app.api.middleware import verify_student_access
 from app.connections.curriculum_graph import curriculum_graph
 from app.connections.journal_store import journal_store
+from app.config import get_db_conn
+from app.services.transcript_pdf import build_official_transcript_pdf
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/transcripts", tags=["transcripts"])
-
-# Minutes per verified block — adjust freely
-MINUTES_PER_BLOCK = 30
 
 TRACK_LABELS: dict[str, str] = {
     "CREATION_SCIENCE":     "Track 1 — God's Creation & Science",
@@ -45,7 +46,7 @@ def _build_pdf(
     evidence_sources: list[dict],
 ) -> bytes:
     """
-    Generate a formal Classical-Education-style PDF transcript.
+    Generate a historical activity PDF; no academic credit is inferred.
     Returns the PDF as bytes.
     """
     from reportlab.lib.pagesizes import LETTER
@@ -113,32 +114,32 @@ def _build_pdf(
 
     # ── Cover header ──────────────────────────────────────────────────────────
     story.append(Paragraph("DEAR ADELINE", title_style))
-    story.append(Paragraph("Classical Education Transcript", sub_style))
+    story.append(Paragraph("Classical Education Activity Record", sub_style))
     story.append(Paragraph("Truth-First · K-12 · Oklahoma", sub_style))
     story.append(Spacer(1, 0.15 * inch))
     story.append(HRFlowable(width="100%", thickness=1, color=PARA))
     story.append(Spacer(1, 0.1 * inch))
 
-    story.append(Paragraph(f"Student ID:  {student_id}", body_style))
+    story.append(Paragraph(f"Student ID:  {escape(student_id)}", body_style))
     story.append(Paragraph(f"Generated:   {date.today().strftime('%B %d, %Y')}", body_style))
     story.append(Spacer(1, 0.2 * inch))
 
     # ── 10-Track summary table ────────────────────────────────────────────────
-    story.append(Paragraph("10-TRACK CREDIT SUMMARY", section_style))
+    story.append(Paragraph("10-TRACK ACTIVITY SUMMARY", section_style))
+    story.append(Paragraph(
+        "Sealed journal activity records do not establish independent mastery, credit hours, or course awards. "
+        "Use the approved-course transcript for recorded academic credit.",
+        body_style,
+    ))
 
     total_lessons = sum(track_progress.values())
-    _total_blocks = 0
 
     rows_data: list[list] = []
     rows_data.append([
         Paragraph("<b>Track</b>", body_style),
-        Paragraph("<b>Lessons Sealed</b>", body_style),
-        Paragraph("<b>Verified Blocks</b>", body_style),
-        Paragraph("<b>Clock Hours</b>", body_style),
+        Paragraph("<b>Journal Lessons Sealed</b>", body_style),
     ])
 
-    # We need completed_blocks per track — pull from journal
-    # (passed in track_progress map only has lesson count; blocks need separate agg)
     grey_style = ParagraphStyle(
         "Grey", fontName="Times-Italic", fontSize=8,
         textColor=colors.HexColor("#999999"), leading=10,
@@ -146,30 +147,24 @@ def _build_pdf(
 
     for track_id, lesson_count in sorted(track_progress.items()):
         label = TRACK_LABELS.get(track_id, track_id)
-        est_hours = (lesson_count * MINUTES_PER_BLOCK) / 60
         # Build track cell: bold name + greyed OAS primary code below
         oas_codes = oas_by_track.get(track_id, [])
-        track_cell = [Paragraph(f"<b>{label}</b>", small_style)]
+        track_cell = [Paragraph(f"<b>{escape(label)}</b>", small_style)]
         if oas_codes:
             primary = oas_codes[0]
-            track_cell.append(Paragraph(primary, grey_style))
+            track_cell.append(Paragraph(escape(str(primary)), grey_style))
         rows_data.append([
             track_cell,
             Paragraph(str(lesson_count), small_style),
-            Paragraph("—", small_style),
-            Paragraph(f"{est_hours:.1f} hr", small_style),
         ])
 
     # Grand total row
-    total_hrs = (total_lessons * MINUTES_PER_BLOCK) / 60
     rows_data.append([
         Paragraph("<b>TOTAL</b>", body_style),
         Paragraph(f"<b>{total_lessons}</b>", body_style),
-        Paragraph("", body_style),
-        Paragraph(f"<b>{total_hrs:.1f} hr</b>", body_style),
     ])
 
-    col_widths = [3.2 * inch, 1.1 * inch, 1.1 * inch, 1.0 * inch]
+    col_widths = [4.3 * inch, 1.5 * inch]
     summary_table = Table(rows_data, colWidths=col_widths)
     summary_table.setStyle(TableStyle([
         ("FONTNAME",    (0, 0), (-1, 0),  "Times-Bold"),
@@ -187,7 +182,7 @@ def _build_pdf(
 
     # ── OAS Standards mastered ────────────────────────────────────────────────
     if mastered_standards:
-        story.append(Paragraph("OKLAHOMA ACADEMIC STANDARDS — MASTERED", section_style))
+        story.append(Paragraph("OKLAHOMA ACADEMIC STANDARDS — RECORDED MASTERY", section_style))
 
         # Group by track
         by_track: dict[str, list[dict]] = {}
@@ -197,13 +192,13 @@ def _build_pdf(
 
         for track_id, stds in sorted(by_track.items()):
             label = TRACK_LABELS.get(track_id, track_id)
-            story.append(Paragraph(label, body_style))
+            story.append(Paragraph(escape(str(label)), body_style))
             for std in stds:
                 std_id = std.get("standard_id", std.get("std_id", ""))
                 grade  = std.get("grade", "")
                 text   = std.get("text", "")
                 story.append(Paragraph(
-                    f"&nbsp;&nbsp;&nbsp;{std_id} (Gr {grade}) — {text}",
+                    f"&nbsp;&nbsp;&nbsp;{escape(str(std_id))} (Gr {escape(str(grade))}) — {escape(str(text))}",
                     italic_style,
                 ))
             story.append(Spacer(1, 0.08 * inch))
@@ -213,26 +208,25 @@ def _build_pdf(
     story.append(HRFlowable(width="100%", thickness=0.5, color=ACCENT))
     story.append(Spacer(1, 0.08 * inch))
     story.append(Paragraph(
-        "REGISTRAR\u2019S SEAL",
+        "RECORD SCOPE",
         ParagraphStyle(
             "Seal", fontName="Times-Bold", fontSize=10, textColor=ACCENT,
             spaceAfter=3,
         ),
     ))
     story.append(Paragraph(
-        "This transcript is verified via the Adeline Witness Protocol (cosine similarity ≥ 0.82). "
-        "All credits represent primary-source mastery.",
+        "This report preserves recorded activity, mastery records and references. "
+        "It does not certify the source contents, academic credit, or external graduation eligibility.",
         italic_style,
     ))
 
     # ── Evidence Appendix ─────────────────────────────────────────────────────
     if evidence_sources:
         story.append(PageBreak())
-        story.append(Paragraph("EVIDENCE APPENDIX — PRIMARY SOURCES", section_style))
+        story.append(Paragraph("REFERENCES RECORDED IN THE JOURNAL", section_style))
         story.append(Paragraph(
-            "The following primary sources were verified through the Witness Protocol "
-            "(cosine similarity ≥ 0.82 against the archived corpus). These documents "
-            "constitute the evidentiary basis of this transcript.",
+            "These references are preserved from the journal. Their source type, contents, "
+            "independent inspection and relevance are not certified by this export.",
             body_style,
         ))
         story.append(Spacer(1, 0.1 * inch))
@@ -246,30 +240,26 @@ def _build_pdf(
             url     = src.get("url", "")
             track   = TRACK_LABELS.get(src.get("track", ""), src.get("track", ""))
 
-            story.append(Paragraph(f"{i}. {title}", body_style))
+            story.append(Paragraph(f"{i}. {escape(str(title))}", body_style))
             if author or year:
                 cite = "    " + (f"{author}" if author else "")
                 if year:
                     cite += f", {year}"
-                story.append(Paragraph(cite, italic_style))
+                story.append(Paragraph(escape(cite), italic_style))
             if track:
-                story.append(Paragraph(f"    Track: {track}", small_style))
+                story.append(Paragraph(f"    Track: {escape(str(track))}", small_style))
             if url:
-                story.append(Paragraph(
-                    f'    <link href="{url}" color="blue">{url}</link>',
-                    small_style,
-                ))
-            # Truth score (static — all sources passed the 0.85 gate)
-            story.append(Paragraph(
-                "    Truth Score: \u2265\u20090.82 \u2014 Witness Protocol verified",
-                italic_style,
-            ))
-            # OAS standard tags for this source's track
+                url = str(url)
+                display = escape(url)
+                if url.startswith(("http://", "https://")):
+                    display = f'<link href={quoteattr(url)} color="blue">{display}</link>'
+                story.append(Paragraph(f"    {display}", small_style))
+            # OAS codes recorded for the track, not source-specific entailment.
             src_track = src.get("track", "")
             src_oas = oas_by_track.get(src_track, [])
             if src_oas:
                 story.append(Paragraph(
-                    "    OAS Standards: " + ",\u2009".join(src_oas),
+                    "    Recorded track OAS codes: " + ",\u2009".join(escape(str(code)) for code in src_oas),
                     small_style,
                 ))
             story.append(Spacer(1, 0.06 * inch))
@@ -279,9 +269,8 @@ def _build_pdf(
     story.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#E3C07A")))
     story.append(Spacer(1, 0.08 * inch))
     story.append(Paragraph(
-        "This transcript was generated by Dear Adeline 2.0 — a Truth-First K-12 AI Mentor. "
-        "All content has been verified through the Witness Protocol (Deuteronomy 19:15). "
-        "A matter must be established by the testimony of two or three witnesses.",
+        "Generated by Dear Adeline. Examine evidence and its limitations carefully "
+        "(Deuteronomy 19:15). No credit was created by generating this report.",
         italic_style,
     ))
 
@@ -296,7 +285,7 @@ async def generate_transcript(
     _user_id: str = Depends(verify_student_access),
 ):
     """
-    Generate a formal PDF transcript for a student.
+    Generate a historical journal activity report for a student.
 
     - Reads track progress from Postgres student_journal
     - Reads mastered OAS standards from Postgres
@@ -315,7 +304,7 @@ async def generate_transcript(
         )
     except Exception as e:
         logger.exception("[/transcripts/generate] Data fetch failed")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Activity report unavailable.") from e
 
     if not track_progress:
         raise HTTPException(
@@ -338,7 +327,7 @@ async def generate_transcript(
         )
     except Exception as e:
         logger.exception("[/transcripts/generate] PDF build failed")
-        raise HTTPException(status_code=500, detail=f"PDF generation failed: {e}")
+        raise HTTPException(status_code=500, detail="Activity report export failed.") from e
 
     logger.info(
         f"[/transcripts/generate] PDF ready — "
@@ -350,7 +339,63 @@ async def generate_transcript(
     return StreamingResponse(
         io.BytesIO(pdf_bytes),
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={"Content-Disposition": f'attachment; filename="{filename}"',
+                 "Cache-Control": "private, no-store"},
+    )
+
+
+@router.get("/{student_id}/official/download")
+async def download_official_transcript(
+    student_id: str,
+    _user_id: str = Depends(verify_student_access),
+):
+    """Export only sealed course awards owned by the authorized learner.
+
+    The same three learner-owned records are required as the registrar's
+    recorded-course projection. Legacy activity/transcript history remains
+    available through its original read endpoints; neither export writes credit.
+    """
+    try:
+        conn = await get_db_conn()
+        try:
+            student = await conn.fetchrow(
+                'SELECT id,name,"gradeLevel" FROM "User" WHERE id=$1 AND role=\'STUDENT\'',
+                student_id,
+            )
+            if student is None:
+                raise HTTPException(status_code=404, detail="Student not found.")
+            courses = await conn.fetch(
+                """
+                SELECT t."courseTitle",t."completedAt",t."creditHours",t."gradeLetter"::text AS "gradeLetter"
+                FROM "CourseAward" a
+                JOIN "CourseScope" s ON s.id=a."scopeId" AND s."studentId"=a."studentId"
+                JOIN "TranscriptEntry" t ON t.id=a."transcriptId" AND t."studentId"=a."studentId"
+                WHERE a."studentId"=$1 AND t."sealedAt" IS NOT NULL
+                ORDER BY a."approvedAt",a."scopeId"
+                """,
+                student_id,
+            )
+        finally:
+            await conn.close()
+
+        pdf_bytes = build_official_transcript_pdf(
+            student=dict(student),
+            transcript_entries=[{**dict(course), "isApproved": True} for course in courses],
+            school_name="Dear Adeline",
+            school_address="",
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("[/transcripts/official] Export failed")
+        raise HTTPException(status_code=500, detail="Transcript export failed.") from exc
+
+    return StreamingResponse(
+        io.BytesIO(pdf_bytes), media_type="application/pdf",
+        headers={
+            "Content-Disposition": 'attachment; filename="adeline-official-transcript.pdf"',
+            "Cache-Control": "private, no-store",
+        },
     )
 
 
@@ -478,3 +523,4 @@ async def download_portfolio(
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+

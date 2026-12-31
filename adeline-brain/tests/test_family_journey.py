@@ -436,14 +436,22 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
             config.UPSTASH_REDIS_REST_URL, config.UPSTASH_REDIS_REST_TOKEN,
         )), "Use one provider and loopback Redis for the isolated live journey"
 
+    issued_sessions = {}
+
     def session(user_id):
+        if user_id in issued_sessions:
+            return issued_sessions[user_id]
         return token(user_id, ttl=1800 if live else 300)
 
     suffix = uuid4().hex
-    learner = f"classroom-{suffix}"
     parent = f"classroom-parent-{suffix}"
     admin = f"classroom-admin-{suffix}"
     outsider = f"classroom-outsider-{suffix}"
+    parent_email = f"{parent}@example.test"
+    issued_sessions[parent] = jwt.encode(
+        {"sub": parent, "email": parent_email, "aud": "authenticated", "exp": time.time() + 1800},
+        config.STUDENT_JWT_SECRET, algorithm="HS256",
+    )
     skill = f"SCI.JOURNEY.DEPTH.{suffix}"
     topic = f"Estuary layers {suffix}"
     focus = "Compare sampling depths"
@@ -583,11 +591,10 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
         assert await redis.ping()
         conn = await config.get_db_conn()
         try:
-            for user_id, role, owner in [(parent, "PARENT", None), (learner, "STUDENT", parent),
-                                         (admin, "ADMIN", None), (outsider, "STUDENT", None)]:
+            for user_id, role in [(admin, "ADMIN"), (outsider, "STUDENT")]:
                 await conn.execute(
                     'INSERT INTO "User"(id,name,email,role,"parentId","coppaVerified") VALUES ($1,$1,$2,$3,$4,TRUE)',
-                    user_id, f"{user_id}@example.test", role, owner,
+                    user_id, f"{user_id}@example.test", role, None,
                 )
             await conn.execute(
                 'INSERT INTO "OASStandard"(code,subject,grade,"gradeBand",strand,description,track) '
@@ -597,13 +604,73 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
         finally:
             await conn.close()
 
+        # Start with an empty synthetic household instead of pre-approved
+        # learner rows. A locally signed parent identity stands in for external
+        # Supabase authentication; the enrollment, notice audit, learner PIN
+        # sign-in and issued learner JWT are the real mounted Brain routes.
+        reviewer = {"Authorization": f"Bearer {session(parent)}"}
+        async with AsyncClient(
+            transport=ASGITransport(app=production_app, client=("198.51.100.73", 12345)),
+            base_url="http://test",
+        ) as enrollment:
+            bootstrap = checked(await enrollment.post("/brain/auth/parent/bootstrap", headers=reviewer,
+                                                       json={"name": "Synthetic guardian"}))
+            assert bootstrap["user_id"] == parent
+            identity = checked(await enrollment.get("/brain/auth/dashboard", headers=reviewer))
+            assert identity["role"] == "PARENT"
+            assert checked(await enrollment.get("/brain/api/parent/students", headers=reviewer)) == []
+            accounts = [
+                {"name": "Synthetic middle learner", "username": "mid_" + suffix[:14], "pin": "2841",
+                 "grade_level": "8", "privacy_consent": True, "privacy_notice_version": "2026-08-23"},
+                {"name": "Synthetic younger learner", "username": "jun_" + suffix[:14], "pin": "3952",
+                 "grade_level": "5", "privacy_consent": True, "privacy_notice_version": "2026-08-23"},
+            ]
+            denied = await enrollment.post("/brain/api/parent/students", headers=reviewer,
+                                           json={**accounts[0], "privacy_consent": False})
+            assert denied.status_code == 422
+            assert checked(await enrollment.get("/brain/api/parent/students", headers=reviewer)) == []
+            family_ids = []
+            for account in accounts:
+                created = checked(await enrollment.post("/brain/api/parent/students", headers=reviewer, json=account))
+                user_id = created["id"]
+                family_ids.append(user_id)
+                login = checked(await enrollment.post("/brain/auth/student/login", json={
+                    "username": account["username"], "pin": account["pin"],
+                }))
+                assert login["student_id"] == user_id and login["token"]
+                assert login["requires_parent_verification"] is False
+                assert login["user"]["parent_id"] == parent
+                assert login["user"]["grade_level"] == account["grade_level"]
+                issued_sessions[user_id] = login["token"]
+            learner, sibling = family_ids
+            members = checked(await enrollment.get("/brain/api/parent/students", headers=reviewer))
+            assert {member["id"]: member["grade_level"] for member in members} == {learner: "8", sibling: "5"}
+
+        conn = await config.get_db_conn()
+        try:
+            assert {tuple(row) for row in await conn.fetch(
+                '''SELECT "studentId","parentId","parentEmail",method,"privacyNoticeVersion"
+                   FROM "ChildPrivacyConsent" WHERE "studentId"=ANY($1::text[])''', family_ids,
+            )} == {
+                (child, parent, parent_email, "authenticated_parent_creation", "2026-08-23")
+                for child in family_ids
+            }
+        finally:
+            await conn.close()
+
         async with AsyncClient(
             transport=ASGITransport(app=production_app), base_url="http://test",
             headers={"Authorization": f"Bearer {session(learner)}"},
         ) as client:
             collection = f"/brain/classroom/{learner}"
             root = "/brain/unit-maps"
-            reviewer = {"Authorization": f"Bearer {session(parent)}"}
+            transcript_path = f"/brain/learning/transcript/{learner}"
+            sibling_auth = {"Authorization": f"Bearer {session(sibling)}"}
+            sibling_transcript = f"/brain/learning/transcript/{sibling}"
+            for headers in ({}, reviewer):
+                empty = checked(await client.get(transcript_path, headers=headers))
+                assert empty["entries"] == [] and empty["total_credits"] == 0
+            assert (await client.get(transcript_path, headers=sibling_auth)).status_code == 403
             map_item = f"new-{suffix}"
             guide = {
                 "opening": "Why could water from one place have different salinity?",
@@ -710,7 +777,8 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
             assert checked(await client.get(path, headers=reviewer))["id"] == opened["id"]
             assert checked(await client.get(path, headers=admin_auth))["id"] == opened["id"]
             assert (await client.get(path, headers=outsider_auth)).status_code == 403
-            for actor in (reviewer, admin_auth, outsider_auth):
+            assert (await client.get(path, headers=sibling_auth)).status_code == 403
+            for actor in (reviewer, admin_auth, outsider_auth, sibling_auth):
                 assert (await client.post(f"{path}/responses", headers=actor, json=submission)).status_code == 403
                 assert (await client.post(f"{path}/conversation", headers=actor, json={
                     "scene_id": first_scene_id, "message": "A question not written by the learner.",
@@ -727,6 +795,8 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
             assert (await client.post(f"{path}/responses", json=altered)).status_code == 409
             portfolio = checked(await client.get(f"/brain/journal/portfolio/{learner}"))
             assert [(item["reflection"], item["evidence_only"]) for item in portfolio["items"]] == [(text, True)]
+            assert checked(await client.get(transcript_path))["entries"] == []
+            assert (await client.get(f"/brain/journal/portfolio/{learner}", headers=sibling_auth)).status_code == 403
             review.assert_not_awaited()
 
             assessment = {"submission_key": suffix}
@@ -798,6 +868,7 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
             assert (await client.post(approval_path, headers=reviewer)).status_code == 409
             credits = checked(await client.get(credit_path))
             assert credits["approvedCourses"] == []
+            assert checked(await client.get(transcript_path))["total_credits"] == 0
 
             # Transfer is authored after the first reviewed demonstration; its
             # cache identity must use the newly demonstrated readiness state.
@@ -836,12 +907,38 @@ async def test_mounted_classroom_saves_portfolio_work_and_reviews_the_mapped_ski
             if live:
                 assert provider_calls.count("Review") == 2
                 print("LIVE_TRANSFER_REVIEWED")
+            # Even two reviewed independent demonstrations do not seal a
+            # course without authorized parent approval.
+            assert checked(await client.get(transcript_path))["entries"] == []
+            assert (await client.post(approval_path, headers=sibling_auth)).status_code == 403
+            assert (await client.post(approval_path, headers=outsider_auth)).status_code == 403
             assert (await client.post(approval_path)).status_code == 403
             assert checked(await client.post(approval_path, headers=reviewer))["isApproved"]
             assert checked(await client.post(approval_path, headers=reviewer))["isApproved"]
             courses = checked(await client.get(credit_path))["approvedCourses"]
             assert checked(await client.get("/brain/unit-maps/adaptive/progress"))["credits"] == 0.5
             assert [(course["proposalId"], course["creditUnits"]) for course in courses] == [(scope["id"], 0.5)]
+            transcript = checked(await client.get(transcript_path))
+            assert transcript == checked(await client.get(transcript_path, headers=reviewer))
+            assert transcript["student_id"] == learner
+            assert transcript["total_entries"] == 1 and transcript["total_credits"] == 0.5
+            record = transcript["entries"][0]
+            assert record["lessonId"] == f"course:{scope['id']}"
+            assert record["courseTitle"] == "Estuary field sampling"
+            assert record["track"] == "CREATION_SCIENCE" and record["creditHours"] == 0.5
+            assert record["oasStandards"] == [skill] and record["sealedAt"]
+            assert record["gradeLetter"] is None and record["percentScore"] is None
+            for actor in (sibling_auth, outsider_auth):
+                assert (await client.get(transcript_path, headers=actor)).status_code == 403
+                assert (await client.get(credit_path, headers=actor)).status_code == 403
+            unaffected = checked(await client.get(sibling_transcript, headers=sibling_auth))
+            assert unaffected["total_credits"] == 0 and unaffected["entries"] == []
+            assert unaffected == checked(await client.get(sibling_transcript, headers=reviewer))
+            dashboard = checked(await client.get("/brain/api/parent/dashboard", headers=reviewer))
+            assert dashboard["family_total_credits"] == 0.5
+            assert {row["student_id"]: row["total_credits"] for row in dashboard["students"]} == {
+                learner: 0.5, sibling: 0,
+            }
 
         conn = await config.get_db_conn()
         try:
@@ -2197,4 +2294,3 @@ async def test_cross_unit_review_queue_is_current_learner_owned_and_read_only():
             assert {r["title"] for r in checked(await client.get(path, headers=headers(learner)))} == {"developing", "secure"}
     finally:
         await config.close_db_pool()
-

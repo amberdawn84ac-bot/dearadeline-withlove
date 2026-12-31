@@ -1,9 +1,10 @@
 """
-Official Transcript PDF Generator — CEEB-compliant academic record.
+Recorded parent-approved course export; external equivalency is not certified.
 """
 import io
 from datetime import datetime
 from typing import Optional
+from xml.sax.saxutils import escape
 
 from reportlab.lib.pagesizes import LETTER
 from reportlab.lib.styles import ParagraphStyle
@@ -13,7 +14,7 @@ from reportlab.platypus import (
     SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, HRFlowable,
 )
 
-from app.services.gpa_calculator import calculate_gpa, GradeLetter, format_gpa, GRADE_POINTS
+from app.services.gpa_calculator import GradeLetter, format_gpa, GRADE_POINTS
 
 INK    = colors.HexColor("#2C2318")
 PARA   = colors.HexColor("#9A3F4A")
@@ -50,17 +51,19 @@ def build_official_transcript_pdf(
         textColor=INK, spaceAfter=2, leading=10)
 
     # Header
-    story.append(Paragraph(school_name, title_style))
-    story.append(Paragraph(school_address, sub_title_style))
+    story.append(Paragraph(escape(school_name), title_style))
+    if school_address:
+        story.append(Paragraph(escape(school_address), sub_title_style))
+    story.append(Paragraph("Parent-approved course transcript", sub_title_style))
     story.append(Spacer(1, 0.15*inch))
     story.append(HRFlowable(width="100%", thickness=2, color=PARA))
     story.append(Spacer(1, 0.15*inch))
 
     # Student info
     student_info = [
-        ["Student Name:", student.get("name", "")],
-        ["Student ID:", student.get("id", "")[:8]],
-        ["Grade Level:", student.get("gradeLevel", "")],
+        ["Student Name:", Paragraph(escape(str(student.get("name") or "")), body_style)],
+        ["Student ID:", Paragraph(escape(str(student.get("id") or "")), body_style)],
+        ["Grade Level:", Paragraph(escape(str(student.get("gradeLevel") or "")), body_style)],
         ["Generated:", generated_date.strftime("%B %d, %Y")],
     ]
     info_table = Table(student_info, colWidths=[1.5*inch, 3.5*inch])
@@ -73,8 +76,15 @@ def build_official_transcript_pdf(
     story.append(info_table)
     story.append(Spacer(1, 0.2*inch))
 
-    # Filter approved
-    approved = [e for e in transcript_entries if e.get("isApproved", True)]
+    story.append(Paragraph(
+        "This export includes only recorded, sealed parent-approved course awards. "
+        "Historical learning and other transcript entries remain in the learning record. "
+        "External equivalency, graduation eligibility and college admission are not evaluated.",
+        body_style,
+    ))
+
+    # Approval must be explicit. A missing flag does not approve a course.
+    approved = [e for e in transcript_entries if e.get("isApproved") is True]
     if not approved:
         story.append(Paragraph("No approved courses to display.", body_style))
         doc.build(story)
@@ -91,8 +101,11 @@ def build_official_transcript_pdf(
         Paragraph("<b>Points</b>", body_style),
     ]]
 
+    total_units = 0.0
+    graded_units = 0.0
+    quality_points = 0.0
     for entry in approved:
-        title = entry.get("courseTitle", "Untitled")
+        title = str(entry.get("courseTitle") or "Untitled")
         completed = entry.get("completedAt")
         if isinstance(completed, str):
             try:
@@ -101,22 +114,37 @@ def build_official_transcript_pdf(
                 completed = None
         year_str = completed.strftime("%Y") if completed else "—"
         credits = float(entry.get("creditHours", 0.0))
-        grade_letter = entry.get("gradeLetter", "")
-
+        grade_raw = entry.get("gradeLetter")
+        total_units += credits
         try:
-            grade_enum = GradeLetter[grade_letter] if isinstance(grade_letter, str) else grade_letter
-            pts = GRADE_POINTS.get(grade_enum, 0.0)
-        except (KeyError, AttributeError):
-            pts = 0.0
+            grade_enum = GradeLetter(
+                str(grade_raw.value if isinstance(grade_raw, GradeLetter) else grade_raw)
+                .replace("+", "_PLUS").replace("-", "_MINUS")
+            )
+        except ValueError:
+            grade_enum = None
 
-        qp_str = f"{credits * pts:.1f}" if pts > 0 else "—"
+        grade_label = (grade_enum.value.replace("_PLUS", "+").replace("_MINUS", "-")
+                       if grade_enum is not None else "Not recorded")
+        # PASS/FAIL/INCOMPLETE and absent grades do not enter the letter GPA.
+        # A genuinely recorded F is a letter grade with zero points, not a missing grade.
+        if grade_enum is not None and grade_enum not in (
+            GradeLetter.PASS, GradeLetter.FAIL, GradeLetter.INCOMPLETE,
+        ):
+            points = credits * GRADE_POINTS[grade_enum]
+            graded_units += credits
+            quality_points += points
+            qp_str = f"{points:.15g}"
+        else:
+            qp_str = "—"
+
         rows.append([
-            Paragraph(title, small_style), Paragraph(year_str, small_style),
-            Paragraph(f"{credits:.1f}", small_style), Paragraph(grade_letter, small_style),
-            Paragraph(qp_str, small_style),
+            Paragraph(escape(title), small_style), Paragraph(year_str, small_style),
+            Paragraph(f"{credits:.15g}", small_style),
+            Paragraph(grade_label, small_style), Paragraph(qp_str, small_style),
         ])
 
-    course_table = Table(rows, colWidths=[3.0*inch, 0.8*inch, 0.9*inch, 0.7*inch, 0.8*inch])
+    course_table = Table(rows, colWidths=[2.9*inch, 0.8*inch, 0.9*inch, 0.9*inch, 0.7*inch], repeatRows=1)
     course_table.setStyle(TableStyle([
         ("FONTNAME", (0,0), (-1,0), "Times-Bold"),
         ("BACKGROUND", (0,0), (-1,0), colors.HexColor("#F0D9B0")),
@@ -129,14 +157,15 @@ def build_official_transcript_pdf(
     story.append(course_table)
     story.append(Spacer(1, 0.15*inch))
 
-    # GPA
-    gpa = calculate_gpa(approved)
+    # Report exact recorded course units, not estimated clock hours.
+    # A missing grade never becomes an F or a fabricated 0.00 GPA.
     gpa_info = [
-        ["Total Credits Attempted:", f"{gpa.creditsAttempted:.1f}"],
-        ["Total Credits Earned:", f"{gpa.creditsEarned:.1f}"],
-        ["Cumulative GPA:", format_gpa(gpa.cumulativeGPA)],
+        ["Total approved course credits:", f"{total_units:.15g}"],
+        ["Credits with recorded letter grades:", f"{graded_units:.15g}"],
+        ["GPA (recorded letter grades only):",
+         format_gpa(quality_points / graded_units) if graded_units > 0 else "Not available"],
     ]
-    gpa_table = Table(gpa_info, colWidths=[2.5*inch, 1.5*inch])
+    gpa_table = Table(gpa_info, colWidths=[3.4*inch, 1.5*inch])
     gpa_table.setStyle(TableStyle([
         ("ALIGN", (0,0), (0,-1), "RIGHT"), ("ALIGN", (1,0), (1,-1), "CENTER"),
         ("FONTNAME", (0,0), (0,-1), "Times-Bold"),
@@ -170,11 +199,12 @@ def build_official_transcript_pdf(
     # Registrar seal
     story.append(HRFlowable(width="100%", thickness=0.5, color=ACCENT))
     story.append(Spacer(1, 0.08*inch))
-    story.append(Paragraph("REGISTRAR'S CERTIFICATION",
+    story.append(Paragraph("RECORD REVIEW",
         ParagraphStyle("Seal", fontName="Times-Bold", fontSize=10, textColor=ACCENT)))
     story.append(Paragraph(
-        "This is an official academic record. All courses reflect verified learning "
-        "through the Witness Protocol. This transcript may be submitted for college admissions.",
+        "Course approval is recorded in the learner's homeschool academic record. "
+        "Review the underlying course scopes and documented evidence before signing. "
+        "This export is not a certificate of external compliance or admission.",
         italic_style))
     story.append(Spacer(1, 0.4*inch))
 
@@ -190,3 +220,4 @@ def build_official_transcript_pdf(
     doc.build(story)
     buf.seek(0)
     return buf.read()
+
