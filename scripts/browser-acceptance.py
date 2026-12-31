@@ -179,6 +179,7 @@ def parent_week_acceptance(parent_page, learners, outsider, progress):
     expect(weekly.get_by_text("Parent answer key and assessment guidance", exact=True)).to_have_count(4)
     assert assert_ok(outsider.request.get(f"{BASE}/brain/unit-maps/{item}"), "unrelated family pack") is None
     progress.append("Parent rendered four open-and-go lessons with distinct grade lanes and private answer keys")
+    copies = {}
     for page, student_id, name, grade in learners:
         button = weekly.get_by_role("button", name=f"Assign to {name} · {grade}", exact=True)
         with parent_page.expect_response(lambda r: r.url.endswith("/assign-journey") and r.request.method == "POST") as sent:
@@ -187,6 +188,7 @@ def parent_week_acceptance(parent_page, learners, outsider, progress):
         assert assigned["created"]
         link = f"{BASE}/brain/unit-maps/{assigned['item']}"
         child = assert_ok(page.request.get(link), "assigned learner copy")
+        copies[student_id] = (link, child)
         assert child["request"]["level"] == grade and child["weekly"] is None
         assert child["journey"] and child["journey_started"] and len(child["parts"]) == 4
         for part in child["parts"]:
@@ -207,12 +209,42 @@ def parent_week_acceptance(parent_page, learners, outsider, progress):
             button.click(timeout=45_000)
         assert not assert_ok(repeated.value, "repeat assignment")["created"]
         assert assert_ok(page.request.get(link), "unchanged child copy") == child
+    # Grade equality must never be treated as evidence or shared learner state.
+    # Exercise a real private route edit and then repeat assignment. Being in
+    # the same household and grade does not permit a sibling to read a copy.
+    same_grade = next(
+        (left, right) for i, left in enumerate(learners) for right in learners[i + 1:]
+        if left[3] == right[3]
+    )
+    (left_page, left_id, left_name, grade), (right_page, right_id, _, _) = same_grade
+    left_link, left_before = copies[left_id]
+    right_link, right_before = copies[right_id]
+    assert left_link != right_link
+    assert [p["guide"]["lanes"] for p in left_before["parts"]] == [
+        p["guide"]["lanes"] for p in right_before["parts"]]
+    with left_page.expect_response(lambda r: r.url == left_link and r.request.method == "PUT") as changed:
+        left_page.get_by_role("button", name="Set aside (no credit)", exact=True).first.click()
+    assert_ok(changed.value, "same-grade sibling route edit")
+    left_after = assert_ok(left_page.request.get(left_link), "edited learner route")
+    assert left_after["parts"][0]["complete"] and not left_before["parts"][0]["complete"]
+    assert assert_ok(right_page.request.get(right_link), "other same-grade route") == right_before
+    assert assert_ok(right_page.request.get(left_link), "same-grade sibling private copy") is None
+    # Reassignment must preserve the edit, not reset the sibling's work.
+    with parent_page.expect_response(lambda r: r.url.endswith("/assign-journey") and r.request.method == "POST") as repeated:
+        weekly.get_by_role("button", name=f"Assign to {left_name} · {grade}", exact=True).click()
+    assert not assert_ok(repeated.value, "repeat assignment after edit")["created"]
+    assert assert_ok(left_page.request.get(left_link), "retained edited route") == left_after
+    assert assert_ok(right_page.request.get(right_link), "retained other route") == right_before
+    left_page.reload()
+    expect(left_page.get_by_role("navigation", name="Your learning route").locator("ol a")).to_have_count(3)
+    expect(right_page.get_by_role("navigation", name="Your learning route").locator("ol a")).to_have_count(4)
+    progress.append("Same-grade siblings received distinct private copies; a route edit and reassignment preserved each learner's state")
     after = [assert_ok(page.request.get(f"{BASE}/brain/unit-maps/adaptive/progress"), "child progress after assignment")
              for page, _, _, _ in learners]
     assert all(a["credits"] == b["credits"] and a["skills"] == b["skills"] for a, b in zip(after, before))
     parent_page.reload()
     expect(weekly.get_by_role("button", name="Open prepared lessons")).to_be_visible(timeout=45_000)
-    progress.append("Two different grade learners opened assigned routes; answer keys withheld; repeat assignment preserved work and added no credit")
+    progress.append("Three learners across two grades opened assigned routes; answer keys withheld; repeat assignment preserved work and added no credit")
 
 
 def main():
@@ -224,13 +256,15 @@ def main():
         second = browser.new_context(viewport={"width": 1280, "height": 900})
         adult = browser.new_context(viewport={"width": 1280, "height": 900})
         sibling = browser.new_context(viewport={"width": 390, "height": 844})
-        for ctx in (learner, second, adult, sibling):
+        twin = browser.new_context(viewport={"width": 1280, "height": 900})
+        for ctx in (learner, second, adult, sibling, twin):
             ctx.route("**/*", limit_browser_network)
         page = learner.new_page()
         other = second.new_page()
         parent_page = adult.new_page()
         younger = sibling.new_page()
-        for tab in (page, other, parent_page, younger):
+        same_grade = twin.new_page()
+        for tab in (page, other, parent_page, younger, same_grade):
             tab.on("pageerror", lambda error: errors.append(str(error)))
         try:
             page.goto(f"{BASE}/dashboard/classrooms")
@@ -289,8 +323,23 @@ def main():
             progress.append("PIN login also restored the exact saved learning journey")
             younger_name = f"ci_c_{uuid4().hex[:10]}"
             younger_student = register(younger, younger_name, grade="5")
+            same_grade_name = f"ci_d_{uuid4().hex[:10]}"
+            same_grade_student = register(same_grade, same_grade_name, grade="8")
             parent_week_acceptance(parent_page, [(page, student, name, "8"),
-                                   (younger, younger_student, younger_name, "5")], other, progress)
+                                   (younger, younger_student, younger_name, "5"),
+                                   (same_grade, same_grade_student, same_grade_name, "8")], other, progress)
+            # The learner relationship was created during household acceptance.
+            # The same-grade sibling must still be unable to read or clear the
+            # original learner's private classroom draft.
+            denied = same_grade.request.get(base + "/drafts")
+            assert denied.status in (403, 404) and QUESTION not in denied.text()
+            forbidden = same_grade.request.post(base + "/drafts", data={
+                "scene_id": scene_id, "channel": "question",
+                "revision": slot["revision"], "value": None,
+            })
+            assert forbidden.status in (403, 404)
+            assert assert_ok(page.request.get(base + "/drafts"), "draft after sibling mutation denied") == initial
+            progress.append("Same-grade sibling could neither read nor erase the original learner's private classroom draft")
             assert not errors, "Uncaught browser errors: " + "; ".join(errors)
             print(json.dumps({"passed": progress, "scope": "isolated learner and parent journeys; no paid provider or external parent OAuth"}))
         except Exception:
@@ -299,6 +348,7 @@ def main():
             other.screenshot(path=str(REPORT / "other-learner-failure.png"), full_page=True)
             parent_page.screenshot(path=str(REPORT / "parent-failure.png"), full_page=True)
             younger.screenshot(path=str(REPORT / "sibling-failure.png"), full_page=True)
+            same_grade.screenshot(path=str(REPORT / "same-grade-sibling-failure.png"), full_page=True)
             raise
         finally:
             (REPORT / "result.json").write_text(json.dumps({"verified_steps": progress, "browser_errors": errors}, indent=2))
