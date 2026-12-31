@@ -1,15 +1,17 @@
 # Production Prisma Migration Recovery
 
-## Current failure
+## Historical incident and current startup contract
 
-Railway reports:
+The earlier Railway incident reported `P3009` on `20260327192741_init_8_track_schema` and `P3008` on `20260529_add_focus_and_multimodal`. At that time a permissive startup fallback could continue after a failed migration. That description is historical, not the current implementation.
 
-- `P3009`: `20260327192741_init_8_track_schema` is recorded as failed.
-- `P3008`: `20260529_add_focus_and_multimodal` is already recorded as applied.
+Verified against main `9603fb103a9c921b9dd86545f872d083e70fe8fb` on December 30, 2026:
 
-The current `entrypoint.sh` responds to any failed `prisma migrate deploy` by trying to mark only `20260529_add_focus_and_multimodal` as applied. That cannot repair the failed eight-track migration and must not be treated as a successful baseline.
+- `adeline-brain/entrypoint.sh` uses `set -e`. With a database DSN, migration failure prevents startup; `prisma migrate deploy` has a 120-second timeout.
+- `scripts/repair_initial_migration.py` checks the historical failure signature and expected enums, columns and indexes; it may add specific missing foreign keys. Only its dedicated exit code 42 permits the entrypoint to resolve the historical initial migration as applied; other failures stop startup.
+- `scripts/repair_migration_history.py --list` checks the supported historical schema, may add missing known focus enum values, and lists only the supported unresolved baseline migrations for Prisma resolution. It is **not** a read-only diagnostic command.
+- Schema seeds are required and failures also stop startup. Optional content seeds are separate. Do not substitute a new unchecked migration-resolution shortcut.
 
-The application currently continues starting after migration failure. This keeps the service available, but it also means code and schema can drift silently.
+Both production deployments reported success on the above commit; that is deployment evidence, not proof of the current production backup contents or a production restore rehearsal.
 
 ## Safety rule
 
@@ -154,17 +156,12 @@ Read-only verification should confirm:
 - `prisma migrate deploy` exits successfully on two consecutive runs
 - Railway health check remains green
 
-## 6. Fix startup behavior separately
+## 6. Preserve fail-closed startup and prove recovery
 
-After the database is repaired, change `entrypoint.sh` so that it:
+The guarded historical reconciliation described above is already implemented; do not restore the old permissive fallback. If it refuses startup, inspect the reported schema discrepancy rather than weakening the verification.
 
-- runs `prisma migrate deploy`
-- fails the deployment when a migration fails
-- never guesses which migration to mark applied
-- never mutates migration history automatically
+CI's disposable PostgreSQL restore step seeds a synthetic guardian, learner, explicit consent, journal entry and sealed transcript entry, dumps the test database, restores to a separate test database, checks the actual values and ownership relationships, then removes the synthetic rows from the original test database. A passing CI run proves those records survive this isolated restore; it does not prove production backup availability or reconstruct external authentication, object storage, or other service state.
 
-Migration resolution is an audited maintenance operation, not a normal container-startup fallback.
+For a production recovery rehearsal, first obtain the owner's approval and a separately isolated, access-controlled destination. Verify backup availability and recovery point, rehearse there without releasing or overwriting live learner records, confirm user ownership, evidence/portfolio/transcript integrity and authentication recovery, record recovery time and any loss, and securely remove temporary private data when authorized. Never restore over production to demonstrate a test. Production rehearsal remains an open release gate.
 
-## Journal/sketchnote dependency
-
-Do not add a new journal/sketchnote migration until this recovery is complete. Once migration history is healthy, add the new table through a normal reviewed Prisma migration using the current student ID as the ownership key. Do not create it at runtime with SQLAlchemy `create_all`.
+New journal/sketchnote or other schema changes must use reviewed migrations with current student ownership; never create production schema at runtime with SQLAlchemy `create_all`.

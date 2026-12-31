@@ -79,12 +79,57 @@ jobs:
         run: |
           set -euo pipefail
           container="${{ job.services.postgres.id }}"
+          # Never run this synthetic fixture against an external database.
+          test "$ADELINE_ENV" = test
+          test "$PGHOST" = localhost
+          test "$PGDATABASE" = adeline_test
+          docker exec -i "$container" psql -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO "User" (id, name, email, role, interests, "coppaVerified")
+          VALUES ('ci-recovery-parent', 'Synthetic guardian', 'ci-recovery-parent@example.invalid', 'PARENT', ARRAY[]::text[], true);
+          INSERT INTO "User" (id, name, email, role, "parentId", "gradeLevel", interests, "coppaVerified")
+          VALUES ('ci-recovery-learner', 'Synthetic learner', 'ci-recovery-learner@example.invalid',
+                  'STUDENT', 'ci-recovery-parent', '6', ARRAY['Water'], true);
+          INSERT INTO "ChildPrivacyConsent" (id, "studentId", "parentId", "parentEmail", method, "privacyNoticeVersion")
+          VALUES ('ci-recovery-consent', 'ci-recovery-learner', 'ci-recovery-parent',
+                  'ci-recovery-parent@example.invalid', 'verified_parent_email', '2026-08-23');
+          INSERT INTO student_journal (student_id, lesson_id, track, completed_blocks, sources_json)
+          VALUES ('ci-recovery-learner', 'ci-recovery-lesson', 'CREATION_SCIENCE', 3, '{"synthetic":true}');
+          INSERT INTO "TranscriptEntry" (id, "studentId", "lessonId", "courseTitle", track, "creditHours", "sealedAt")
+          VALUES ('ci-recovery-credit', 'ci-recovery-learner', 'ci-recovery-lesson',
+                  'Synthetic recovery test', 'CREATION_SCIENCE', 0.5, TIMESTAMP '2026-01-01 00:00:00');
+          SQL
           docker exec "$container" createdb -U "$PGUSER" recovery_check
           docker exec "$container" pg_dump -U "$PGUSER" -Fc "$PGDATABASE" |
             docker exec -i "$container" pg_restore -U "$PGUSER" --exit-on-error -d recovery_check
-          docker exec "$container" psql -U "$PGUSER" -d recovery_check -v ON_ERROR_STOP=1 \
-            -c 'SELECT id, "parentId", "gradeLevel", interests FROM "User" LIMIT 0' \
-            -c 'SELECT student_id, lesson_id FROM student_journal LIMIT 0'
+          # Validate restored values and ownership, not only schema presence.
+          docker exec -i "$container" psql -U "$PGUSER" -d recovery_check -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$ BEGIN
+            IF (SELECT count(*) FROM "User" u JOIN "User" p ON p.id = u."parentId"
+                WHERE u.id = 'ci-recovery-learner' AND p.id = 'ci-recovery-parent'
+                AND u."gradeLevel" = '6' AND u.interests = ARRAY['Water'] AND u."coppaVerified") <> 1
+            OR (SELECT count(*) FROM "ChildPrivacyConsent" WHERE id = 'ci-recovery-consent'
+                AND "studentId" = 'ci-recovery-learner' AND "parentId" = 'ci-recovery-parent'
+                AND "privacyNoticeVersion" = '2026-08-23' AND "revokedAt" IS NULL) <> 1
+            OR (SELECT count(*) FROM student_journal WHERE student_id = 'ci-recovery-learner'
+                AND lesson_id = 'ci-recovery-lesson' AND completed_blocks = 3
+                AND sources_json::jsonb = '{"synthetic":true}'::jsonb) <> 1
+            OR (SELECT count(*) FROM "TranscriptEntry" WHERE id = 'ci-recovery-credit'
+                AND "studentId" = 'ci-recovery-learner' AND "lessonId" = 'ci-recovery-lesson'
+                AND "creditHours" = 0.5 AND "sealedAt" IS NOT NULL) <> 1
+            THEN RAISE EXCEPTION 'Synthetic recovery record or relationship lost';
+            END IF;
+          END $$;
+          SQL
+          # Keep the subsequent suite's original database baseline unchanged.
+          docker exec -i "$container" psql -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 <<'SQL'
+          DELETE FROM "TranscriptEntry" WHERE id = 'ci-recovery-credit';
+          DELETE FROM student_journal WHERE student_id = 'ci-recovery-learner' AND lesson_id = 'ci-recovery-lesson';
+          DELETE FROM "ChildPrivacyConsent" WHERE id = 'ci-recovery-consent';
+          DELETE FROM "User" WHERE id = 'ci-recovery-learner';
+          DELETE FROM "User" WHERE id = 'ci-recovery-parent';
+          SQL
+          docker exec "$container" dropdb -U "$PGUSER" recovery_check
+          echo "Synthetic household, consent, journal and sealed transcript survived isolated restore."
       - name: Run tests
         run: |
           cd adeline-brain
