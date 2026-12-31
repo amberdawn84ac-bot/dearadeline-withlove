@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   learner-browser:
-    name: Built app / real learner browser
+    name: Built app / learner and parent browser
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
@@ -70,7 +70,7 @@ jobs:
           test -z "${VERCEL:-}"
           test "$BRAIN_INTERNAL_URL" = "http://127.0.0.1:8000"
           pnpm --filter adeline-ui build
-      - name: Run real signed-in Chromium journey
+      - name: Run signed-in learner and parent Chromium journeys
         run: |
           set -euo pipefail
           mkdir -p browser-acceptance-report
@@ -99,7 +99,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: learner-browser-acceptance
+          name: household-browser-acceptance
           path: browser-acceptance-report/
           if-no-files-found: warn
           retention-days: 7

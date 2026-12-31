@@ -1,14 +1,20 @@
 """Real Chromium → built Next → real Brain → disposable Postgres/Redis.
 
 No provider credentials, network stubs for app requests, or manufactured auth
-cookies. The browser uses the public learner registration and PIN login flow.
+cookies. Learners use public registration and PIN login; a signed local parent
+identity exercises the actual session endpoint without external OAuth.
 """
+import asyncio
 import json
+import os
 import re
+import time
 from pathlib import Path
 from urllib.parse import urlparse
 from uuid import uuid4
 
+import asyncpg
+import jwt
 from playwright.sync_api import expect, sync_playwright
 
 BASE = "http://localhost:3000"
@@ -32,12 +38,12 @@ def limit_browser_network(route):
         route.abort()
 
 
-def register(page, name):
+def register(page, name, grade="8"):
     page.goto(f"{BASE}/login?mode=register")
     expect(page.get_by_role("heading", name="Create your player")).to_be_visible()
     page.get_by_label("What should Adeline call you?").fill(name)
     page.get_by_label("I am 13 or older").check()
-    page.get_by_label("Learning level").select_option("8")
+    page.get_by_label("Learning level").select_option(grade)
     page.get_by_label("4-digit PIN").fill(PIN)
     with page.expect_response(lambda r: r.url.endswith("/api/student-auth") and r.request.method == "POST") as result:
         page.get_by_role("button", name="Start my adventure").click()
@@ -103,6 +109,105 @@ def create_student_journey(page, progress):
     return endpoint, saved, picked[0]["key"]
 
 
+
+async def seed_parent(children):
+    """Create a disposable household fixture, never a production account."""
+    dsn = os.environ["POSTGRES_DSN"]
+    db = urlparse(dsn)
+    assert os.environ.get("ADELINE_ENV") == "test"
+    assert os.environ.get("STUDENT_JWT_SECRET") == "disposable-browser-test-signing-key-not-production"
+    assert db.hostname in {"localhost", "127.0.0.1"} and db.path == "/adeline_test"
+    parent_id = str(uuid4())
+    conn = await asyncpg.connect(dsn)
+    try:
+        async with conn.transaction():
+            await conn.execute(
+                """INSERT INTO "User"(id,name,email,role) VALUES($1,'CI parent',$2,'PARENT')""",
+                parent_id, parent_id + "@example.test")
+            for student_id in children:
+                result = await conn.execute(
+                    """UPDATE "User" SET "parentId"=$1 WHERE id=$2 AND role='STUDENT' AND "parentId" IS NULL""",
+                    parent_id, student_id)
+                assert result == "UPDATE 1"
+    finally:
+        await conn.close()
+    return parent_id
+
+
+def parent_week_acceptance(parent_page, learners, outsider, progress):
+    """Exercise the built parent UI with a signed test identity, not a mock API.
+
+    The local signer stands in for the external login provider only. The actual
+    Next auth route verifies the JWT with Brain and issues the browser cookie.
+    All household routing, persistence and authorization use the real app.
+    """
+    parent_id = asyncio.run(seed_parent([student_id for _, student_id, _, _ in learners]))
+    token = jwt.encode({"sub": parent_id, "aud": "authenticated", "exp": time.time() + 900},
+                       os.environ["STUDENT_JWT_SECRET"], algorithm="HS256")
+    session = assert_ok(parent_page.request.get(f"{BASE}/api/student-auth?dashboard=1",
+                       headers={"Authorization": f"Bearer {token}"}), "verified parent session")
+    assert session["parent"]["id"] == parent_id
+    parent_page.goto(f"{BASE}/dashboard/parent")
+    weekly = parent_page.get_by_role("region", name="Weekly family teaching")
+    expect(weekly).to_be_visible(timeout=45_000)
+    assert outsider.request.get(f"{BASE}/brain/unit-maps/weekly/context").status == 403
+    assert outsider.request.post(f"{BASE}/brain/unit-maps/weekly/prepare", data={
+        "direction": "Energy, heat & survival", "track": "CREATION_SCIENCE"}).status == 403
+    before = [assert_ok(page.request.get(f"{BASE}/brain/unit-maps/adaptive/progress"), "child progress")
+              for page, _, _, _ in learners]
+    with parent_page.expect_response(lambda r: r.url.endswith("/weekly/prepare") and r.request.method == "POST",
+                                     timeout=60_000) as response:
+        weekly.get_by_role("button", name="Open energy & winter investigation").click(timeout=45_000)
+    pack = assert_ok(response.value, "four-day family teaching pack")
+    item = pack["item"]
+    saved = pack["unit"]
+    grades = {grade for _, _, _, grade in learners}
+    assert len(saved["parts"]) == 4 and saved["journey_started"]
+    for part in saved["parts"]:
+        guide = part["guide"]
+        assert {lane["grade"] for lane in guide["lanes"]} == grades
+        assert guide["reading"] and guide["teacher_key"] and guide["faith_reference"]
+    expect(weekly.get_by_role("heading", name="Your learning route")).to_be_visible(timeout=45_000)
+    expect(weekly.get_by_role("heading", name="Read together")).to_have_count(4)
+    expect(weekly.get_by_text("Parent answer key and assessment guidance", exact=True)).to_have_count(4)
+    assert assert_ok(outsider.request.get(f"{BASE}/brain/unit-maps/{item}"), "unrelated family pack") is None
+    progress.append("Parent rendered four open-and-go lessons with distinct grade lanes and private answer keys")
+    for page, student_id, name, grade in learners:
+        button = weekly.get_by_role("button", name=f"Assign to {name} · {grade}", exact=True)
+        with parent_page.expect_response(lambda r: r.url.endswith("/assign-journey") and r.request.method == "POST") as sent:
+            button.click(timeout=45_000)
+        assigned = assert_ok(sent.value, "assign weekly journey")
+        assert assigned["created"]
+        link = f"{BASE}/brain/unit-maps/{assigned['item']}"
+        child = assert_ok(page.request.get(link), "assigned learner copy")
+        assert child["request"]["level"] == grade and child["weekly"] is None
+        assert child["journey"] and child["journey_started"] and len(child["parts"]) == 4
+        for part in child["parts"]:
+            assert len(part["guide"]["lanes"]) == 1 and part["guide"]["lanes"][0]["grade"] == grade
+            assert not part["guide"]["teacher_key"] and not part["complete"] and not part["lesson"]
+            assert part.get("adaptation") is None
+        assert assert_ok(outsider.request.get(link), "unrelated child copy") is None
+        for sibling_page, sibling_id, _, _ in learners:
+            if sibling_id != student_id:
+                assert assert_ok(sibling_page.request.get(link), "sibling private copy") is None
+        page.goto(f"{BASE}/dashboard/journeys")
+        page.get_by_role("link", name="Family week: Energy, heat & survival · 4 investigations →").click(timeout=45_000)
+        expect(page.get_by_role("navigation", name="Your learning route")).to_be_visible(timeout=45_000)
+        expect(page.get_by_text("Parent answer key and assessment guidance", exact=True)).to_have_count(0)
+        page.reload()
+        expect(page.get_by_role("navigation", name="Your learning route")).to_be_visible(timeout=45_000)
+        with parent_page.expect_response(lambda r: r.url.endswith("/assign-journey") and r.request.method == "POST") as repeated:
+            button.click(timeout=45_000)
+        assert not assert_ok(repeated.value, "repeat assignment")["created"]
+        assert assert_ok(page.request.get(link), "unchanged child copy") == child
+    after = [assert_ok(page.request.get(f"{BASE}/brain/unit-maps/adaptive/progress"), "child progress after assignment")
+             for page, _, _, _ in learners]
+    assert all(a["credits"] == b["credits"] and a["skills"] == b["skills"] for a, b in zip(after, before))
+    parent_page.reload()
+    expect(weekly.get_by_role("button", name="Open prepared lessons")).to_be_visible(timeout=45_000)
+    progress.append("Two different grade learners opened assigned routes; answer keys withheld; repeat assignment preserved work and added no credit")
+
+
 def main():
     progress = []
     errors = []
@@ -110,11 +215,15 @@ def main():
         browser = playwright.chromium.launch()
         learner = browser.new_context(viewport={"width": 390, "height": 844})
         second = browser.new_context(viewport={"width": 1280, "height": 900})
-        for ctx in (learner, second):
+        adult = browser.new_context(viewport={"width": 1280, "height": 900})
+        sibling = browser.new_context(viewport={"width": 390, "height": 844})
+        for ctx in (learner, second, adult, sibling):
             ctx.route("**/*", limit_browser_network)
         page = learner.new_page()
         other = second.new_page()
-        for tab in (page, other):
+        parent_page = adult.new_page()
+        younger = sibling.new_page()
+        for tab in (page, other, parent_page, younger):
             tab.on("pageerror", lambda error: errors.append(str(error)))
         try:
             page.goto(f"{BASE}/dashboard/classrooms")
@@ -171,12 +280,18 @@ def main():
             progress.append("Logout closed data access; PIN login restored the original private draft")
             assert assert_ok(page.request.get(journey_endpoint), "journey after PIN login") == journey_saved
             progress.append("PIN login also restored the exact saved learning journey")
+            younger_name = f"ci_c_{uuid4().hex[:10]}"
+            younger_student = register(younger, younger_name, grade="5")
+            parent_week_acceptance(parent_page, [(page, student, name, "8"),
+                                   (younger, younger_student, younger_name, "5")], other, progress)
             assert not errors, "Uncaught browser errors: " + "; ".join(errors)
-            print(json.dumps({"passed": progress, "scope": "isolated learner journeys; no paid provider or parent sign-in"}))
+            print(json.dumps({"passed": progress, "scope": "isolated learner and parent journeys; no paid provider or external parent OAuth"}))
         except Exception:
             # Only synthetic records appear. Do not export traces, cookies or request bodies.
             page.screenshot(path=str(REPORT / "learner-failure.png"), full_page=True)
             other.screenshot(path=str(REPORT / "other-learner-failure.png"), full_page=True)
+            parent_page.screenshot(path=str(REPORT / "parent-failure.png"), full_page=True)
+            younger.screenshot(path=str(REPORT / "sibling-failure.png"), full_page=True)
             raise
         finally:
             (REPORT / "result.json").write_text(json.dumps({"verified_steps": progress, "browser_errors": errors}, indent=2))

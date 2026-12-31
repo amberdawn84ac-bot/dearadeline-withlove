@@ -37,3 +37,25 @@ instructional quality. See `scripts/browser-acceptance.py` for isolated Chromium
 ### Follow-up after live recovery
 
 A failed quality review now has a distinct learner-facing message rather than an ambiguous generation error; the same retry and fail-closed behavior is preserved. This does not resolve the underlying variability of AI-generated instruction. Repeated first-attempt acceptance, verified alignment and a complete credit-bearing evidence loop remain release gates.
+
+
+## Release checkpoint (2026-12-30, main a0cfb022)
+
+The previously inspected release commit `a0cfb022d921ea9db4f500056ca6e33a660ae2cc` had all four blocking workflows succeed (CI, Browser acceptance, Learning loop regression, Verified curriculum progressions) and Vercel READY and Railway SUCCESS for the same SHA. The live parent dashboard displayed current family investigation, weekly teaching controls, and individual learner records. These are software results, not evidence of authentic learning. The generated arbitrary-topic journey repair was tested with synthetic responses in CI, but repeatability with live paid providers is not established.
+
+The new browser acceptance extends the deployed-style test to a disposable parent household with two different grades and the deterministic four-day Energy teaching pack. It uses a locally signed test parent JWT verified by Brain and the real Next session endpoint; external Supabase login is **not** covered by this fixture. The tests require private parent answer keys, grade-specific copies, sibling and outsider privacy, persistence across refresh, idempotent assignment, and unchanged academic credit. The new commit's checks must pass before counting these as verified.
+
+The CI service-backed family tests also exercise four-day work/assessment/reteaching and study invitations/moderation with deterministic or mocked authoring/assessment. They establish the application contracts, not AI assessment accuracy. Isolated database backup/restore is exercised in CI; production restore rehearsal, billing sandbox, account recovery and external parental-consent delivery remain distinct checks.
+
+### Go/no-go checklist
+
+- [ ] Exact candidate SHA: all four automated workflows green; same SHA live on both services.
+- [ ] Browser household weekly preparation and grade assignment pass on that exact SHA.
+- [ ] Run the live paid instructional acceptance on all ten tracks with separately budgeted credentials; review actual outputs per runbook. Do not use production DB credentials.
+- [ ] Repeat a complete arbitrary-topic student journey with independent assessment, reteaching and credit approval, using ONLY a disposable or explicitly consented household. Check actual rubric results; a saved draft is not mastery.
+- [ ] Verify parent signup/sign-in/recovery, parental consent delivery and invite moderation on live test accounts.
+- [ ] Sandbox commercial billing, cancellation and renewal; confirm no real payment or production financial mutations.
+- [ ] Complete accessibility, privacy, curriculum coverage, incident response and production backup/restore review.
+- [ ] Owner reviews release scope and approves launch; authentic educational validation remains a separate ongoing gate.
+
+No checkbox is automatically marked complete by committing this plan. Record each gate against the candidate SHA and the actual evidence.
