@@ -1,0 +1,7 @@
+# Isolated one-shot acceptance service only. Never configure production web with this file.
+[build]
+dockerfilePath = "tests/Dockerfile.live-instructional"
+
+[deploy]
+restartPolicyType = "NEVER"
+numReplicas = 1
