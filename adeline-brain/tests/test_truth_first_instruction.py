@@ -69,14 +69,21 @@ def test_source_provenance_survives_without_turning_metadata_into_original_text(
 # This uses the same disposable Postgres schema bootstrap as the existing CI.
 # No production database or real learner data is permitted.
 @pytest.mark.asyncio
-async def test_migrated_catalog_has_both_participant_perspectives_and_other_packs():
+async def test_migrated_catalog_has_both_participant_perspectives_and_other_packs(monkeypatch):
     dsn = os.environ.get("POSTGRES_DSN")
     if os.environ.get("ADELINE_ENV") != "test" or not dsn:
         pytest.skip("Requires disposable CI database")
     parsed = urlparse(dsn)
     assert parsed.hostname in {"localhost", "127.0.0.1"} and parsed.path == "/adeline_test"
+    import asyncpg
     from app.services.resource_router import _history_catalog
     from app.curriculum.truth_policy import CHEROKEE_VOICES, OTHER_PARTICIPANT_RECORDS
+
+    # pytest uses a fresh event loop per test; do not borrow the application-wide
+    # asyncpg pool created in a preceding test. This still queries real Postgres.
+    async def isolated_connection():
+        return await asyncpg.connect(dsn)
+    monkeypatch.setattr("app.config.get_db_conn", isolated_connection)
     topic = "Compare cultural perspectives of American Indians and settlers regarding land ownership"
     resources = await _history_catalog(ResourceQuery(topic=topic, track="TRUTH_HISTORY"), None)
     ids = {item.id for item in resources}
