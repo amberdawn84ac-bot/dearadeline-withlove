@@ -465,7 +465,7 @@ class Classroom(BaseModel):
 
 def public_classroom(classroom: Classroom, source_context=(), *, require_attempts=False, topic=""):
     from app.curriculum.interactive_models import redact_interaction
-    from app.curriculum.scene_materials import attached_sources, available_sources
+    from app.curriculum.scene_materials import attached_sources, available_sources, learner_source
 
     data = classroom.model_dump()
     sources = available_sources(source_context, include_catalog=False, topic=topic)
@@ -474,7 +474,7 @@ def public_classroom(classroom: Classroom, source_context=(), *, require_attempt
         if require_attempts and brief.purpose in {"independent_attempt", "independent_check"}:
             scene["response_required"] = True
         scene["resources"] = [
-            {**sources[use["source_id"]], "supports": use["supports"],
+            {**learner_source(sources[use["source_id"]]), "supports": use["supports"],
              "evidence_purpose": use["evidence_purpose"], "metadata_excerpt": use["metadata_excerpt"]}
             for use in scene.pop("source_uses")
             if use["source_id"] in sources
@@ -728,3 +728,4 @@ Use visual.reading to explain how to interpret the visual, not repeat its title
 or recite all of the prose. Focus narration on a real element when explaining it.
 Do not reveal an independent question's answer in a visual.
 """
+

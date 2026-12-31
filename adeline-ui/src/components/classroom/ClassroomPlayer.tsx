@@ -390,6 +390,13 @@ function ClassroomPlayerSession({ state, studentId, itemId, grade, initialDrafts
             {material.evidence_scope === 'image_description' && <p className="text-xs font-semibold">Image description · inspect the image and its attribution.</p>}
             {[material.creator_or_issuer, material.source_date, material.holding_institution, material.source_identifier].filter(Boolean).length > 0 && <p className="text-xs leading-5">{[material.creator_or_issuer, material.source_date, material.holding_institution, material.source_identifier].filter(Boolean).join(" · ")}</p>}
             {material.content && <p className="whitespace-pre-line leading-7">{material.content}</p>}
+            {material.reviewed_excerpt && <blockquote className="space-y-2 border-l-2 border-[#b8c9b9] pl-3">
+              <p className="text-sm font-semibold">Reviewed primary-source excerpt · not the full document</p>
+              <p className="whitespace-pre-line leading-7">{material.reviewed_excerpt.text}</p>
+              <p className="text-xs leading-5">{material.reviewed_excerpt.locator}</p>
+              <p className="text-xs leading-5">{material.reviewed_excerpt.rights_basis} Reviewed {material.reviewed_excerpt.reviewed_on}.</p>
+              {material.reviewed_excerpt.corroboration_url && <a href={material.reviewed_excerpt.corroboration_url} target="_blank" rel="noopener noreferrer" className="text-xs underline">Compare with published treaty text</a>}
+            </blockquote>}
             {material.source_claim_boundary && <p className="text-sm"><strong>Evidence limits:</strong> {material.source_claim_boundary}</p>}
             {material.metadata_excerpt && material.evidence_purpose === 'metadata_evidence' && <blockquote className="border-l-2 border-[#b8c9b9] pl-3 text-sm"><b>Exact source-description excerpt</b><p>{material.metadata_excerpt}</p></blockquote>}
             {material.supports && <p className="leading-7">{material.supports}</p>}
@@ -435,3 +442,4 @@ function ClassroomPlayerSession({ state, studentId, itemId, grade, initialDrafts
     </div>
   </main>;
 }
+

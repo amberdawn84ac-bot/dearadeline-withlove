@@ -80,6 +80,30 @@ describe('Fresh classroom', () => {
     expect(screen.getByText('New question')).toBeInTheDocument();
     expect(screen.queryByRole('img', { name: 'Roman Republic in 44 BCE' })).not.toBeInTheDocument();
   });
+  it('shows reviewed historical excerpts separately from metadata and only on the selected page', () => {
+    const originalText = 'The United States solemnly guarantee to the Cherokee nation, all their lands not hereby ceded.';
+    const pages: ClassroomState = { ...state, classroom: { ...state.classroom!, scenes: [
+      { ...scene, resources: [
+        { id: 'history:holston-treaty-1791', kind: 'link', title: 'Treaty of Holston, 1791', evidence_scope: 'link_metadata',
+          content: 'Treaty text specifies territorial limits.', url: 'https://treaties.okstate.edu/treaties/treaty-with-the-cherokee-1791-0029',
+          source_claim_boundary: 'Written commitments are not proof of fulfillment.',
+          reviewed_excerpt: { text: originalText, locator: 'Article VII, 7 Stat. 40.', rights_basis: 'Historical treaty text of 1791; public domain in the United States.',
+            reviewed_on: '2026-12-30', corroboration_url: 'https://www.govinfo.gov/content/pkg/STATUTE-7/pdf/STATUTE-7.pdf#page=54' },
+        },
+      ] },
+      { ...scene, id: 'two', title: 'New question', resources: [] },
+    ] } };
+    render(<ClassroomPlayer state={pages} studentId="child" itemId="unit" grade="8" />);
+    expect(screen.getByText(/Source description · open the original/)).toBeInTheDocument();
+    expect(screen.getByText('Treaty text specifies territorial limits.')).toBeInTheDocument();
+    expect(screen.getByText(/Reviewed primary-source excerpt · not the full document/)).toBeInTheDocument();
+    expect(screen.getByText(originalText).closest('blockquote')).toBeInTheDocument();
+    expect(screen.getByText('Article VII, 7 Stat. 40.')).toBeInTheDocument();
+    expect(screen.getByText(/Written commitments are not proof of fulfillment/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Compare with published treaty text' })).toHaveAttribute('href', 'https://www.govinfo.gov/content/pkg/STATUTE-7/pdf/STATUTE-7.pdf#page=54');
+    fireEvent.click(screen.getByText('Next'));
+    expect(screen.queryByText(originalText)).not.toBeInTheDocument();
+  });
   it('loads actual promised examples and keeps a slow response on its original page', async () => {
     let deliver!: (value: unknown) => void;
     mocks.materials.mockReturnValueOnce(new Promise(resolve => { deliver = resolve; }));
@@ -461,3 +485,4 @@ it('retries an unsent question with its recovered key after a provider failure',
   expect(screen.getByLabelText('Talk it through with Adeline')).toHaveValue('');
   expect(mocks.saveDraft).not.toHaveBeenCalled();
 });
+
