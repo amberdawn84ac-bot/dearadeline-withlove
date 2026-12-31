@@ -110,9 +110,9 @@ async def context(owner):
 def validate_week(draft, grades):
     for day in draft.days:
         lanes = day.guide.lanes
-        if sorted(l.grade for l in lanes) != sorted(grades):
+        if sorted(lane.grade for lane in lanes) != sorted(grades):
             raise ValueError("Every day must have a lane for each declared grade.")
-        if len({l.task.strip().casefold() for l in lanes}) != len(lanes):
+        if len({lane.task.strip().casefold() for lane in lanes}) != len(lanes):
             raise ValueError("Each grade needs a distinct assignment.")
         if len(day.guide.teacher_key) < len(grades):
             raise ValueError("Each grade needs an answer or assessment exemplar.")

@@ -13,6 +13,6 @@ export default function JourneysPage() {
     <h1 className="font-serif text-4xl">My learning journeys</h1>
     <JourneyDiscovery key={student.id} studentId={student.id} grade={student.gradeLevel} interests={student.interests}/>
     <UnitShelf key={student.id} student={student.id}/>
-    <Link className="underline" href="/dashboard/portfolio#saved-work">See what you've created and demonstrated →</Link>
+    <Link className="underline" href="/dashboard/portfolio#saved-work">See what you&apos;ve created and demonstrated →</Link>
   </main>;
 }
