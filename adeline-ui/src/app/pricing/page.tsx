@@ -7,6 +7,7 @@ import { CheckoutForm } from '@/components/checkout/CheckoutForm'
 import { useAuth } from '@/lib/useAuth'
 
 type Billing = 'monthly' | 'yearly'
+const PAID_CHECKOUT_OPEN = process.env.NEXT_PUBLIC_BILLING_CHECKOUT_ENABLED === 'true'
 
 const TIERS = [
   {
@@ -98,7 +99,7 @@ export default function PricingPage() {
   // Redirect to login if not authenticated and trying to checkout
   const handleCheckout = (tierId: string) => {
     if (!user) {
-      router.push('/login?mode=signup')
+      router.push('/login?parent=1&mode=login')
       return
     }
     setCheckout(tierId)
@@ -141,7 +142,7 @@ export default function PricingPage() {
                 <div className="p-8 text-center">
                   <p className="text-gray-600 mb-4">Please log in to continue with checkout</p>
                   <button
-                    onClick={() => router.push('/login?mode=signup')}
+                    onClick={() => router.push('/login?parent=1&mode=login')}
                     className="px-6 py-2 bg-[#BD6809] text-white rounded-lg hover:bg-[#a05a08]"
                   >
                     Go to Login
@@ -158,7 +159,7 @@ export default function PricingPage() {
         <div className="text-center mb-12">
           <h1 className="text-4xl font-bold text-[#2F4731] mb-3">Choose Your Plan</h1>
           <p className="text-[#4B3424] text-lg mb-8">
-            Start free — or try any paid plan for 7 days at no charge.
+            {PAID_CHECKOUT_OPEN ? 'Start free — or try any paid plan for 7 days at no charge.' : 'Start free. Paid plans will open after final billing verification.'}
           </p>
 
           {/* Billing toggle */}
@@ -222,21 +223,22 @@ export default function PricingPage() {
               </ul>
 
               <button
-                onClick={() => tier.id === 'FREE' ? router.push('/login?mode=signup') : setCheckout(tier.id)}
-                className={`w-full py-3 rounded-xl font-bold text-sm transition-colors ${
+                disabled={tier.id !== 'FREE' && !PAID_CHECKOUT_OPEN}
+                onClick={() => tier.id === 'FREE' ? router.push('/login?mode=register') : handleCheckout(tier.id)}
+                className={`w-full py-3 rounded-xl font-bold text-sm transition-colors disabled:opacity-50 ${
                   tier.popular
                     ? 'bg-[#BD6809] text-white hover:bg-[#a05a08]'
                     : 'bg-[#2F4731] text-white hover:bg-[#243828]'
                 }`}
               >
-                {tier.cta}
+                {tier.id !== 'FREE' && !PAID_CHECKOUT_OPEN ? 'Coming soon' : tier.cta}
               </button>
             </div>
           ))}
         </div>
 
         <p className="text-center text-sm text-[#4B3424] mt-8">
-          All paid plans include a 7-day free trial. Cancel anytime.
+          {PAID_CHECKOUT_OPEN ? 'All paid plans include a 7-day free trial. Cancel anytime.' : 'No paid subscription will be started while billing is being verified.'}
         </p>
 
         {/* Promo / Founder code */}

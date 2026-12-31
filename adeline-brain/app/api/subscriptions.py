@@ -13,12 +13,14 @@ Routes:
 Persistence: asyncpg → Supabase "Subscription" table (see migration
   prisma/migrations/20260521_add_subscription/migration.sql).
 """
+import hmac
 import logging
+import os
 import uuid
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel
 
 from app.api.middleware import get_current_user_id
@@ -32,8 +34,8 @@ class SubscriptionUpsert(BaseModel):
     stripe_customer_id:    str
     stripe_subscription_id: str
     stripe_price_id:       str
-    tier:                  str   # FREE | STUDENT | PARENT | TEACHER
-    status:                str   # ACTIVE | PAST_DUE | CANCELED
+    tier:                  Literal["FREE", "STUDENT", "FAMILY", "COOP"]
+    status:                Literal["ACTIVE", "TRIALING", "PAST_DUE", "CANCELED", "INACTIVE"]
     current_period_end:    str   # ISO datetime string
     cancel_at_period_end:  bool = False
 
@@ -77,11 +79,12 @@ async def get_user_tier(user_id: str) -> str:
     """
     try:
         conn = await _get_conn()
-        row = await conn.fetchrow(
-            'SELECT "tier", "status" FROM "Subscription" WHERE "userId" = $1',
-            user_id,
-        )
-        await conn.close()
+        try:
+            row = await conn.fetchrow(
+                'SELECT "tier", "status" FROM "Subscription" WHERE "userId" = $1', user_id,
+            )
+        finally:
+            await conn.close()
         if row and row["status"] in ("ACTIVE", "TRIALING"):
             return row["tier"]
     except Exception as e:
@@ -91,50 +94,65 @@ async def get_user_tier(user_id: str) -> str:
 
 # ── Routes ────────────────────────────────────────────────────────────────────
 
+def verify_billing_sync(secret: Optional[str] = Header(default=None, alias="X-Adeline-Billing-Sync")):
+    """Only the verified Stripe relay may mutate payment state."""
+    configured = os.getenv("STRIPE_BRAIN_SYNC_SECRET", "")
+    if len(configured) < 32:
+        raise HTTPException(503, "Billing synchronization is not configured.")
+    if not secret or not hmac.compare_digest(secret.encode(), configured.encode()):
+        raise HTTPException(403, "Billing service authorization required.")
+
+
 @router.post("/upsert", response_model=SubscriptionRecord)
-async def upsert_subscription(body: SubscriptionUpsert, _auth: str = Depends(get_current_user_id)):
+async def upsert_subscription(body: SubscriptionUpsert, _auth=Depends(verify_billing_sync)):
     """Create or update a subscription record (called by Stripe webhook handler)."""
     period_end: Optional[datetime] = None
     try:
         period_end = datetime.fromisoformat(body.current_period_end.replace("Z", "+00:00"))
-    except Exception:
-        pass
+    except (ValueError, AttributeError):
+        raise HTTPException(422, "Invalid subscription period.")
 
     try:
         conn = await _get_conn()
-        await conn.execute(
-            """
-            INSERT INTO "Subscription"
-              ("id", "userId", "stripeCustomerId", "stripeSubscriptionId",
-               "stripePriceId", "tier", "status", "currentPeriodEnd",
-               "cancelAtPeriodEnd", "createdAt", "updatedAt")
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now(), now())
-            ON CONFLICT ("userId") DO UPDATE SET
-              "stripeCustomerId"     = EXCLUDED."stripeCustomerId",
-              "stripeSubscriptionId" = EXCLUDED."stripeSubscriptionId",
-              "stripePriceId"        = EXCLUDED."stripePriceId",
-              "tier"                 = EXCLUDED."tier",
-              "status"               = EXCLUDED."status",
-              "currentPeriodEnd"     = EXCLUDED."currentPeriodEnd",
-              "cancelAtPeriodEnd"    = EXCLUDED."cancelAtPeriodEnd",
-              "updatedAt"            = now()
-            """,
-            str(uuid.uuid4()),
-            body.user_id,
-            body.stripe_customer_id,
-            body.stripe_subscription_id,
-            body.stripe_price_id,
-            body.tier,
-            body.status,
-            period_end,
-            body.cancel_at_period_end,
-        )
-        row = await conn.fetchrow(
-            'SELECT * FROM "Subscription" WHERE "userId" = $1', body.user_id
-        )
-        await conn.close()
+        try:
+            if not await conn.fetchval('SELECT EXISTS(SELECT 1 FROM "User" WHERE id=$1)', body.user_id):
+                raise HTTPException(404, "Billing account not found.")
+            await conn.execute(
+                """
+                INSERT INTO "Subscription"
+                  ("id", "userId", "stripeCustomerId", "stripeSubscriptionId",
+                   "stripePriceId", "tier", "status", "currentPeriodEnd",
+                   "cancelAtPeriodEnd", "createdAt", "updatedAt")
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now(), now())
+                ON CONFLICT ("userId") DO UPDATE SET
+                  "stripeCustomerId"     = EXCLUDED."stripeCustomerId",
+                  "stripeSubscriptionId" = EXCLUDED."stripeSubscriptionId",
+                  "stripePriceId"        = EXCLUDED."stripePriceId",
+                  "tier"                 = EXCLUDED."tier",
+                  "status"               = EXCLUDED."status",
+                  "currentPeriodEnd"     = EXCLUDED."currentPeriodEnd",
+                  "cancelAtPeriodEnd"    = EXCLUDED."cancelAtPeriodEnd",
+                  "updatedAt"            = now()
+                """,
+                str(uuid.uuid4()),
+                body.user_id,
+                body.stripe_customer_id,
+                body.stripe_subscription_id,
+                body.stripe_price_id,
+                body.tier,
+                body.status,
+                period_end,
+                body.cancel_at_period_end,
+            )
+            row = await conn.fetchrow(
+                'SELECT * FROM "Subscription" WHERE "userId" = $1', body.user_id
+            )
+        finally:
+            await conn.close()
         logger.info(f"[Subscription] Upserted user={body.user_id} tier={body.tier} status={body.status}")
         return _row_to_record(row)
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"[Subscription] Upsert failed: {e}")
         raise HTTPException(status_code=500, detail="Failed to persist subscription")
@@ -142,39 +160,46 @@ async def upsert_subscription(body: SubscriptionUpsert, _auth: str = Depends(get
 
 @router.get("/{user_id}", response_model=SubscriptionRecord)
 async def get_subscription(user_id: str, _auth: str = Depends(get_current_user_id)):
-    """Fetch subscription for a user. Returns FREE tier defaults if not found."""
+    """Fetch only the signed-in account subscription."""
+    if user_id != _auth:
+        raise HTTPException(403, "Subscription belongs to another account.")
     try:
         conn = await _get_conn()
-        row = await conn.fetchrow(
-            'SELECT * FROM "Subscription" WHERE "userId" = $1', user_id
-        )
-        await conn.close()
+        try:
+            row = await conn.fetchrow(
+                'SELECT * FROM "Subscription" WHERE "userId" = $1', user_id
+            )
+        finally:
+            await conn.close()
         if row:
             return _row_to_record(row)
     except Exception as e:
-        logger.warning(f"[Subscription] Fetch failed (non-fatal): {e}")
+        logger.warning(f"[Subscription] Fetch failed: {e}")
+        raise HTTPException(503, "Subscription lookup temporarily unavailable.")
     return SubscriptionRecord(user_id=user_id)
 
 
 @router.post("/cancel")
-async def cancel_subscription(body: dict, _auth: str = Depends(get_current_user_id)):
+async def cancel_subscription(body: dict, _auth=Depends(verify_billing_sync)):
     """Mark a subscription as canceled by Stripe subscription ID."""
     sub_id = body.get("stripe_subscription_id")
     if not sub_id:
         raise HTTPException(status_code=422, detail="stripe_subscription_id required")
     try:
         conn = await _get_conn()
-        result = await conn.execute(
-            """
-            UPDATE "Subscription"
-            SET "status" = 'CANCELED', "tier" = 'FREE', "updatedAt" = now()
-            WHERE "stripeSubscriptionId" = $1
-            """,
-            sub_id,
-        )
-        await conn.close()
+        try:
+            result = await conn.execute(
+                """
+                UPDATE "Subscription"
+                SET "status" = 'CANCELED', "tier" = 'FREE', "updatedAt" = now()
+                WHERE "stripeSubscriptionId" = $1
+                """,
+                sub_id,
+            )
+        finally:
+            await conn.close()
         if result == "UPDATE 0":
-            raise HTTPException(status_code=404, detail="Subscription not found")
+            return {"ok": True, "matched": False}  # Verified duplicate or old subscription.
         logger.info(f"[Subscription] Canceled stripeSubscriptionId={sub_id}")
         return {"ok": True}
     except HTTPException:

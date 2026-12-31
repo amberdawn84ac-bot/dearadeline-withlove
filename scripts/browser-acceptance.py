@@ -5,6 +5,7 @@ cookies. Learners use public registration and PIN login; a signed local parent
 identity exercises the actual session endpoint without external OAuth.
 """
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -141,12 +142,18 @@ def parent_week_acceptance(parent_page, learners, outsider, progress):
     Next auth route verifies the JWT with Brain and issues the browser cookie.
     All household routing, persistence and authorization use the real app.
     """
-    parent_id = asyncio.run(seed_parent([student_id for _, student_id, _, _ in learners]))
+    # Playwright sync uses a greenlet with an event loop on this thread.
+    # Run the disposable asyncpg fixture on a dedicated thread instead.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        parent_id = pool.submit(lambda: asyncio.run(seed_parent([student_id for _, student_id, _, _ in learners]))).result(timeout=30)
     token = jwt.encode({"sub": parent_id, "aud": "authenticated", "exp": time.time() + 900},
                        os.environ["STUDENT_JWT_SECRET"], algorithm="HS256")
     session = assert_ok(parent_page.request.get(f"{BASE}/api/student-auth?dashboard=1",
                        headers={"Authorization": f"Bearer {token}"}), "verified parent session")
     assert session["parent"]["id"] == parent_id
+    assert parent_page.request.post(f"{BASE}/api/stripe/create-checkout", data={"userId": parent_id, "tier": "FAMILY"}).status == 503
+    assert parent_page.request.post(f"{BASE}/api/stripe/portal", data={"userId": learners[0][1]}).status == 403
+    assert outsider.request.post(f"{BASE}/api/stripe/create-checkout", data={"userId": parent_id, "tier": "FAMILY"}).status == 403
     parent_page.goto(f"{BASE}/dashboard/parent")
     weekly = parent_page.get_by_role("region", name="Weekly family teaching")
     expect(weekly).to_be_visible(timeout=45_000)

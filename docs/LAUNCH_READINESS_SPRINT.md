@@ -59,3 +59,9 @@ The CI service-backed family tests also exercise four-day work/assessment/reteac
 - [ ] Owner reviews release scope and approves launch; authentic educational validation remains a separate ongoing gate.
 
 No checkbox is automatically marked complete by committing this plan. Record each gate against the candidate SHA and the actual evidence.
+
+### Billing safety checkpoint
+
+The original billing interface trusted a caller's account ID and the Brain subscription mutation routes accepted ordinary account authorization. The hardened boundary verifies the active parent session and exact ownership, restricts billing state changes to a dedicated authenticated Stripe relay, checks accepted plans, and returns a retryable failure instead of acknowledging an unsuccessful database write. New paid checkout is deliberately disabled until sandbox validation; existing subscriber portal access is separately authorized. Configure a random, dedicated `STRIPE_BRAIN_SYNC_SECRET` on the Vercel and Railway production services, never in source. Only after successful sandbox checkout, renewal, cancellation, entitlement inheritance and duplicate-event tests should the owner enable `BILLING_CHECKOUT_ENABLED` and `NEXT_PUBLIC_BILLING_CHECKOUT_ENABLED`. No real financial transaction was created in this sprint.
+
+The first household browser run exposed an event-loop issue in test fixture creation; the subsequent implementation moves seeding to a dedicated thread. A separate draft retry test exposed a possible first-paint edit race; initial classroom state no longer resets during the mount effect. Neither fix is accepted until the actual workflows pass.

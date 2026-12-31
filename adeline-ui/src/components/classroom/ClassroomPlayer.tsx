@@ -124,7 +124,8 @@ function ClassroomPlayerSession({ state, studentId, itemId, grade, initialDrafts
   const [labReset, setLabReset] = useState(0);
   const [showTranscript, setShowTranscript] = useState(false);
   const narrationToken = useRef(0);
-  const restoredScene = useRef<string | null>(null);
+  // Initial values are already restored synchronously above; do not reset an early edit.
+  const restoredScene = useRef<string>(targetScene);
   const heading = useRef<HTMLHeadingElement>(null);
   const scene = classroom.scenes[index];
   const hiddenVisualIds = scene.actions
@@ -232,12 +233,9 @@ function ClassroomPlayerSession({ state, studentId, itemId, grade, initialDrafts
   useEffect(() => { setSpeechAvailable('speechSynthesis' in window); return () => window.speechSynthesis?.cancel(); }, []);
   useEffect(() => {
     if (restoredScene.current === scene.id) return;
-    const moved = restoredScene.current !== null;
     restoredScene.current = scene.id;
-    if (moved) {
-      heading.current?.focus({ preventScroll: true });
-      heading.current?.scrollIntoView?.({ block: 'start' });
-    }
+    heading.current?.focus({ preventScroll: true });
+    heading.current?.scrollIntoView?.({ block: 'start' });
     narrationToken.current += 1; setShowTranscript(false);
     setFocus(null); setNarratedNode(null); setHighlightId(null); setAnnotation(null); setNarrationIndex(0); setSpeaking(false); setPaused(false); setActivityDirty(!!activeWorkDraft?.activity);
     setNarrationText('');

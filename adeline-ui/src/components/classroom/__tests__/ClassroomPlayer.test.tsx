@@ -397,6 +397,7 @@ it('warns when a draft fails to sync, retries it, and never automatically overwr
   expect(await screen.findByText('Draft is not synced. Keep this page open and retry.')).toBeInTheDocument();
   fireEvent.click(screen.getByText('Retry draft sync'));
   expect(await screen.findByText('Draft saved to your account — not submitted.')).toBeInTheDocument();
+  expect(screen.getByLabelText('2:4')).toBeChecked();
   expect(mocks.saveDraft.mock.calls[0]).toEqual(mocks.saveDraft.mock.calls[1]);
   mocks.saveDraft.mockRejectedValueOnce(new ClassroomRequestError('conflict', undefined, 409));
   fireEvent.click(screen.getByLabelText('2:3'));
