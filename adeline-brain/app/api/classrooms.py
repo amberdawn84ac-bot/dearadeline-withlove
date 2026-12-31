@@ -293,10 +293,17 @@ async def generate_json(policy, schema, context):
             + ", ".join(t.value for t in Track)
             + "\nIntegrate only tracks with a substantive connection; never force all ten into one lesson."
         )
-    if schema not in (QualityReview, Review, RubricReview):
-        subject = context.get("request") or context.get("subject") or context
+    # A map/outline has no source-binding fields; it plans inquiry, not citations.
+    # The blueprint plans the source activity, and only the practice scene is
+    # asked to attach the participant pair. Other scenes teach normally.
+    if schema is Blueprint or (schema is Scene and context.get("requested_scene", {}).get("purpose") == "practice"):
+        subject = context.get("request") or context
         if isinstance(subject, dict):
-            instructions += comparison_instruction(subject.get("topic", ""))
+            comparison = comparison_instruction(subject.get("topic", ""))
+            if schema is Blueprint:
+                comparison = comparison.replace("Attach at least two actual records for inspection",
+                                                "Plan one practice scene to inspect at least two actual records").replace("Use only supplied source IDs.", "Name supplied records in the brief; the scene author attaches their IDs.")
+            instructions += comparison
     if schema is QualityReview:
         context = {
             **context,

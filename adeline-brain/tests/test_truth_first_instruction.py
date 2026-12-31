@@ -1,4 +1,9 @@
 """Cross-track evidence constitution, source fidelity, and scoped regression."""
+import os
+from urllib.parse import urlparse
+
+import pytest
+
 from app.agents.persona import ADELINE_CLASSROOM_PERSONA, ADELINE_SYSTEM_PROMPT
 from app.curriculum.canonical_author import CANONICAL_LESSON_AUTHOR_SYSTEM_PROMPT
 from app.curriculum.classroom_review import POLICY
@@ -59,3 +64,25 @@ def test_source_provenance_survives_without_turning_metadata_into_original_text(
     for key in ("creator_or_issuer", "source_date", "holding_institution", "source_identifier", "resource_type", "availability"):
         assert item[key] == source[key]
     assert item["content"] == "Catalog description."
+
+
+# This uses the same disposable Postgres schema bootstrap as the existing CI.
+# No production database or real learner data is permitted.
+@pytest.mark.asyncio
+async def test_migrated_catalog_has_both_participant_perspectives_and_other_packs():
+    dsn = os.environ.get("POSTGRES_DSN")
+    if os.environ.get("ADELINE_ENV") != "test" or not dsn:
+        pytest.skip("Requires disposable CI database")
+    parsed = urlparse(dsn)
+    assert parsed.hostname in {"localhost", "127.0.0.1"} and parsed.path == "/adeline_test"
+    from app.services.resource_router import _history_catalog
+    from app.curriculum.truth_policy import CHEROKEE_VOICES, OTHER_PARTICIPANT_RECORDS
+    topic = "Compare cultural perspectives of American Indians and settlers regarding land ownership"
+    resources = await _history_catalog(ResourceQuery(topic=topic, track="TRUTH_HISTORY"), None)
+    ids = {item.id for item in resources}
+    assert CHEROKEE_VOICES | OTHER_PARTICIPANT_RECORDS <= ids
+    assert len(ids) >= 9
+    assert all(item.source_identifier and item.creator_or_issuer and item.evidence_scope for item in resources)
+    assert all(item.availability == "VERIFIED_ARCHIVE_ITEM" for item in resources)
+    dakota = await _history_catalog(ResourceQuery(topic="Dakota 38+2", track="TRUTH_HISTORY"), None)
+    assert "history:treaty-traverse-des-sioux-1851" in {item.id for item in dakota}

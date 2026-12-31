@@ -42,6 +42,8 @@ for migration in \
     20261003_unified_curriculum \
     20261019_learning_loop \
     20261224_parent_adeline_chat_history \
-    20261229_restore_component_interaction_log; do
+    20261226_history_source_catalog \
+    20261229_restore_component_interaction_log \
+    20261230_truth_first_cherokee_sources; do
     psql -v ON_ERROR_STOP=1 -f "prisma/migrations/$migration/migration.sql"
 done
