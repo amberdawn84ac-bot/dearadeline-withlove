@@ -96,8 +96,8 @@ async def test_legacy_consent_state_and_contact_are_atomic_in_disposable_postgre
                 "coppaVerified", "parentId", "parentName", "parentEmail", "coppaPendingToken",
                 "coppaTokenExpiresAt", username, "pinHash", "updatedAt"
             ) VALUES ($1, 'Fixture', $2, $3, ARRAY[]::text[], $4, $5, $6, $7,
-                $8, $9, $10, CASE WHEN $10 IS NULL THEN NULL ELSE NOW() + INTERVAL '1 hour' END,
-                $11, CASE WHEN $11 IS NULL THEN NULL ELSE 'fixture-pin-hash' END, NOW())""",
+                $8, $9, $10, CASE WHEN $10::text IS NULL THEN NULL ELSE NOW() + INTERVAL '1 hour' END,
+                $11, CASE WHEN $11::text IS NULL THEN NULL ELSE 'fixture-pin-hash' END, NOW())""",
             identity, f"{identity}@example.invalid", role, "5" if complete else None,
             complete, verified, parent_id, "Recorded guardian" if guardian else None,
             guardian, pending_token, username,
