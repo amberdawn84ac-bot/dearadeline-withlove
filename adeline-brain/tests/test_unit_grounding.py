@@ -66,3 +66,65 @@ async def test_catalog_outage_preserves_outline_but_drops_model_ids():
     with patch.object(unit_maps,"get_db_conn",AsyncMock(side_effect=RuntimeError("offline"))):
         result = await unit_maps.ground_outline(outline_nodes(),None)
     assert all(n.mapping_status=="unavailable" and not n.curriculum_candidates for n in result.nodes)
+
+
+def test_authoring_contract_requires_complete_map_and_separate_evidence():
+    from app.curriculum.classroom_authoring_contract import authoring_contract, validate_draft
+
+    schema = authoring_contract(unit_maps.AuthoredJourney, {})
+    assert schema["properties"]["nodes"]["minItems"] == 16
+    assert schema["properties"]["nodes"]["maxItems"] == 32
+    fields = schema["$defs"]["AuthoredNode"]
+    assert {"understanding", "independent_evidence", "needs"} <= set(fields["required"])
+    assert "curriculum_candidates" not in fields["properties"]
+
+    with pytest.raises(ValueError, match="at least 16"):
+        validate_draft(unit_maps.AuthoredJourney, outline_nodes(8).model_dump_json(), {})
+    with pytest.raises(ValueError, match="five distinct"):
+        validate_draft(unit_maps.AuthoredJourney, outline_nodes(16, 1).model_dump_json(), {})
+    data = outline_nodes()
+    data.nodes[0].independent_evidence = data.nodes[0].understanding
+    with pytest.raises(ValueError, match="separate, substantive"):
+        validate_draft(unit_maps.AuthoredJourney, data.model_dump_json(), {})
+    assert len(validate_draft(unit_maps.AuthoredBranch, outline_nodes(6).model_dump_json(), {}).nodes) == 6
+
+
+@pytest.mark.asyncio
+async def test_short_provider_map_is_repaired_before_returning_a_journey(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from app.api import classrooms
+
+    monkeypatch.setattr(classrooms, "GEMINI_API_KEY", "test")
+    monkeypatch.setattr(classrooms, "OPENAI_API_KEY", "")
+    monkeypatch.setattr(classrooms, "GROQ_API_KEY", "")
+    monkeypatch.setattr(classrooms, "_provider_retry_at", 0)
+
+    def response(outline):
+        return SimpleNamespace(choices=[SimpleNamespace(
+            message=SimpleNamespace(content=outline.model_dump_json()),
+            finish_reason="stop")], usage=None)
+
+    client = MagicMock()
+    client.chat.completions.create = AsyncMock(side_effect=[
+        response(outline_nodes(8)), response(outline_nodes(18)),
+    ])
+    manager = MagicMock()
+    manager.__aenter__ = AsyncMock(return_value=client)
+    manager.__aexit__ = AsyncMock(return_value=False)
+
+    async def ground(result, track):
+        return result
+
+    with (
+        patch("openai.AsyncOpenAI", return_value=manager),
+        patch.object(unit_maps, "enforce_rate_limit", AsyncMock()),
+        patch.object(unit_maps, "ground_outline", side_effect=ground),
+    ):
+        result = await unit_maps.outline(unit_maps.MapRequest(topic="Horse care", level="8"), "student")
+    assert len(result.nodes) == 18
+    calls = client.chat.completions.create.await_args_list
+    assert len(calls) == 2
+    assert "at least 16" in calls[1].kwargs["messages"][-1]["content"]
+    assert not any(node.curriculum_candidates for node in result.nodes)

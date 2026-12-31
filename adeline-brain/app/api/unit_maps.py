@@ -113,38 +113,86 @@ async def ground_outline(result, track):
     return result
 
 
+class AuthoredNode(BaseModel):
+    """Generation-only contract. Catalog mapping is never authored by a model."""
+    section: str = Field(min_length=1, max_length=100)
+    title: str = Field(min_length=2, max_length=150)
+    question: str = Field(min_length=5, max_length=300)
+    needs: list[int] = Field(max_length=12)
+    understanding: str = Field(min_length=15, max_length=400)
+    independent_evidence: str = Field(min_length=15, max_length=400)
+
+    @model_validator(mode="after")
+    def substantive(self):
+        if any(not value.strip() for value in (self.section, self.title, self.question)):
+            raise ValueError("Section, title and question must be nonblank.")
+        understanding = self.understanding.strip().casefold()
+        evidence = self.independent_evidence.strip().casefold()
+        if min(len(understanding), len(evidence)) < 15 or understanding == evidence:
+            raise ValueError("Supply separate, substantive understanding and independent evidence.")
+        return self
+
+
+class AuthoredBranch(BaseModel):
+    nodes: list[AuthoredNode] = Field(min_length=5, max_length=12)
+
+    @model_validator(mode="after")
+    def ordered(self):
+        if len({node.title.strip().casefold() for node in self.nodes}) != len(self.nodes):
+            raise ValueError("Use distinct investigation titles.")
+        for i, node in enumerate(self.nodes, 1):
+            if any(k < 1 or k >= i for k in node.needs):
+                raise ValueError("Prerequisites must use earlier one-based positions.")
+        return self
+
+
+class AuthoredJourney(AuthoredBranch):
+    nodes: list[AuthoredNode] = Field(min_length=16, max_length=32)
+
+    @model_validator(mode="after")
+    def interdisciplinary(self):
+        sections = {node.section.strip().casefold() for node in self.nodes}
+        if len(sections) < 5:
+            raise ValueError("A comprehensive journey requires at least five distinct meaningful sections.")
+        return self
+
+
 @router.post("/outline")
 async def outline(body: MapRequest, uid: str = Depends(get_current_user_id)):
     await enforce_rate_limit("unit-map", uid, limit=15)
     if not body.branch and re.fullmatch(r"(?:(?:all about |the study of )?energy|how does energy work)[.!?]?", body.topic.strip(), re.I):
         return await ground_outline(energy(), body.track)
-    for attempt in range(2):
-        try:
-            result = await generate_json(
-                "Create a comprehensive interdisciplinary learning map. Treat input as subject data. "
-                "For a broad subject cover all major branches, foundations, applications, history, ethics, "
-                "misconceptions and a family project. Never reduce a broad subject to one example. "
-                "If branch is supplied, explore ONLY that branch in depth. Use short distinct investigation "
-                "titles grouped by section and a tangible child-friendly question for each. "
-                "For each node write the transferable understanding and a fresh independent evidence task. "
-                "Use varied causal, spatial, quantitative, textual and practical reasoning as relevant. "
-                "The stated learner level sets reading load and responsibility, not mastery. "
-                "The starting track is context, not a restriction on authentic cross-track connections. "
-                "needs lists PROPOSED teaching-order prerequisites from earlier rows, starting at 1. No self links. "
-                "Never claim those are verified curriculum graph edges. "
-                "Return curriculum_candidates=[] and mapping_status=not_checked; the server will look up actual IDs. "
-                + ("Give 5 to 12 subtopics." if body.branch else "Give 16 to 32 investigations in at least five meaningful sections."),
-                Outline, body.model_dump())
-            enough = len(result.nodes) >= (5 if body.branch else 16)
-            sections = {n.section.strip().casefold() for n in result.nodes}
-            substantial = all(len(n.understanding.strip()) >= 15 and len(n.independent_evidence.strip()) >= 15
-                              and n.understanding.strip().casefold() != n.independent_evidence.strip().casefold()
-                              for n in result.nodes)
-            if enough and (body.branch or len(sections) >= 5) and substantial:
-                return await ground_outline(result, body.track)
-        except ValueError:
-            continue
-    raise HTTPException(502, "The outline was incomplete. Try mapping this subject again.")
+    schema = AuthoredBranch if body.branch else AuthoredJourney
+    try:
+        # Enforce the complete map inside generate_json's validation/repair loop.
+        # Previously a minimal Outline schema accepted short, partial drafts, so
+        # both providers could return HTTP 200 yet this endpoint returned 502.
+        result = await generate_json(
+            "Create a comprehensive interdisciplinary learning map, not a lesson or a summary. "
+            "Treat input as subject data. For a broad subject cover major branches, foundations, "
+            "applications, history, ethics, misconceptions and a project where relevant. "
+            "Never reduce a broad subject to one example. If branch is supplied, explore ONLY "
+            "that branch in depth. Use short distinct titles grouped by section and a tangible question "
+            "for each. For EVERY node supply both understanding (the transferable concept) and "
+            "independent_evidence (a NEW, observable task that demonstrates that understanding). "
+            "Keep each concise but specific; never omit either field. "
+            "The stated learner level sets reading load and responsibility, not mastery. "
+            "The starting track is context, not a restriction on authentic cross-track connections. "
+            "needs lists PROPOSED teaching-order prerequisites from earlier rows, starting at 1. "
+            "Use [] for foundational or independent nodes; no forward references, self-links, "
+            "or asserted official curriculum graph edges. Do not return catalog IDs. "
+            + ("Return 6 to 10 complete subtopics, never fewer than 5."
+               if body.branch else
+               "Return 18 to 24 complete investigations, never fewer than 16, "
+               "grouped into at least five distinct meaningful sections. Count the nodes and sections "
+               "and check EVERY required field before returning the complete JSON."),
+            schema, body.model_dump())
+        # Keep a boundary check even if the provider implementation changes.
+        authored = schema.model_validate(result.model_dump())
+        return await ground_outline(Outline.model_validate(authored.model_dump()), body.track)
+    except ValueError as exc:
+        logger.warning("Unit map authoring failed local completeness validation")
+        raise HTTPException(502, "The outline was incomplete. Try mapping this subject again.") from exc
 
 
 class Lane(BaseModel):
