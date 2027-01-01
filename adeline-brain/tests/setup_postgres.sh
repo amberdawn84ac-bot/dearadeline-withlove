@@ -44,6 +44,8 @@ for migration in \
     20261224_parent_adeline_chat_history \
     20261226_history_source_catalog \
     20261229_restore_component_interaction_log \
-    20261230_truth_first_cherokee_sources; do
+    20261230_truth_first_cherokee_sources \
+    20270101_billing_capacity_and_event_fence; do
     psql -v ON_ERROR_STOP=1 -f "prisma/migrations/$migration/migration.sql"
 done
+

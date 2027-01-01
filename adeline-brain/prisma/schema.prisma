@@ -332,12 +332,24 @@ model Subscription {
   stripeCustomerId     String?
   stripeSubscriptionId String?
   stripePriceId        String?
+  legacyTier           String?
+  stripeGeneration     BigInt?
+  stripeEventCreated   BigInt?
+  stripeObservationMs  BigInt?
+  stripeEventId        String?
   tier                 String    @default("FREE")
   status               String    @default("ACTIVE")
   currentPeriodEnd     DateTime?
   cancelAtPeriodEnd    Boolean   @default(false)
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
+}
+
+model StripeSubscriptionState {
+  stripeSubscriptionId String @id
+  userId               String?
+  generation           BigInt?
+  canceled             Boolean @default(false)
 }
 
 model LearningRecord {
@@ -958,3 +970,4 @@ model HistorySourceCatalog {
 
   @@index([topicPack])
 }
+

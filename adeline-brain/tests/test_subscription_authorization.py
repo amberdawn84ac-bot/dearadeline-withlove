@@ -1,5 +1,6 @@
 """Subscription writes require a service secret and reads are account-owned."""
-from unittest.mock import AsyncMock
+from contextlib import asynccontextmanager
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import FastAPI
@@ -12,7 +13,9 @@ PAYLOAD = {
     "user_id": "other", "stripe_customer_id": "cus_test",
     "stripe_subscription_id": "sub_test", "stripe_price_id": "price_test",
     "tier": "FAMILY", "status": "TRIALING",
-    "current_period_end": "2027-01-06T00:00:00Z",
+    "current_period_end": "2099-01-06T00:00:00Z",
+    "stripe_generation": 100, "event_created": 120,
+    "observed_at_ms": 120001, "event_id": "evt_fixture",
 }
 
 
@@ -43,18 +46,27 @@ def test_missing_service_config_fails_closed(client, monkeypatch):
 
 def test_signed_relay_can_update_existing_account_and_cancel_is_idempotent(client, monkeypatch):
     conn = AsyncMock()
-    conn.fetchval.return_value = True
-    conn.fetchrow.return_value = {"userId": "other", "stripeCustomerId": "cus_test",
-                                  "stripeSubscriptionId": "sub_test", "tier": "FAMILY",
-                                  "status": "TRIALING", "currentPeriodEnd": None,
-                                  "cancelAtPeriodEnd": False}
+    @asynccontextmanager
+    async def transaction():
+        yield
+    conn.transaction = MagicMock(side_effect=transaction)
+    conn.fetchval.side_effect = ["other", False]
+    row = {"userId": "other", "stripeCustomerId": "cus_test",
+           "stripeSubscriptionId": "sub_test", "tier": "FAMILY",
+           "status": "TRIALING", "currentPeriodEnd": None,
+           "cancelAtPeriodEnd": False}
+    conn.fetchrow.side_effect = [None, None, row]
+    conn.fetch.return_value = []
     conn.execute.return_value = "UPDATE 0"
     monkeypatch.setattr(subscriptions, "_get_conn", AsyncMock(return_value=conn))
     headers = {"X-Adeline-Billing-Sync": SECRET}
     assert client.post("/subscriptions/upsert", json=PAYLOAD, headers=headers).json()["status"] == "TRIALING"
     assert client.post("/subscriptions/cancel", json={"stripe_subscription_id": "sub_test"},
                        headers=headers).json() == {"ok": True, "matched": False}
-    conn.fetchval.return_value = False
+    conn.fetchval.side_effect = [None]
     conn.execute.reset_mock()
     assert client.post("/subscriptions/upsert", json=PAYLOAD, headers=headers).status_code == 404
-    conn.execute.assert_not_awaited()
+    # Transaction lock is permitted; no table INSERT/UPDATE may follow.
+    assert conn.execute.await_count == 1
+    assert "pg_advisory_xact_lock" in conn.execute.call_args.args[0]
+

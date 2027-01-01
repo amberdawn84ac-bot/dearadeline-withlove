@@ -312,6 +312,8 @@ async def add_student(
         now = datetime.now(timezone.utc)
         
         async with conn.transaction():
+            from app.api.subscriptions import assert_parent_creation_capacity
+            await assert_parent_creation_capacity(conn, parent_id)
             # createdAt/updatedAt are "timestamp without time zone" columns --
             # binding a tz-aware Python datetime (datetime.now(timezone.utc))
             # here throws "can't subtract offset-naive and offset-aware
@@ -949,3 +951,4 @@ async def remove_student(
         logger.info(f"[Parent] Removed student {student_id} from parent {parent_id}")
         
         return {"message": "Student removed from family"}
+

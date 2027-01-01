@@ -19,7 +19,7 @@ vi.mock('@/lib/server/billing', () => ({ sendBillingEvent: boundary.relay }))
 
 const SECRET = 'whsec_local_fixture_never_a_real_secret'
 const CURRENT_SUB = {
-  id: 'sub_current_fixture', metadata: { userId: 'parent_fixture', tier: 'STUDENT' },
+  id: 'sub_current_fixture', created: 100, livemode: false, metadata: { userId: 'parent_fixture', tier: 'STUDENT' },
   customer: 'cus_fixture', status: 'trialing', current_period_end: 1_799_539_200,
   cancel_at_period_end: false, items: { data: [{ price: { id: 'price_family_fixture' } }] },
 }
@@ -29,9 +29,9 @@ const staleEvent = {
 }
 
 function signedRequest(type: string, object: Record<string, unknown>, options: {
-  signature?: string | null; timestamp?: number; tamper?: boolean
+  signature?: string | null; timestamp?: number; tamper?: boolean; livemode?: boolean; created?: number; eventId?: string
 } = {}) {
-  const body = JSON.stringify({ id: 'evt_fixture', object: 'event', type, data: { object } })
+  const body = JSON.stringify({ id: options.eventId ?? 'evt_fixture', object: 'event', type, created: options.created ?? 120, livemode: options.livemode ?? false, data: { object } })
   const time = options.timestamp ?? Math.floor(Date.now() / 1000)
   const digest = createHmac('sha256', SECRET).update(`${time}.${body}`).digest('hex')
   const header = options.signature === undefined ? `t=${time},v1=${digest}` : options.signature
@@ -44,6 +44,7 @@ function signedRequest(type: string, object: Record<string, unknown>, options: {
 
 beforeEach(() => {
   vi.stubEnv('STRIPE_WEBHOOK_SECRET', SECRET)
+  vi.stubEnv('STRIPE_SECRET_KEY', 'sk_test_fixture_only')
   boundary.retrieve.mockRejectedValue(new Error('No unconfigured subscription lookup allowed'))
   boundary.relay.mockResolvedValue(undefined)
 })
@@ -68,6 +69,39 @@ describe('Stripe webhook signature and delivery boundary (offline)', () => {
     expect(boundary.relay).not.toHaveBeenCalled()
   })
 
+  it('rejects wrong-mode signed events and mismatched retrieved subscriptions', async () => {
+    const type = 'customer.subscription.updated'
+    expect((await POST(signedRequest(type, staleEvent, { livemode: true }))).status).toBe(400)
+    expect(boundary.retrieve).not.toHaveBeenCalled()
+    boundary.retrieve.mockResolvedValue({ ...CURRENT_SUB, livemode: true })
+    expect((await POST(signedRequest(type, staleEvent))).status).toBe(500)
+    boundary.retrieve.mockResolvedValue({ ...CURRENT_SUB, id: 'sub_other_fixture' })
+    expect((await POST(signedRequest(type, staleEvent))).status).toBe(500)
+    expect(boundary.relay).not.toHaveBeenCalled()
+  })
+
+  it('fences a delayed lookup using its retrieval start, not relay completion', async () => {
+    let release: (sub: typeof CURRENT_SUB) => void = () => undefined
+    boundary.retrieve.mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
+      .mockResolvedValueOnce({ ...CURRENT_SUB, status: 'past_due' })
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1799539000000)
+    try {
+      const earlier = POST(signedRequest('customer.subscription.updated', staleEvent, { eventId: 'evt_early' }))
+      await vi.waitFor(() => expect(boundary.retrieve).toHaveBeenCalledTimes(1))
+      now.mockReturnValue(1799539001000)
+      expect((await POST(signedRequest('customer.subscription.updated', staleEvent, { eventId: 'evt_late' }))).status).toBe(200)
+      now.mockReturnValue(1799539002000)
+      release(CURRENT_SUB)
+      expect((await earlier).status).toBe(200)
+      expect(boundary.relay.mock.calls).toEqual([
+        ['upsert', expect.objectContaining({ event_id: 'evt_late', observed_at_ms: 1799539001000, status: 'PAST_DUE' })],
+        ['upsert', expect.objectContaining({ event_id: 'evt_early', observed_at_ms: 1799539000000, status: 'TRIALING' })],
+      ])
+    } finally {
+      now.mockRestore()
+    }
+  })
+
   it('re-reads current subscription state rather than trusting an old event, on every duplicate delivery', async () => {
     boundary.retrieve.mockResolvedValue(CURRENT_SUB)
     const expected = {
@@ -76,6 +110,9 @@ describe('Stripe webhook signature and delivery boundary (offline)', () => {
       tier: 'FAMILY', status: 'TRIALING',
       current_period_end: new Date(CURRENT_SUB.current_period_end * 1000).toISOString(),
       cancel_at_period_end: false,
+      stripe_generation: 100, event_created: 120, event_id: 'evt_fixture',
+      observed_at_ms: expect.any(Number),
+
     }
     for (let i = 0; i < 2; i++) {
       const response = await POST(signedRequest('customer.subscription.updated', staleEvent))
@@ -83,8 +120,8 @@ describe('Stripe webhook signature and delivery boundary (offline)', () => {
       expect(await response.json()).toEqual({ received: true })
     }
     expect(boundary.retrieve.mock.calls).toEqual([[CURRENT_SUB.id], [CURRENT_SUB.id]])
-    // This proves identical relay payloads, NOT transactional or concurrent
-    // database idempotency; the latter is a distinct integration gate.
+    // Duplicate deliveries retain signed event identity and observation start;
+    // persistence performs transactional ordering and deduplication.
     expect(boundary.relay.mock.calls).toEqual([['upsert', expected], ['upsert', expected]])
   })
 
@@ -139,3 +176,4 @@ describe('Stripe webhook signature and delivery boundary (offline)', () => {
     expect(boundary.relay).not.toHaveBeenCalled()
   })
 })
+
