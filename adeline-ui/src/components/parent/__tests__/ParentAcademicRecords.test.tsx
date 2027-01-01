@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import ParentAcademicRecords from '../ParentAcademicRecords';
 
 const mocks = vi.hoisted(() => ({
@@ -16,7 +16,7 @@ vi.mock('@/components/transcript/OSRHEDashboard', () => ({
   OSRHEDashboard: ({ studentId }: { studentId: string }) => <div>Recorded progress for {studentId}</div>,
 }));
 
-let click: ReturnType<typeof vi.fn>;
+let click: Mock<() => void>;
 let restoreClick: () => void;
 let create: ReturnType<typeof vi.fn>;
 let revoke: ReturnType<typeof vi.fn>;
