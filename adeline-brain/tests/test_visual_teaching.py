@@ -150,9 +150,9 @@ def test_new_table_scene_rejects_data_in_fields_the_renderer_does_not_show():
 @pytest.mark.asyncio
 async def test_visual_cache_revision_isolated_but_saved_attempt_locks_survive():
     request = api.ClassroomRequest(topic="Synthetic fractions", track=Track.APPLIED_MATHEMATICS, level="6")
-    assert VISUAL_CONTRACT_REVISION == "visual-first-v3"
+    assert VISUAL_CONTRACT_REVISION == "visual-first-v4"
     assert CLASSROOM_AUTHORING_REVISION == "rich-lessons-v2"
-    with patch.object(api, "VISUAL_CONTRACT_REVISION", "visual-first-v2"):
+    with patch.object(api, "VISUAL_CONTRACT_REVISION", "visual-first-v3"):
         legacy_slug = api.classroom_slug(request, "student")
     assert legacy_slug != api.classroom_slug(request, "student")
     lesson = fraction_classroom()
@@ -392,3 +392,38 @@ def test_new_independent_evidence_rejects_learner_visible_worked_example(purpose
         }
         contract = api.authoring_response_format(provider, Scene, context)["json_schema"]["schema"]
         assert contract["properties"]["worked_example"] == {"type": "null"}
+
+@pytest.mark.parametrize("field", ["actions", "steps", "visual"])
+def test_independent_fraction_check_rejects_reused_worked_pair_in_visible_fields(field):
+    from app.curriculum.classroom_quality import reject_reused_fraction_comparison
+
+    prior = [{"worked_example": "Multiply 1/3 by 2/2 to get the equivalent fraction 2/6."}]
+    brief = {"purpose": "independent_check", "objective": "Compare equivalent fractions independently."}
+    scene = {"worked_example": None, "learner_task": "Compare the supplied fractions."}
+    if field == "actions":
+        scene[field] = [{"text": "Shade 2/6 and 1/3; compare the areas."}]
+    elif field == "steps":
+        scene[field] = ["Draw 2/6 and 1/3."]
+    else:
+        scene[field] = {"elements": [
+            {"type": "fraction_area", "values": [2, 6]},
+            {"type": "fraction_area", "values": [1, 3]},
+        ]}
+    with pytest.raises(ValueError, match="repeats an already solved pair"):
+        reject_reused_fraction_comparison(scene, brief, prior)
+    # One familiar operand with a new comparison is not the old solved pair.
+    reject_reused_fraction_comparison({"steps": ["Compare 1/3 and 3/8."]}, brief, prior)
+    reject_reused_fraction_comparison({"steps": ["Compare 2/4 and 4/8."]}, brief, prior)
+    reject_reused_fraction_comparison(scene, {**brief, "purpose": "practice"}, prior)
+    reject_reused_fraction_comparison(scene, {**brief, "objective": "Inspect source records."}, prior)
+
+def test_new_authoring_invokes_fraction_repeat_guard_before_accepting_scene():
+    lesson = fraction_classroom()
+    scene = lesson.scenes[1].model_dump()
+    scene["worked_example"] = None
+    scene["actions"] = [{"role_id": "adeline", "text": "Draw 1/3 and 2/6."}]
+    brief = {**lesson.blueprint.scenes[1].model_dump(),
+             "purpose": "independent_check", "objective": "Compare equivalent fractions."}
+    with pytest.raises(ValueError, match="repeats an already solved pair"):
+        validate_teaching_scene(Scene(**scene), brief,
+                                [{"worked_example": "1/3 and 2/6 are equivalent."}], [])

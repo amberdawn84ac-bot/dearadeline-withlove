@@ -95,6 +95,63 @@ def independent_evidence_scene(brief: dict) -> bool:
     )
 
 
+
+def _fraction_operands(value) -> set[tuple[int, int]]:
+    """Exact written operands, not reduced fraction equivalence classes."""
+    if isinstance(value, str):
+        return {
+            (int(n), int(d)) for n, d in re.findall(r"(?<!\d)(\d{1,6})\s*/\s*(\d{1,6})(?!\d)", value)
+            if int(d) > 0
+        }
+    if isinstance(value, list):
+        return set().union(*(_fraction_operands(item) for item in value))
+    if isinstance(value, dict):
+        result = set().union(*(_fraction_operands(item) for item in value.values()))
+        if value.get("type") == "fraction_area":
+            operands = value.get("values") or []
+            if len(operands) == 2 and all(
+                isinstance(n, (int, float)) and not isinstance(n, bool) and float(n).is_integer()
+                for n in operands
+            ):
+                n, d = (int(operand) for operand in operands)
+                if d > 0:
+                    result.add((n, d))
+        return result
+    return set()
+
+
+def reject_reused_fraction_comparison(scene: dict, brief: dict, previous: list[dict]) -> None:
+    """Reject exact reuse of a previously solved equivalent-fraction pair.
+
+    This narrow check is intentionally not a general answer-leak detector.
+    Preserve fresh comparisons with one familiar operand and other subjects'
+    legitimate references to supplied data. A teacher still reviews prose,
+    tasks, coaching and other forms of answer leakage.
+    """
+    if not independent_evidence_scene(brief):
+        return
+    objective = " ".join(str(brief.get(key) or "") for key in ("title", "objective", "brief", "evidence")).casefold()
+    if not re.search(r"\bequivalent fractions?\b|\bfraction equivalen(?:ce|cy)\b", objective):
+        return
+    visible = {
+        key: scene.get(key) for key in (
+            "content", "key_points", "actions", "learner_task", "success_criteria",
+            "family_roles", "visual", "steps", "materials",
+        )
+    }
+    if scene.get("question"):
+        visible["question"] = scene["question"].get("prompt")
+    current = _fraction_operands(visible)
+    for prior in previous:
+        shared = current & _fraction_operands(prior.get("worked_example"))
+        if any(a != b and a[0] * b[1] == b[0] * a[1] for a in shared for b in shared):
+            raise ValueError(
+                "Independent fraction comparison repeats an already solved pair. "
+                "Use fresh unsolved operands; do not reveal the comparison answer in narration, "
+                "steps, visuals, or participation instructions."
+            )
+
+
 def validate_teaching_scene(
     scene: Scene, brief: dict, previous: list[dict], sources: list[dict]
 ) -> None:
@@ -103,6 +160,7 @@ def validate_teaching_scene(
             "Independent evidence cannot include a worked_example. Set it to null. "
             "Give concrete fresh unsolved inputs, with support limited to access and materials."
         )
+    reject_reused_fraction_comparison(scene.model_dump(), brief, previous)
     roles = {normalized(value) for value in scene.family_roles.values()}
     if len(roles) != 3 or "" in roles:
         raise ValueError(

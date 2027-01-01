@@ -14,7 +14,7 @@ from app.schemas.api_models import Track
 CLASSROOM_VERSION = "openmaic-classroom-v1"
 CLASSROOM_AUTHORING_REVISION = "rich-lessons-v2"
 RUBRIC_CONTRACT_REVISION = "autonomous-rubrics-v1"
-VISUAL_CONTRACT_REVISION = "visual-first-v3"
+VISUAL_CONTRACT_REVISION = "visual-first-v4"
 TARGET_BINDING_REVISION = "scene-target-bindings-v1"
 
 TeachingRepresentation = Literal[
@@ -754,6 +754,10 @@ Family roles for these independent tasks must protect independent work:
 only facilitate access, materials, safe setup, or waiting until submission;
 do not formulate reasoning, supply or check answers, or collaborate before
 the learner submits. Give age-appropriate access support without coaching.
+For equivalent-fraction comparisons, do not reuse both written operands of a
+solved pair from the worked example anywhere in the new independent scene.
+Use fresh unsolved data including comparisons where the learner decides the
+relationship; no pre-identified equivalent pair, demonstration, or coaching.
 Use a fresh example with its own data and independent response. Fraction amounts
 modeled side by side must make equal-sized wholes and equal subdivisions
 explicit (unless intentionally investigating different whole sizes); distinguish
