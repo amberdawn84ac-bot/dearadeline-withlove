@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, ValidationError
 from app.agents.persona import ADELINE_CLASSROOM_PERSONA
 from app.curriculum.truth_policy import (
     TRUTH_POLICY_REVISION, authoring_truth_policy, comparison_instruction,
-    cherokee_land_inquiry, participant_comparison,
+    cherokee_land_inquiry, participant_comparison, reviewed_archive_primary_ids,
 )
 from app.api.middleware import verify_learner_author, verify_student_access
 from app.config import (
@@ -1011,8 +1011,11 @@ async def prepare_classroom(
             source_context = (
                 packet.get("resources", []) if isinstance(packet, dict) else []
             )
+            supplied_sources = list(available_sources(
+                source_context, include_catalog=False, topic=body.topic
+            ).values())
             if cherokee_land_inquiry(body.topic) and not participant_comparison(
-                item.get("id") for item in source_context if item.get("availability") == "VERIFIED_ARCHIVE_ITEM"
+                reviewed_archive_primary_ids(supplied_sources)
             ):
                 raise HTTPException(503, "The comparative Cherokee source records are temporarily unavailable. Retry before teaching this investigation.")
             shared_plan = canonical_metadata.get("classroom_blueprint")
@@ -1025,11 +1028,7 @@ async def prepare_classroom(
                     {
                         **body.model_dump(mode="json"),
                         "learner_context": learners.authoring_context(),
-                        "supplied_resources": list(
-                            available_sources(
-                                source_context, include_catalog=False, topic=body.topic
-                            ).values()
-                        ),
+                        "supplied_resources": supplied_sources,
                         "curriculum_targets": curriculum_targets,
                         "instructional_context": instructional_context,
                         "skill_binding_contract": TARGET_BINDING_REVISION,

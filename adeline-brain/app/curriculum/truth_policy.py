@@ -1,6 +1,6 @@
 """Shared truth-first instructional constitution, independent of provider and track."""
 
-TRUTH_POLICY_REVISION = "truth-first-2026-12-30-v1"
+TRUTH_POLICY_REVISION = "truth-first-2026-12-31-v2"
 
 TRUTH_FIRST_POLICY = """NONNEGOTIABLE TRUTH-FIRST AND BIBLICAL WORLDVIEW (ALL TEN TRACKS)
 Teach actual truth, not a politically, commercially, religiously or socially preferred
@@ -89,6 +89,34 @@ def cherokee_land_inquiry(topic):
         "indian removal", "cherokee land", "cherokee property", "cherokee sovereignty")) or (
         "land ownership" in topic and any(term in topic for term in ("american indian", "native american", "indigenous"))
         and "settler" in topic)
+
+
+def reviewed_archive_primary_ids(sources):
+    """Only actual supplied, reviewed original-record links qualify.
+
+    The normalized classroom and teaching-guide packets carry provenance
+    separately from link metadata. A known catalog ID by itself is not proof
+    that the record is present, available, original or independently reviewed.
+    """
+    from urllib.parse import urlparse
+
+    def usable(source):
+        url = source.get("url")
+        boundary = source.get("source_claim_boundary")
+        try:
+            parsed = urlparse(url) if isinstance(url, str) else None
+        except ValueError:
+            return False
+        return (
+            isinstance(source.get("id"), str) and bool(source["id"].strip())
+            and source.get("resource_type") == "PRIMARY_SOURCE"
+            and source.get("availability") == "VERIFIED_ARCHIVE_ITEM"
+            and isinstance(boundary, str) and bool(boundary.strip())
+            and source.get("evidence_scope") == "link_metadata"
+            and parsed is not None and parsed.scheme == "https" and bool(parsed.netloc)
+        )
+
+    return {source["id"] for source in sources if usable(source)}
 
 
 def participant_comparison(ids):

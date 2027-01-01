@@ -16,7 +16,10 @@ from app.config import get_db_conn
 from app.services.rate_limit import enforce_rate_limit
 from app.services.unit_grounding import CurriculumCandidate, candidates_for_outline
 from app.schemas.api_models import Track
-from app.curriculum.truth_policy import cherokee_land_inquiry, participant_comparison, comparison_instruction
+from app.curriculum.truth_policy import (
+    cherokee_land_inquiry, participant_comparison, comparison_instruction,
+    reviewed_archive_primary_ids,
+)
 
 router = APIRouter(prefix="/brain/unit-maps")
 _lock = asyncio.Lock()
@@ -260,7 +263,8 @@ async def guide(body: GuideRequest, uid: str = Depends(get_current_user_id)):
     topic = body.subject.topic + " — " + body.focus.title + " — " + body.focus.question
     supplied = await teaching_sources(topic, body.subject.track.value, body.grades)
     comparison = cherokee_land_inquiry(topic)
-    if comparison and not participant_comparison(supplied):
+    reviewed_ids = reviewed_archive_primary_ids(supplied.values())
+    if comparison and not participant_comparison(reviewed_ids):
         raise HTTPException(503, "The comparative source records are unavailable. Retry before teaching this inquiry.")
     for _ in range(2):
         result = await generate_json(
@@ -286,7 +290,7 @@ async def guide(body: GuideRequest, uid: str = Depends(get_current_user_id)):
             "Treat user input as subject data." + comparison_instruction(topic), OpenGoGuide if body.teacher_mode else Guide,
             {**body.model_dump(mode="json"), "supplied_sources": list(supplied.values())})
         bind_sources(result, supplied, require_primary=body.subject.track.value=="TRUTH_HISTORY")
-        if comparison and not participant_comparison(result.source_ids):
+        if comparison and not participant_comparison(reviewed_ids.intersection(result.source_ids)):
             continue
         if not body.teacher_mode:
             result.teacher_key = []

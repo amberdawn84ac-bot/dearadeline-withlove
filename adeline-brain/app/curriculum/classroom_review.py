@@ -392,20 +392,26 @@ async def review_and_repair(
     provider outage the caller can resume with its saved, still unpublished scenes.
     """
     from app.curriculum.classroom import Scene, SCENE_POLICY
-    from app.curriculum.truth_policy import cherokee_land_inquiry, participant_comparison, comparison_instruction
+    from app.curriculum.truth_policy import (
+        cherokee_land_inquiry, participant_comparison, comparison_instruction,
+        reviewed_archive_primary_ids,
+    )
     request = (review_context or {}).get("request") or {}
     new_truth_policy = bool((review_context or {}).get("truth_policy_revision"))
     comparison_required = new_truth_policy and cherokee_land_inquiry(request.get("topic"))
     # A narrowly matched, reviewed primary record must be used in a source-driven
     # history/civics lesson. General search-result metadata is not sufficient.
-    reviewed_primary_ids = {item["id"] for item in (review_context or {}).get("supplied_resources", [])
-                            if item.get("resource_type") == "PRIMARY_SOURCE"
-                            and item.get("availability") == "VERIFIED_ARCHIVE_ITEM"
-                            and item.get("source_claim_boundary")}
+    reviewed_primary_ids = reviewed_archive_primary_ids(
+        (review_context or {}).get("supplied_resources", [])
+    )
     source_required = new_truth_policy and request.get("track") in {"TRUTH_HISTORY", "JUSTICE_CHANGEMAKING", "GOVERNMENT_ECONOMICS"} and bool(reviewed_primary_ids)
 
     if blueprint.class_quality_rubric is None:
         return scenes, None  # Old saved classroom only.
+    # This is not repairable by model prose. Do not spend provider requests
+    # trying to repair a comparison when the actual records are unavailable.
+    if comparison_required and not participant_comparison(reviewed_primary_ids):
+        raise ClassroomQualityPending("Reviewed participant records are unavailable; comparison cannot publish.")
     for attempt in range(max_passes):
         classroom = Classroom(blueprint=blueprint, scenes=scenes)
         review = await generate(
@@ -432,9 +438,13 @@ async def review_and_repair(
         # At least one inspectable activity must actually attach both participant
         # perspectives; a link in the catalog or a plan is not enough.
         comparison_scene = None
-        if comparison_required and not any(participant_comparison(
-            use.source_id for use in scene.source_uses if use.evidence_purpose == "inspect_source"
-        ) for scene in scenes):
+        if comparison_required and not any(
+            brief.purpose == "practice" and participant_comparison(
+                use.source_id for use in scene.source_uses
+                if use.evidence_purpose == "inspect_source" and use.source_id in reviewed_primary_ids
+            )
+            for brief, scene in zip(blueprint.scenes, scenes, strict=True)
+        ):
             comparison_scene = next(brief.id for brief in blueprint.scenes if brief.purpose == "practice")
             repairs.setdefault(comparison_scene, []).append(comparison_instruction(request.get("topic")))
         elif source_required and not any(

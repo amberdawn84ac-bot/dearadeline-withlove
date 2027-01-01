@@ -97,3 +97,64 @@ def test_source_records_are_server_bound_not_model_authored():
     day.guide.source_ids = ["invented"]
     with pytest.raises(HTTPException):
         weekly.bind_sources(day.guide, {"verified": original})
+
+
+
+@pytest.mark.asyncio
+async def test_family_source_projection_preserves_reviewed_archive_boundary(monkeypatch):
+    from app.curriculum.truth_policy import participant_comparison, reviewed_archive_primary_ids
+    from app.services.resource_router import resource_router
+    from tests.instructional_source_fixture import cherokee_records
+
+    records = cherokee_records()
+    monkeypatch.setattr(resource_router, "search", AsyncMock(return_value={"resources": records}))
+    sources = await weekly.teaching_sources("Cherokee land ownership", "TRUTH_HISTORY", ["6"])
+    assert participant_comparison(reviewed_archive_primary_ids(sources.values()))
+    for source in sources.values():
+        assert source["evidence_scope"] == "link_metadata"
+        assert source["source_claim_boundary"]
+        assert source["resource_type"] == "PRIMARY_SOURCE"
+        assert source["availability"] == "VERIFIED_ARCHIVE_ITEM"
+
+
+@pytest.mark.asyncio
+async def test_focus_and_week_refuse_unreviewed_known_participant_pair_before_provider(monkeypatch):
+    from tests.instructional_source_fixture import cherokee_source_context
+
+    sources = {source["id"]: source for source in cherokee_source_context()}
+    # The IDs have been reviewed elsewhere, but this supplied packet contains
+    # only catalog search results for the other side of the dispute.
+    sources = {identity: ({**source, "source_claim_boundary": None}
+                          if identity != "history:cherokee-laws-1828" else source)
+               for identity, source in sources.items()}
+    monkeypatch.setattr(weekly, "teaching_sources", AsyncMock(return_value=sources))
+    provider = AsyncMock(side_effect=AssertionError("Missing records are not a prose repair."))
+    monkeypatch.setattr(maps, "generate_json", provider)
+    monkeypatch.setattr(maps, "enforce_rate_limit", AsyncMock())
+    focus = maps.GuideRequest(
+        subject=maps.ClassroomRequest(topic="Cherokee land ownership", track="TRUTH_HISTORY"),
+        focus=maps.Node(section="History", title="Land ownership", question="What did the treaties establish?"),
+        grades=["6"], depth="foundation", options=[],
+    )
+    with pytest.raises(HTTPException) as denied:
+        await maps.guide(focus, uid="synthetic-parent")
+    assert denied.value.status_code == 503
+
+    snapshot = {"week": "2027-01-03", "source": None, "stamp": "fingerprint",
+                "students": [{"grade": "6", "interests": [], "next": [], "courses": [],
+                    "records_available": True, "credit_gaps": [], "saved_priorities": [], "plan_date": None}]}
+    monkeypatch.setattr(weekly, "context", AsyncMock(return_value=snapshot))
+
+    class Conn:
+        async def fetchrow(self, sql, owner, item):
+            return None
+    @asynccontextmanager
+    async def database():
+        yield Conn()
+    monkeypatch.setattr(maps, "database", database)
+    with pytest.raises(HTTPException) as denied:
+        await weekly.prepare("synthetic-parent", maps.WeekRequest(
+            direction="Cherokee land ownership", track="TRUTH_HISTORY",
+        ))
+    assert denied.value.status_code == 503
+    provider.assert_not_awaited()

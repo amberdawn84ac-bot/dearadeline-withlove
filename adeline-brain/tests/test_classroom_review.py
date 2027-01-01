@@ -256,6 +256,7 @@ def test_review_can_cite_actual_interaction_without_revealing_solver_keys():
 async def test_truth_first_comparison_gate_overrides_model_pass_without_changing_old_work():
     from app.curriculum.classroom import SourceUse
     from app.curriculum.truth_policy import TRUTH_POLICY_REVISION
+    from tests.instructional_source_fixture import cherokee_source_context
 
     bp = reviewed_blueprint()
     bp.scenes[1] = bp.scenes[1].model_copy(update={"purpose": "practice"})
@@ -277,7 +278,8 @@ async def test_truth_first_comparison_gate_overrides_model_pass_without_changing
         },
         on_repair=persist,
         review_context={"truth_policy_revision": TRUTH_POLICY_REVISION,
-                        "request": {"topic": "Cherokee land ownership", "track": "TRUTH_HISTORY"}},
+                        "request": {"topic": "Cherokee land ownership", "track": "TRUTH_HISTORY"},
+                        "supplied_resources": cherokee_source_context()},
     )
     assert updated[1].source_uses == repaired.source_uses
     assert updated[0].model_dump() == original[0]
@@ -290,6 +292,7 @@ async def test_truth_first_comparison_gate_overrides_model_pass_without_changing
 @pytest.mark.asyncio
 async def test_truth_first_missing_comparison_withholds_publication():
     from app.curriculum.truth_policy import TRUTH_POLICY_REVISION
+    from tests.instructional_source_fixture import cherokee_source_context
     bp = reviewed_blueprint()
     bp.scenes[1] = bp.scenes[1].model_copy(update={"purpose": "practice"})
     scenes = [Scene.model_validate(basic_scene(i)) for i in range(4)]
@@ -299,8 +302,118 @@ async def test_truth_first_missing_comparison_withholds_publication():
             bp, scenes, generate=AsyncMock(return_value=review()),
             make_scene_context=lambda *_: {}, on_repair=persist, max_passes=1,
             review_context={"truth_policy_revision": TRUTH_POLICY_REVISION,
-                            "request": {"topic": "Cherokee land ownership", "track": "TRUTH_HISTORY"}},
+                            "request": {"topic": "Cherokee land ownership", "track": "TRUTH_HISTORY"},
+                            "supplied_resources": cherokee_source_context()},
         )
+    persist.assert_not_awaited()
+
+
+
+def comparison_records():
+    from app.curriculum.classroom import SourceUse
+    return [
+        SourceUse(source_id="history:cherokee-laws-1828", supports="Inspect Cherokee land laws."),
+        SourceUse(source_id="history:holston-treaty-1791", supports="Inspect treaty obligations."),
+    ]
+
+
+def comparison_context(sources):
+    from app.curriculum.truth_policy import TRUTH_POLICY_REVISION
+    return {
+        "truth_policy_revision": TRUTH_POLICY_REVISION,
+        "request": {"topic": "Cherokee land ownership", "track": "TRUTH_HISTORY"},
+        "supplied_resources": sources,
+    }
+
+
+@pytest.mark.parametrize("unavailable", [
+    {"availability": "SEARCH_LINK"},
+    {"resource_type": "ARTICLE"},
+    {"source_claim_boundary": ""},
+    {"evidence_scope": "illustrative_example"},
+    {"url": "http://example.test/treaty"},
+])
+@pytest.mark.asyncio
+async def test_known_participant_ids_without_reviewed_records_never_publish(unavailable):
+    from tests.instructional_source_fixture import cherokee_source_context
+    bp = reviewed_blueprint()
+    bp.scenes[1] = bp.scenes[1].model_copy(update={"purpose": "practice"})
+    scenes = [Scene.model_validate(basic_scene(i)) for i in range(4)]
+    scenes[1] = scenes[1].model_copy(update={"source_uses": comparison_records()})
+    # Even a pass and both selected IDs are insufficient if the two required
+    # perspectives are not backed by verified, bounded original-record links.
+    sources = [{**source, **unavailable} if source["id"] in {
+        "history:holston-treaty-1791", "history:jackson-removal-message-1830"
+    } else source for source in cherokee_source_context()]
+    generate = AsyncMock(return_value=review())
+    persist = AsyncMock()
+    with pytest.raises(ClassroomQualityPending, match="records are unavailable"):
+        await review_and_repair(
+            bp, scenes, generate=generate, make_scene_context=lambda *_: {},
+            on_repair=persist, max_passes=1, review_context=comparison_context(sources),
+        )
+    # Missing primary records are not a prose repair. Avoid provider usage.
+    generate.assert_not_awaited()
+    persist.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_participant_links_only_in_explanation_are_not_practice_evidence():
+    from tests.instructional_source_fixture import cherokee_source_context
+    bp = reviewed_blueprint()
+    bp.scenes[1] = bp.scenes[1].model_copy(update={"purpose": "practice"})
+    scenes = [Scene.model_validate(basic_scene(i)) for i in range(4)]
+    scenes[0] = scenes[0].model_copy(update={"source_uses": comparison_records()})
+    with pytest.raises(ClassroomQualityPending, match="instructional gaps"):
+        await review_and_repair(
+            bp, scenes, generate=AsyncMock(return_value=review()),
+            make_scene_context=lambda *_: {}, on_repair=AsyncMock(), max_passes=1,
+            review_context=comparison_context(cherokee_source_context()),
+        )
+
+
+@pytest.mark.parametrize("mode", ["unsupplied", "unreviewed", "metadata_only"])
+@pytest.mark.asyncio
+async def test_comparison_requires_actual_inspection_of_both_eligible_records(mode):
+    from tests.instructional_source_fixture import cherokee_source_context
+    bp = reviewed_blueprint()
+    bp.scenes[1] = bp.scenes[1].model_copy(update={"purpose": "practice"})
+    scenes = [Scene.model_validate(basic_scene(i)) for i in range(4)]
+    sources = cherokee_source_context()
+    uses = comparison_records()
+    if mode in {"unsupplied", "unreviewed"}:
+        # A valid Holston treaty remains available, but the learner's task
+        # attaches a different known participant record which cannot qualify.
+        uses[1] = uses[1].model_copy(update={"source_id": "history:jackson-removal-message-1830"})
+        if mode == "unsupplied":
+            sources = [source for source in sources if source["id"] != uses[1].source_id]
+        else:
+            sources = [{**source, "availability": "SEARCH_LINK"} if source["id"] == uses[1].source_id
+                       else source for source in sources]
+    else:
+        uses[1] = uses[1].model_copy(update={"evidence_purpose": "metadata_evidence",
+                                              "metadata_excerpt": "Treaty text specifies territorial limits"})
+    scenes[1] = scenes[1].model_copy(update={"source_uses": uses})
+    with pytest.raises(ClassroomQualityPending, match="instructional gaps"):
+        await review_and_repair(
+            bp, scenes, generate=AsyncMock(return_value=review()),
+            make_scene_context=lambda *_: {}, on_repair=AsyncMock(), max_passes=1,
+            review_context=comparison_context(sources),
+        )
+
+
+@pytest.mark.asyncio
+async def test_old_saved_review_without_truth_revision_does_not_retroactively_require_sources():
+    bp = reviewed_blueprint()
+    scenes = [Scene.model_validate(basic_scene(i)) for i in range(4)]
+    before = [scene.model_dump() for scene in scenes]
+    persist = AsyncMock()
+    updated, _ = await review_and_repair(
+        bp, scenes, generate=AsyncMock(return_value=review()),
+        make_scene_context=lambda *_: {}, on_repair=persist, max_passes=1,
+        review_context={"request": {"topic": "Cherokee land ownership", "track": "TRUTH_HISTORY"}},
+    )
+    assert [scene.model_dump() for scene in updated] == before
     persist.assert_not_awaited()
 
 
@@ -413,3 +526,4 @@ async def test_unusable_independent_fraction_task_can_be_rejected_with_actual_ev
         )
     persist.assert_not_awaited()
     generate.assert_awaited_once()
+

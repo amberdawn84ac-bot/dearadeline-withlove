@@ -18,18 +18,12 @@ def cherokee_source_context():
 
 def require_participant_inspection(scene, sources):
     """Acceptance assertion: supplied reviewed records of both perspectives must be inspected."""
-    from app.curriculum.truth_policy import participant_comparison
+    from app.curriculum.truth_policy import participant_comparison, reviewed_archive_primary_ids
 
     supplied_ids = {source["id"] for source in sources}
     if any(use.source_id not in supplied_ids for use in scene.source_uses):
         raise ValueError("Source comparison references an unsupplied record.")
-    reviewed_ids = {
-        source["id"] for source in sources
-        if source.get("resource_type") == "PRIMARY_SOURCE"
-        and source.get("availability") == "VERIFIED_ARCHIVE_ITEM"
-        and source.get("source_claim_boundary")
-        and source.get("evidence_scope") == "link_metadata"
-    }
+    reviewed_ids = reviewed_archive_primary_ids(sources)
     inspected = {
         use.source_id for use in scene.source_uses
         if use.evidence_purpose == "inspect_source" and use.source_id in reviewed_ids
@@ -37,3 +31,4 @@ def require_participant_inspection(scene, sources):
     if not participant_comparison(inspected):
         raise ValueError("Practice must inspect supplied Cherokee and other participant records; metadata citations alone do not qualify.")
     return sorted(inspected)
+

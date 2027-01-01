@@ -146,6 +146,9 @@ async def teaching_sources(topic, track, grades):
             "attribution": str(item.get("attribution") or item.get("provider") or ""),
             "scope": "Link and catalog description; inspect the original record before making claims.",
             "primary": item.get("resource_type") == "PRIMARY_SOURCE",
+            "resource_type": item.get("resource_type"),
+            "availability": item.get("availability"),
+            "evidence_scope": "link_metadata",
             "source_claim_boundary": item.get("evidence_scope"),
             **{key: item[key] for key in ("creator_or_issuer", "source_date", "holding_institution", "source_identifier") if item.get(key)},
         }
@@ -164,7 +167,10 @@ def bind_sources(guide, supplied, *, require_primary=False):
 
 
 async def prepare(owner, request):
-    from app.curriculum.truth_policy import cherokee_land_inquiry, participant_comparison, comparison_instruction
+    from app.curriculum.truth_policy import (
+        cherokee_land_inquiry, participant_comparison, comparison_instruction,
+        reviewed_archive_primary_ids,
+    )
     ctx = await context(owner)
     source = ctx["source"]
     if request.direction.strip():
@@ -195,7 +201,9 @@ async def prepare(owner, request):
         draft = build_energy_week(grades)
     else:
         supplied = await teaching_sources(source["topic"], source["track"], grades)
-        if cherokee_land_inquiry(source["topic"]) and not participant_comparison(supplied):
+        if cherokee_land_inquiry(source["topic"]) and not participant_comparison(
+            reviewed_archive_primary_ids(supplied.values())
+        ):
             raise HTTPException(503, "The comparative source records are unavailable. Retry before teaching this inquiry.")
         draft = await maps.generate_json(
         "Author a complete open-and-go four-day family investigation, not an outline or worksheet. "
@@ -225,7 +233,9 @@ async def prepare(owner, request):
     ):
         raise HTTPException(502, "The history pack did not use a verified primary source.")
     if cherokee_land_inquiry(source["topic"]) and not participant_comparison(
-        identity for day in draft.days for identity in day.guide.source_ids
+        reviewed_archive_primary_ids(supplied.values()).intersection(
+            identity for day in draft.days for identity in day.guide.source_ids
+        )
     ):
         raise HTTPException(502, "The teaching pack missed the required participant source comparison. Please retry.")
     try:
