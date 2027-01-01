@@ -200,3 +200,29 @@ def test_build_mastery_portfolio_pdf_truncated_id():
     assert isinstance(pdf_bytes, bytes)
     assert len(pdf_bytes) > 0
     assert pdf_bytes[:4] == b"%PDF"
+
+
+
+def test_portfolio_records_text_does_not_certify_mastery_or_interpret_markup():
+    from tests.test_transcript_pdf import _capture_pdf_text
+
+    text = _capture_pdf_text(
+        build_mastery_portfolio_pdf,
+        student={"name": "Learner <one> & family", "id": "synthetic", "gradeLevel": "8"},
+        portfolio_items=[{
+            "title": "Original <source> & note",
+            "category": "Science",
+            "description": "A reader's <b>literal</b> & source",
+            "status": "Saved work for review; credit is separate",
+            "attachmentCount": 1,
+            "reviewMessage": "Review recorded",
+            "nextSteps": ["Measure again"],
+            "dateCompleted": "2026-04-03",
+        }],
+    )
+    assert "Learner <one> & family" in text
+    assert "Original <source> & note" in text
+    assert "<b>literal</b> & source" in text
+    assert "does not certify mastery" in text
+    assert "Linked materials: 1" in text
+    assert "Measure again" in text

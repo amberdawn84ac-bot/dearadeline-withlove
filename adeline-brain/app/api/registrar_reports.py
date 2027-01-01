@@ -5,6 +5,7 @@ Provides reading progress analytics, OAS standards tracking, and graduation read
 import logging
 from typing import List, Optional, Dict, Any, Literal
 from datetime import datetime
+from math import fsum
 
 import asyncpg
 from fastapi import APIRouter, HTTPException, Query, Depends
@@ -438,18 +439,18 @@ async def get_graduation_readiness(
         row = result.mappings().one()
         recorded, mastered = row["recorded"], row["mastered"]
         courses = await _recorded_approved_courses(db, student_id)
-        buckets: Dict[str, float] = {}
+        buckets: Dict[str, list[float]] = {}
         for course in courses:
-            buckets[course.bucket] = buckets.get(course.bucket, 0.0) + course.credit_hours
+            buckets.setdefault(course.bucket, []).append(course.credit_hours)
 
         return GraduationReadiness(
             student_id=student_id,
             osrhe_core_status=OSRHECoreStatus(),
-            total_credits=round(float(row["total_credits"]), 2),
+            total_credits=float(row["total_credits"]),
             oas_saturation=round(mastered / recorded * 100, 2) if recorded else 0.0,
             oas_record_count=recorded,
             oas_mastered_record_count=mastered,
-            approved_course_credits_by_bucket={bucket: round(units, 2) for bucket, units in buckets.items()},
+            approved_course_credits_by_bucket={bucket: fsum(units) for bucket, units in buckets.items()},
             scope="Total credits are amounts on sealed transcript records, including legacy records. "
                   "Bucket totals include only sealed parent-approved course awards. "
                   "OAS saturation is the percentage of existing mastery records rated understanding or extending, "
@@ -511,7 +512,7 @@ async def get_transcript_translation(
             profile=profile,
             courses=[],
             recorded_courses=courses,
-            recorded_course_credits=round(sum(c.credit_hours for c in courses), 2),
+            recorded_course_credits=fsum(c.credit_hours for c in courses),
             scope="The requested profile is not an external equivalency determination. "
                   "No translated courses, grades, credit total or OSRHE compliance are inferred from saturation. "
                   "Recorded courses preserve sealed parent-approved awards with actual stored titles, standards, "
@@ -522,3 +523,4 @@ async def get_transcript_translation(
     except Exception as e:
         logger.error(f"[Registrar] Transcript translation failed: {e}")
         raise HTTPException(status_code=500, detail="Failed to retrieve recorded courses")
+

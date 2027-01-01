@@ -13,10 +13,13 @@ import logging
 from datetime import date
 from xml.sax.saxutils import escape, quoteattr
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import StreamingResponse
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.middleware import verify_student_access
+from app.api.registrar_reports import GraduationReadiness, get_graduation_readiness
+from app.connections.postgres import get_db_session
 from app.connections.curriculum_graph import curriculum_graph
 from app.connections.journal_store import journal_store
 from app.config import get_db_conn
@@ -399,128 +402,60 @@ async def download_official_transcript(
     )
 
 
+@router.get("/{student_id}/osrhe-progress", response_model=GraduationReadiness)
+async def get_recorded_graduation_progress(
+    student_id: str,
+    response: Response,
+    _user_id: str = Depends(verify_student_access),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Learner/parent view of the same recorded projection as the admin report.
+
+    The old URL is retained for the transcript tab; external equivalency is
+    explicitly not evaluated, and no percentages of required credits are inferred.
+    """
+    response.headers["Cache-Control"] = "private, no-store"
+    return await get_graduation_readiness(student_id, db)
+
+
 @router.get("/{student_id}/portfolio/download")
 async def download_portfolio(
     student_id: str,
     _user_id: str = Depends(verify_student_access),
 ):
-    """
-    Generate a Mastery Portfolio PDF — accomplishments, not assignments.
-
-    Pulls sealed projects and activities from the journal, then renders
-    them through the portfolio_generator PDF builder.
-    """
+    """Download learner-owned saved work, historical activity and reading records."""
     from app.services.portfolio_generator import build_mastery_portfolio_pdf
-
-    logger.info(f"[/transcripts/portfolio] Generating portfolio for {student_id}")
+    from app.services.portfolio_records import collect_portfolio_records
 
     try:
-        # Get student info
-        from app.config import get_db_conn
         conn = await get_db_conn()
         try:
-            student_row = await conn.fetchrow(
-                'SELECT name, id, "gradeLevel" FROM "User" WHERE id = $1',
+            student = await conn.fetchrow(
+                'SELECT name,id,"gradeLevel" FROM "User" WHERE id=$1 AND role=\'STUDENT\'',
                 student_id,
             )
+            if student is None:
+                raise HTTPException(status_code=404, detail="Student not found.")
+            items = await collect_portfolio_records(conn, student_id)
         finally:
             await conn.close()
 
-        student = {
-            "name": student_row["name"] if student_row else student_id,
-            "id": student_id,
-            "gradeLevel": student_row["gradeLevel"] if student_row else "",
-        }
+        for item in items:
+            track = item["category"]
+            item["category"] = TRACK_LABELS.get(track, track)
+        pdf_bytes = build_mastery_portfolio_pdf(dict(student), items)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        # Never return a falsely complete portfolio on a required read failure.
+        logger.exception("[/transcripts/portfolio] Export failed")
+        raise HTTPException(status_code=500, detail="Portfolio export failed.") from exc
 
-        # Get portfolio items from journal (sealed projects + activities)
-        portfolio_items = []
-
-        # Sealed projects — stored with lesson_id prefix "project-"
-        journal_entries = await journal_store.get_recent(student_id, limit=100)
-        for entry in journal_entries:
-            lesson_id = entry.get("lesson_id", "")
-            if lesson_id.startswith("project-"):
-                portfolio_items.append({
-                    "title": entry.get("topic", lesson_id.replace("project-", "").replace("-", " ").title()),
-                    "category": TRACK_LABELS.get(entry.get("track", ""), entry.get("track", "")),
-                    "description": entry.get("reflection", ""),
-                    "dateCompleted": entry.get("sealed_at", ""),
-                })
-
-        # Activities from the activities table
-        try:
-            conn = await get_db_conn()
-            try:
-                activities = await conn.fetch(
-                    """
-                    SELECT course_title, activity_description, primary_track,
-                           credit_hours, activity_date, sealed_at
-                    FROM activities
-                    WHERE student_id = $1
-                    ORDER BY sealed_at DESC
-                    """,
-                    student_id,
-                )
-                for act in activities:
-                    portfolio_items.append({
-                        "title": act["course_title"],
-                        "category": TRACK_LABELS.get(act["primary_track"], act["primary_track"]),
-                        "description": act["activity_description"],
-                        "dateCompleted": str(act["activity_date"] or act["sealed_at"] or ""),
-                        "impact": f"{act['credit_hours']} credit hours earned",
-                    })
-            finally:
-                await conn.close()
-        except Exception as e:
-            logger.warning(f"[/transcripts/portfolio] Activities fetch failed (non-fatal): {e}")
-
-        # Reading completions
-        try:
-            conn = await get_db_conn()
-            try:
-                readings = await conn.fetch(
-                    """
-                    SELECT rs."studentReflection", rs.completed_at, rs."minutesRead",
-                           b.title, b.author, b.track
-                    FROM "ReadingSession" rs
-                    JOIN "Book" b ON rs."bookId" = b.id
-                    WHERE rs."studentId" = $1 AND rs.status = 'finished'
-                    ORDER BY rs.completed_at DESC
-                    """,
-                    student_id,
-                )
-                for r in readings:
-                    hours = round((r["minutesRead"] or 0) / 60, 1)
-                    portfolio_items.append({
-                        "title": f"Read: {r['title']} by {r['author']}",
-                        "category": TRACK_LABELS.get(r["track"] or "", r["track"] or "Literature"),
-                        "description": r["studentReflection"] or "",
-                        "dateCompleted": str(r["completed_at"] or ""),
-                        "impact": f"{hours} hours of reading" if hours else "",
-                    })
-            finally:
-                await conn.close()
-        except Exception as e:
-            logger.warning(f"[/transcripts/portfolio] Readings fetch failed (non-fatal): {e}")
-
-    except Exception as e:
-        logger.exception("[/transcripts/portfolio] Data fetch failed")
-        raise HTTPException(status_code=500, detail=str(e))
-
-    try:
-        pdf_bytes = build_mastery_portfolio_pdf(student, portfolio_items)
-    except Exception as e:
-        logger.exception("[/transcripts/portfolio] PDF build failed")
-        raise HTTPException(status_code=500, detail=f"Portfolio PDF generation failed: {e}")
-
-    logger.info(
-        f"[/transcripts/portfolio] PDF ready — {len(portfolio_items)} items, {len(pdf_bytes):,} bytes"
-    )
-
-    filename = f"adeline-portfolio-{student_id}.pdf"
     return StreamingResponse(
         io.BytesIO(pdf_bytes),
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={
+            "Content-Disposition": 'attachment; filename="adeline-portfolio.pdf"',
+            "Cache-Control": "private, no-store",
+        },
     )
-

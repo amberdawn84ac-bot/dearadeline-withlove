@@ -6,10 +6,12 @@ import {
   downloadMasteryPortfolio,
   fetchStudentState,
   getLessonPortfolio,
+  getOSRHEProgress,
   listActivities,
 } from "@/lib/brain-client";
 import type { ActivityEntry, LessonPortfolioItem } from "@/lib/brain-client";
 import SavedClassroomWork from "@/components/classroom/SavedClassroomWork";
+import { formatRecordedCredits } from "@/components/transcript/OSRHEDashboard";
 import { useStudent } from "@/lib/useStudent";
 
 const TRACK_LABELS: Record<string, string> = {
@@ -41,9 +43,14 @@ const TRACK_COLOR: Record<string, string> = {
 export default function PortfolioPage() {
   const { student } = useStudent();
   const studentId = student?.id ?? '';
+  if (!studentId) return <p role="status" className="p-6">Select a learner to view the portfolio.</p>;
+  return <PortfolioContent key={studentId} studentId={studentId} />;
+}
+
+function PortfolioContent({ studentId }: { studentId: string }) {
   const [activities, setActivities] = useState<ActivityEntry[]>([]);
   const [investigations, setInvestigations] = useState<LessonPortfolioItem[]>([]);
-  const [totalCredits, setTotalCredits] = useState(0);
+  const [totalCredits, setTotalCredits] = useState<number | null>(null);
   const [trackCount, setTrackCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
@@ -53,15 +60,15 @@ export default function PortfolioPage() {
     setLoading(true);
     setError(null);
     try {
-      const [actData, lessonData, stateData] = await Promise.allSettled([
+      const [actData, lessonData, stateData, creditData] = await Promise.allSettled([
         listActivities(studentId),
         getLessonPortfolio(studentId),
         fetchStudentState(studentId),
+        getOSRHEProgress(studentId),
       ]);
 
       if (actData.status === "fulfilled") {
         setActivities(actData.value.activities);
-        setTotalCredits(actData.value.total_credits);
       }
 
       if (lessonData.status === "fulfilled") {
@@ -73,6 +80,12 @@ export default function PortfolioPage() {
           (t) => t.lesson_count > 0,
         ).length;
         setTrackCount(activeTracks);
+      }
+      setTotalCredits(creditData.status === "fulfilled" && creditData.value.student_id === studentId
+        ? creditData.value.total_credits : null);
+      if ([actData, lessonData, stateData, creditData].some(result => result.status === "rejected") ||
+          (creditData.status === "fulfilled" && creditData.value.student_id !== studentId)) {
+        setError("Some portfolio records could not be loaded. Try again.");
       }
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Failed to load portfolio.");
@@ -120,7 +133,7 @@ export default function PortfolioPage() {
               My Portfolio
             </h1>
             <p className="text-sm text-[#2F4731]/60 mt-2">
-              What you&apos;ve made, built, grown, published, and sold.
+              Your saved work, projects, activities, and learning records.
             </p>
           </div>
           <button
@@ -142,7 +155,7 @@ export default function PortfolioPage() {
         <div className="px-6 py-6 grid grid-cols-3 gap-4">
           <div className="rounded-2xl border border-[#E7DAC3] bg-white p-4">
             <p className="text-xs font-bold uppercase tracking-widest text-[#2F4731]/50 mb-1">
-              Accomplishments
+              Activity and project records shown
             </p>
             <p className="text-3xl font-bold text-[#2F4731]">
               {activities.length + investigations.length}
@@ -150,10 +163,10 @@ export default function PortfolioPage() {
           </div>
           <div className="rounded-2xl border border-[#E7DAC3] bg-white p-4">
             <p className="text-xs font-bold uppercase tracking-widest text-[#BD6809]/70 mb-1">
-              Credits Earned
+              Sealed transcript credits
             </p>
             <p className="text-3xl font-bold text-[#BD6809]">
-              {totalCredits.toFixed(1)}
+              {totalCredits === null ? "—" : formatRecordedCredits(totalCredits)}
             </p>
           </div>
           <div className="rounded-2xl border border-[#E7DAC3] bg-white p-4">
@@ -200,8 +213,8 @@ export default function PortfolioPage() {
               </h2>
               <p className="text-sm text-[#2F4731]/60 max-w-md mx-auto">
                 Complete projects, finish books, and report real-world activities
-                to build your record of accomplishments. Each one earns credit
-                on your transcript.
+                to build your record of learning. Credit is tracked separately through
+                reviewed evidence and parent-approved course awards.
               </p>
             </div>
           )}
@@ -272,7 +285,7 @@ export default function PortfolioPage() {
                           {label}
                         </span>
                         <span className="text-[10px] text-[#2F4731]/40">
-                          {act.evidence_saved ? "Saved for review · credit separate" : `${act.credit_hours} credits`}
+                          {act.evidence_saved ? "Saved for review · credit separate" : act.sealed_at ? `${formatRecordedCredits(act.credit_hours)} historical recorded credits` : "Unsealed activity record"}
                         </span>
                         <span className="text-[10px] text-[#2F4731]/40">
                           {new Date(act.sealed_at || act.activity_date).toLocaleDateString()}
@@ -296,3 +309,4 @@ export default function PortfolioPage() {
     </div>
   );
 }
+

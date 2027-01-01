@@ -1,157 +1,102 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getOSRHEProgress, OSRHEProgress, OSRHEBucket } from "@/lib/brain-client";
-
-interface Props {
-  studentId: string;
-}
-
-const BUCKET_COLORS: Record<OSRHEBucket, string> = {
-  ENGLISH: "#9A3F4A",
-  LAB_SCIENCE: "#2F4731",
-  MATH: "#BD6809",
-  SOCIAL_STUDIES: "#3D1419",
-  ELECTIVE: "#6B7280",
-};
+import { getOSRHEProgress, type OSRHEProgress, type OSRHEBucket } from "@/lib/brain-client";
 
 const BUCKET_LABELS: Record<OSRHEBucket, string> = {
-  ENGLISH: "English",
-  LAB_SCIENCE: "Lab Science",
-  MATH: "Mathematics",
-  SOCIAL_STUDIES: "Social Studies",
-  ELECTIVE: "Elective",
+  ENGLISH_CORE: "English",
+  MATH_CORE: "Mathematics",
+  SCIENCE_CORE: "Science",
+  SOCIAL_STUDIES: "Social studies",
+  WORLD_LANGUAGE: "World language",
+  PERSONAL_FINANCE: "Personal finance",
+  FINE_ARTS: "Fine arts",
+  ELECTIVES: "Electives",
 };
 
-export function OSRHEDashboard({ studentId }: Props) {
-  const [data, setData] = useState<OSRHEProgress | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+export function formatRecordedCredits(value: number): string {
+  return new Intl.NumberFormat(undefined, { maximumFractionDigits: 15 }).format(value);
+}
+
+type View = { studentId: string; data: OSRHEProgress } | { studentId: string; error: true };
+
+export function OSRHEDashboard({ studentId }: { studentId: string }) {
+  const [view, setView] = useState<View | null>(null);
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
-    const fetchProgress = async () => {
-      try {
-        setLoading(true);
-        const progress = await getOSRHEProgress(studentId);
-        setData(progress);
-        setError(null);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load OSRHE progress");
-        setData(null);
-      } finally {
-        setLoading(false);
-      }
-    };
+    if (!studentId) return;
+    let active = true;
+    getOSRHEProgress(studentId).then(data => {
+      if (active) setView(data.student_id === studentId
+        ? { studentId, data }
+        : { studentId, error: true });
+    }).catch(() => {
+      if (active) setView({ studentId, error: true });
+    });
+    return () => { active = false; };
+  }, [studentId, retry]);
 
-    fetchProgress();
-  }, [studentId]);
+  if (!studentId) return <p role="status">Select a learner to see recorded progress.</p>;
 
-  if (loading) {
+  if (!view || view.studentId !== studentId) {
+    return <p role="status" className="py-10 text-center text-gray-600">Loading recorded progress…</p>;
+  }
+
+  if ("error" in view) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <div className="text-gray-500">Loading OSRHE progress...</div>
+      <div className="rounded-lg border border-[#E7DAC3] p-4 text-[#2F4731]">
+        <p role="alert">Recorded academic progress could not be loaded.</p>
+        <button type="button" className="mt-2 min-h-11 font-semibold underline" onClick={() => { setView(null); setRetry(value => value + 1); }}>
+          Try again
+        </button>
       </div>
     );
   }
 
-  if (error) {
-    return (
-      <div className="bg-red-50 border border-red-200 rounded-lg p-4">
-        <p className="text-red-700">{error}</p>
-      </div>
-    );
-  }
-
-  if (!data) {
-    return (
-      <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
-        <p className="text-gray-600">No OSRHE data available</p>
-      </div>
-    );
-  }
-
-  const overallPercent = data.totalRequired > 0
-    ? Math.round((data.totalEarned / data.totalRequired) * 100)
-    : 0;
+  const data = view.data;
+  const buckets = Array.from(new Set([
+    ...Object.keys(BUCKET_LABELS),
+    ...Object.keys(data.approved_course_credits_by_bucket),
+  ]));
 
   return (
-    <div className="space-y-6">
-      {/* Overall Progress */}
-      <div className="bg-white border border-gray-200 rounded-lg p-6">
-        <h3 className="text-lg font-semibold text-gray-900 mb-4">Overall Progress</h3>
-        <div className="space-y-3">
-          <div className="flex justify-between text-sm text-gray-600 mb-2">
-            <span>Credits Earned / Required</span>
-            <span className="font-semibold text-gray-900">
-              {data.totalEarned} / {data.totalRequired}
-            </span>
+    <div className="space-y-6 text-[#2F4731]">
+      <section className="rounded-lg border border-[#E7DAC3] bg-white p-5">
+        <h3 className="text-lg font-semibold">Recorded academic progress</h3>
+        <p className="mt-2 text-sm font-semibold">
+          External graduation and college-admission requirements: not evaluated.
+        </p>
+        <dl className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div>
+            <dt className="text-sm">Sealed transcript credits (including legacy records)</dt>
+            <dd className="text-2xl font-bold">{formatRecordedCredits(data.total_credits)}</dd>
           </div>
-          <div className="w-full bg-gray-200 rounded-full h-4 overflow-hidden">
-            <div
-              className="bg-gradient-to-r from-blue-500 to-blue-600 h-full rounded-full transition-all duration-300"
-              style={{ width: `${Math.min(overallPercent, 100)}%` }}
-            />
+          <div>
+            <dt className="text-sm">OAS mastery records rated understanding or extending</dt>
+            <dd className="text-2xl font-bold">{data.oas_mastered_record_count} of {data.oas_record_count}</dd>
           </div>
-          <div className="text-right text-sm font-semibold text-gray-700">
-            {overallPercent}% Complete
-          </div>
-        </div>
-      </div>
+        </dl>
+        <p className="mt-4 text-sm">{data.scope}</p>
+      </section>
 
-      {/* Bucket Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {data.buckets.map((bucket) => {
-          const bucketPercent = bucket.required > 0
-            ? Math.round((bucket.earned / bucket.required) * 100)
-            : 0;
-          const bucketColor = BUCKET_COLORS[bucket.bucket];
-
-          return (
-            <div
-              key={bucket.bucket}
-              className="bg-white border border-gray-200 rounded-lg p-5"
-            >
-              <div className="flex items-center justify-between mb-3">
-                <h4 className="text-base font-semibold text-gray-900">
-                  {bucket.label}
-                </h4>
-                <div className="flex items-center gap-2">
-                  <div
-                    className="w-3 h-3 rounded-full"
-                    style={{ backgroundColor: bucketColor }}
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-2 mb-3">
-                <div className="flex justify-between text-sm text-gray-600">
-                  <span>Credits</span>
-                  <span className="font-semibold text-gray-900">
-                    {bucket.earned} / {bucket.required}
-                  </span>
-                </div>
-                <div className="w-full bg-gray-100 rounded-full h-3 overflow-hidden">
-                  <div
-                    className="h-full rounded-full transition-all duration-300"
-                    style={{
-                      width: `${Math.min(bucketPercent, 100)}%`,
-                      backgroundColor: bucketColor,
-                    }}
-                  />
-                </div>
-                <div className="text-right text-xs font-medium text-gray-600">
-                  {bucketPercent}% Complete
-                </div>
-              </div>
-
-              <div className="pt-3 border-t border-gray-100 flex justify-between text-xs text-gray-500">
-                <span>{bucket.hoursEarned} conventional-equivalency hours</span>
-                <span>{bucket.evidenceCount} evidence items</span>
-              </div>
+      <section aria-labelledby="approved-credit-heading">
+        <h3 id="approved-credit-heading" className="text-lg font-semibold">Sealed parent-approved course credits</h3>
+        <p className="mt-1 text-sm">These are the recorded bucket allocations, not external required amounts.</p>
+        <dl className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {buckets.map(bucket => (
+            <div key={bucket} className="rounded-lg border border-[#E7DAC3] bg-white p-4">
+              <dt className="text-sm font-medium">{BUCKET_LABELS[bucket as OSRHEBucket] ?? bucket}</dt>
+              <dd className="mt-1 text-xl font-bold">{formatRecordedCredits(data.approved_course_credits_by_bucket[bucket] ?? 0)}</dd>
             </div>
-          );
-        })}
-      </div>
+          ))}
+        </dl>
+      </section>
+      {data.recommendations.length > 0 && (
+        <ul className="list-disc space-y-1 pl-5 text-sm">
+          {data.recommendations.map((recommendation, index) => <li key={index}>{recommendation}</li>)}
+        </ul>
+      )}
     </div>
   );
 }

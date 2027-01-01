@@ -117,6 +117,28 @@ async def test_mounted_transcript_export_uses_only_sealed_owned_awards_and_prese
         assert result.status_code == 200
         assert [row["courseTitle"] for row in seen[-1]["transcript_entries"]] == ["sibling"]
 
+        # Both learner and parent see the existing exact sealed ledger; only
+        # the approved, owner-consistent award enters the course allocation.
+        progress_url = f"/brain/transcripts/{a.learner}/osrhe-progress"
+        assert (await a.client.get(progress_url)).status_code == 401
+        assert (await a.client.get(progress_url, headers=headers_for(a.sibling))).status_code == 403
+        for actor in [a.learner, a.parent]:
+            progress = await a.client.get(progress_url, headers=headers_for(actor))
+            assert progress.status_code == 200, progress.text
+            assert progress.headers["Cache-Control"] == "private, no-store"
+            payload = progress.json()
+            assert payload["student_id"] == a.learner
+            assert payload["total_credits"] == 0.375
+            assert payload["approved_course_credits_by_bucket"] == {"MATH_CORE": 0.125}
+            assert payload["graduation_status"] == "not_evaluated"
+            assert payload["readiness_score"] is None
+            assert all(value is None for value in payload["osrhe_core_status"].values())
+        sibling = await a.client.get(f"/transcripts/{a.sibling}/osrhe-progress",
+                                     headers=headers_for(a.parent))
+        assert sibling.status_code == 200
+        assert sibling.json()["total_credits"] == 0.25
+        assert sibling.json()["approved_course_credits_by_bucket"] == {"MATH_CORE": 0.125}
+
         # An export never alters the existing ledger. Legacy history is not erased.
         history = await a.client.get(f"/brain/learning/transcript/{a.learner}",
                                      headers=headers_for(a.parent))
@@ -132,3 +154,4 @@ async def test_mounted_transcript_export_uses_only_sealed_owned_awards_and_prese
         await conn.execute('DELETE FROM "CourseAward" WHERE "scopeId"=ANY($1::text[])', scope_ids)
         await conn.execute('DELETE FROM "CourseScope" WHERE id=ANY($1::text[])', scope_ids)
         await conn.execute('DELETE FROM "TranscriptEntry" WHERE id=ANY($1::text[])', tr_ids)
+

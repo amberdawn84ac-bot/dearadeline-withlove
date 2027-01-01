@@ -668,30 +668,7 @@ async def list_activities(
     List evidence-only reports plus historical activity transcript entries.
     """
     async with _get_conn() as conn:
-        rows = await conn.fetch(
-            """
-            SELECT work.*, COALESCE((SELECT array_agg(e."fileUrl" ORDER BY e."createdAt")
-                    FROM "ActivityEvidence" e WHERE e."activityId"=work."lessonId"
-                      AND e."studentId"=$1), ARRAY[]::text[]) AS "evidenceUrls"
-            FROM (
-              SELECT "lessonId", "courseTitle", track::text, "creditHours",
-                     "creditType"::text, "activityDescription", "completedAt", "sealedAt",
-                     FALSE AS evidence_saved
-              FROM "TranscriptEntry"
-              WHERE "studentId"=$1 AND "lessonId" LIKE 'activity-%'
-              UNION ALL
-              SELECT "lessonId", content->>'title', content->>'track', 0::float,
-                     content->>'credit_type', content->>'text',
-                     (content->>'activity_date')::date, NULL, TRUE
-              FROM "EvidenceAttempt"
-              WHERE "studentId"=$1 AND "canonicalSlug"='everyday-learning'
-                AND kind='real_world_action'
-            ) work
-            ORDER BY "completedAt" DESC, "lessonId"
-            LIMIT $2
-            """,
-            student_id, limit,
-        )
+        rows = await read_activity_rows(conn, student_id, limit)
 
     entries = []
     for r in rows:
@@ -719,4 +696,31 @@ async def list_activities(
         activities=entries,
         total=len(entries),
         total_credits=round(total_credits, 3),
+    )
+
+async def read_activity_rows(conn, student_id: str, limit: int | None = None):
+    """Shared historical activity and current evidence read for the PDF."""
+    return await conn.fetch(
+        """
+        SELECT work.*, COALESCE((SELECT array_agg(e."fileUrl" ORDER BY e."createdAt")
+                FROM "ActivityEvidence" e WHERE e."activityId"=work."lessonId"
+                  AND e."studentId"=$1), ARRAY[]::text[]) AS "evidenceUrls"
+        FROM (
+          SELECT "lessonId", "courseTitle", track::text, "creditHours",
+                 "creditType"::text, "activityDescription", "completedAt", "sealedAt",
+                 FALSE AS evidence_saved
+          FROM "TranscriptEntry"
+          WHERE "studentId"=$1 AND "lessonId" LIKE 'activity-%'
+          UNION ALL
+          SELECT "lessonId", content->>'title', content->>'track', 0::float,
+                 content->>'credit_type', content->>'text',
+                 (content->>'activity_date')::date, NULL, TRUE
+          FROM "EvidenceAttempt"
+          WHERE "studentId"=$1 AND "canonicalSlug"='everyday-learning'
+            AND kind='real_world_action'
+        ) work
+        ORDER BY "completedAt" DESC, "lessonId"
+        LIMIT $2
+        """,
+        student_id, limit,
     )

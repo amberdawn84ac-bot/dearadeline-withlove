@@ -64,7 +64,7 @@ export default function TranscriptPage() {
         <div className="mb-8">
           <h1 className="text-3xl font-bold text-gray-900">Academic Transcript</h1>
           <p className="text-gray-600 mt-2">
-            View your OSRHE progress, official transcript, and mastery portfolio
+            View your recorded academic progress, official transcript, and learning portfolio
           </p>
         </div>
 
@@ -79,7 +79,7 @@ export default function TranscriptPage() {
                   : "border-transparent text-gray-600 hover:text-gray-900"
               }`}
             >
-              OSRHE Progress
+              Recorded Progress
             </button>
             <button
               onClick={() => setActiveTab("official")}
@@ -99,7 +99,7 @@ export default function TranscriptPage() {
                   : "border-transparent text-gray-600 hover:text-gray-900"
               }`}
             >
-              Mastery Portfolio
+              Learning Portfolio
             </button>
           </div>
         </div>
@@ -116,7 +116,7 @@ export default function TranscriptPage() {
             <div className="space-y-4">
               <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
                 <p className="text-blue-900 text-sm">
-                  Your official academic transcript formatted for college admissions.
+                  Your recorded, parent-approved courses and grades, where recorded. External graduation and admission eligibility are not certified.
                 </p>
               </div>
               <button
@@ -134,7 +134,7 @@ export default function TranscriptPage() {
             <div className="space-y-4">
               <div className="bg-purple-50 border border-purple-200 rounded-lg p-4">
                 <p className="text-purple-900 text-sm">
-                  Your mastery portfolio showcasing accomplishments, projects, and evidence of learning.
+                  Saved work, projects, activities, and reading records. These records do not automatically establish mastery or academic credit.
                 </p>
               </div>
               <button
@@ -143,7 +143,7 @@ export default function TranscriptPage() {
                 className="flex items-center gap-2 px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 disabled:bg-gray-400 transition-colors"
               >
                 <Download className="w-4 h-4" />
-                {downloadingPortfolio ? "Downloading..." : "Download Mastery Portfolio"}
+                {downloadingPortfolio ? "Downloading..." : "Download Learning Portfolio"}
               </button>
             </div>
           )}
@@ -152,3 +152,4 @@ export default function TranscriptPage() {
     </div>
   );
 }
+

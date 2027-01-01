@@ -73,6 +73,7 @@ class PortfolioItem(BaseModel):
     # evidence sealed outside a Space, e.g. the manual FamilyCanonicalLesson flow).
     plan_item_id: str | None = None
     evidence_only: bool = False
+    recorded_at: str | None = None
 
 class PortfolioResponse(BaseModel):
     student_id: str
@@ -240,44 +241,54 @@ async def get_portfolio_items(
     from app.config import get_db_conn
     conn = await get_db_conn()
     try:
-        rows = await conn.fetch(
-            '''SELECT * FROM (
-               SELECT j.lesson_id, j.track, j.sources_json::text, j.sealed_at, j.plan_item_id,
-                      -- Space-sourced entries: lesson_id is the in-unit lesson id, not
-                      -- StudentExperience.id, so the real Space's title is only found
-                      -- by joining on plan_item_id. e1 covers older non-Space entries
-                      -- where lesson_id *was* the StudentExperience id.
-                      COALESCE(e2.title, e1.title, j.lesson_id) AS title,
-                      j.sealed_at AS sort_at, FALSE AS evidence_only
-               FROM student_journal j
-               LEFT JOIN "StudentExperience" e1
-                 ON e1.id = j.lesson_id AND e1."studentId" = j.student_id
-               LEFT JOIN "StudentExperience" e2
-                 ON e2."planItemId" = j.plan_item_id AND e2."studentId" = j.student_id
-               WHERE j.student_id = $1
-               UNION ALL
-               SELECT a.id, e.track, jsonb_build_array(
-                          jsonb_build_object('type', 'learner_reflection', 'content', a.content->>'text'),
-                          jsonb_build_object('type', 'artifact', 'title', a.content->>'portfolio_title',
-                                             'description', 'Saved for review')
-                      )::text, NULL, NULL, e.title, a."createdAt", TRUE
-               FROM "EvidenceAttempt" a
-               JOIN "StudentExperience" e ON e.id=a."lessonId" AND e."studentId"=a."studentId"
-               WHERE a."studentId"=$1 AND a.kind='note' AND a.content ? 'portfolio_title'
-                 AND e."metadataJson"->'responses'->(a.content->>'scene_id')->'feedback'->>'submission_key'
-                     = a."submissionKey"
-               ) work ORDER BY sort_at DESC, lesson_id LIMIT $2''',
-            student_id, min(max(limit, 1), 200),
-        )
+        rows = await read_portfolio_rows(conn, student_id, min(max(limit, 1), 200))
     finally:
         await conn.close()
+    return PortfolioResponse(student_id=student_id, items=await project_portfolio_rows(rows))
 
+
+async def read_portfolio_rows(conn, student_id: str, limit: int | None = None):
+    """Shared owner-scoped read; PDF exports use no UI pagination limit."""
+    return await conn.fetch(
+        '''SELECT * FROM (
+           SELECT j.lesson_id, j.track, j.sources_json::text, j.sealed_at, j.plan_item_id,
+                  -- Space-sourced entries: lesson_id is the in-unit lesson id, not
+                  -- StudentExperience.id, so the real Space's title is only found
+                  -- by joining on plan_item_id. e1 covers older non-Space entries
+                  -- where lesson_id *was* the StudentExperience id.
+                  COALESCE(e2.title, e1.title, j.lesson_id) AS title,
+                  j.sealed_at AS sort_at, FALSE AS evidence_only
+           FROM student_journal j
+           LEFT JOIN "StudentExperience" e1
+             ON e1.id = j.lesson_id AND e1."studentId" = j.student_id
+           LEFT JOIN "StudentExperience" e2
+             ON e2."planItemId" = j.plan_item_id AND e2."studentId" = j.student_id
+           WHERE j.student_id = $1
+           UNION ALL
+           SELECT a.id, e.track, jsonb_build_array(
+                      jsonb_build_object('type', 'learner_reflection', 'content', a.content->>'text'),
+                      jsonb_build_object('type', 'artifact', 'title', a.content->>'portfolio_title',
+                                         'description', 'Saved for review')
+                  )::text, NULL, NULL, e.title, a."createdAt", TRUE
+           FROM "EvidenceAttempt" a
+           JOIN "StudentExperience" e ON e.id=a."lessonId" AND e."studentId"=a."studentId"
+           WHERE a."studentId"=$1 AND a.kind='note' AND a.content ? 'portfolio_title'
+             AND e."metadataJson"->'responses'->(a.content->>'scene_id')->'feedback'->>'submission_key'
+                 = a."submissionKey"
+           ) work ORDER BY sort_at DESC, lesson_id LIMIT $2''',
+        student_id, limit,
+    )
+
+
+async def project_portfolio_rows(rows, *, resolve_private_refs: bool = True) -> list[PortfolioItem]:
+    """Normalize the same records for the app and private PDF export."""
     items: list[PortfolioItem] = []
     for row in rows:
         try:
             sources = json.loads(row["sources_json"] or "[]")
         except (TypeError, json.JSONDecodeError):
             sources = []
+        sources = [item for item in sources if isinstance(item, dict)] if isinstance(sources, list) else []
         reflection = next((str(item.get("content")) for item in sources if item.get("type") == "learner_reflection" and item.get("content")), None)
         artifact = next((item for item in sources if item.get("type") == "artifact" or str(item.get("url") or "").startswith("portfolio://")), None)
         title = str((artifact or {}).get("title") or row["title"])
@@ -291,7 +302,7 @@ async def get_portfolio_items(
         # resolve only those into a freshly signed, short-lived Supabase URL.
         refs: list[str] = []
         for url in raw_urls:
-            if url.startswith("evidence-key://"):
+            if resolve_private_refs and url.startswith("evidence-key://"):
                 refs.append(await get_evidence_url(url.removeprefix("evidence-key://")) or url)
             else:
                 refs.append(url)
@@ -300,5 +311,7 @@ async def get_portfolio_items(
             sealed_at=row["sealed_at"].isoformat() if row["sealed_at"] else None,
             reflection=reflection, artifact_description=artifact_description, artifact_refs=refs,
             plan_item_id=row["plan_item_id"], evidence_only=row.get("evidence_only", False),
+            recorded_at=row["sort_at"].isoformat() if row.get("sort_at") else None,
         ))
-    return PortfolioResponse(student_id=student_id, items=items)
+    return items
+

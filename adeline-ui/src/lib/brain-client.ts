@@ -1266,32 +1266,40 @@ export async function approveCourseProposal(
 
 // ── OSRHE & Transcript Endpoints ──────────────────────────────────────────
 
-export type OSRHEBucket = "ENGLISH" | "LAB_SCIENCE" | "MATH" | "SOCIAL_STUDIES" | "ELECTIVE";
-
-export interface OSRHEBucketProgress {
-  bucket: OSRHEBucket;
-  label: string;
-  earned: number;
-  required: number;
-  hoursEarned: number;
-  evidenceCount: number;
-}
+// The transcript tab is a recorded-evidence projection, not a determination
+// of OSRHE or other external graduation requirements.
+export type OSRHEBucket =
+  | "ENGLISH_CORE" | "MATH_CORE" | "SCIENCE_CORE" | "SOCIAL_STUDIES"
+  | "WORLD_LANGUAGE" | "PERSONAL_FINANCE" | "FINE_ARTS" | "ELECTIVES";
 
 export interface OSRHEProgress {
-  totalRequired: number;
-  totalEarned: number;
-  buckets: OSRHEBucketProgress[];
+  student_id: string;
+  osrhe_core_status: {
+    english: number | null;
+    math: number | null;
+    lab_science: number | null;
+    social_studies: number | null;
+  };
+  total_credits: number;
+  oas_saturation: number;
+  oas_record_count: number;
+  oas_mastered_record_count: number;
+  approved_course_credits_by_bucket: Record<string, number>;
+  readiness_score: null;
+  graduation_status: "not_evaluated";
+  scope: string;
+  recommendations: string[];
+  last_updated: string;
 }
 
 export async function getOSRHEProgress(studentId: string): Promise<OSRHEProgress> {
-  return cachedDurableRead(`osrhe:${studentId}`, async () => {
-    const res = await accountFetch(
-      `${BRAIN_URL}/transcripts/${encodeURIComponent(studentId)}/osrhe-progress`,
-      { headers: await getBrainHeaders() },
-    );
-    if (!res.ok) throw new Error(`Failed to fetch OSRHE progress: ${res.status}`);
-    return res.json();
-  });
+  // Credit approval and learner switching must not expose a stale total.
+  const res = await accountFetch(
+    `${BRAIN_URL}/transcripts/${encodeURIComponent(studentId)}/osrhe-progress`,
+    { headers: await getBrainHeaders(), cache: "no-store" },
+  );
+  if (!res.ok) throw new Error(`Failed to load recorded academic progress: ${res.status}`);
+  return res.json();
 }
 
 export async function downloadOfficialTranscript(studentId: string): Promise<Blob> {
@@ -1965,3 +1973,4 @@ export async function defineCourseScope(studentId: string, body: { title: string
   clearStudentDataCaches(studentId);
   return res.json();
 }
+

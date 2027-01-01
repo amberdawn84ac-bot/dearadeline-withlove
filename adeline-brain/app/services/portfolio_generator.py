@@ -1,9 +1,10 @@
 """
-Mastery Portfolio PDF Generator — student accomplishment record with reflection.
+Portfolio PDF Generator — saved work and historical learning records.
 """
 import io
-from datetime import datetime
+from datetime import date, datetime
 from typing import Optional
+from xml.sax.saxutils import escape
 
 from reportlab.lib.pagesizes import LETTER
 from reportlab.lib.styles import ParagraphStyle
@@ -18,6 +19,11 @@ PARA   = colors.HexColor("#9A3F4A")
 ACCENT = colors.HexColor("#BD6809")
 
 
+def _paragraph_text(value) -> str:
+    # ReportLab Paragraph accepts markup; treat all learner/source text literally.
+    return escape(str(value or "")).replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br/>")
+
+
 def build_mastery_portfolio_pdf(
     student: dict,
     portfolio_items: list[dict],
@@ -26,7 +32,7 @@ def build_mastery_portfolio_pdf(
     generated_date: Optional[datetime] = None,
 ) -> bytes:
     """
-    Generate a mastery portfolio PDF showcasing student accomplishments.
+    Generate a portfolio PDF showcasing saved work and historical records.
 
     Args:
         student: Dict with keys: name, id, gradeLevel
@@ -69,17 +75,17 @@ def build_mastery_portfolio_pdf(
         textColor=PARA, spaceAfter=2)
 
     # Header
-    story.append(Paragraph(school_name, title_style))
-    story.append(Paragraph(school_address, sub_title_style))
+    story.append(Paragraph(_paragraph_text(school_name), title_style))
+    story.append(Paragraph(_paragraph_text(school_address), sub_title_style))
     story.append(Spacer(1, 0.15*inch))
     story.append(HRFlowable(width="100%", thickness=2, color=PARA))
     story.append(Spacer(1, 0.15*inch))
 
     # Student info
     student_info = [
-        ["Student Name:", student.get("name", "")],
-        ["Student ID:", student.get("id", "")[:8]],
-        ["Grade Level:", student.get("gradeLevel", "")],
+        ["Student Name:", Paragraph(_paragraph_text(student.get("name")), body_style)],
+        ["Student ID:", Paragraph(_paragraph_text(str(student.get("id") or "")[:8]), body_style)],
+        ["Grade Level:", Paragraph(_paragraph_text(student.get("gradeLevel")), body_style)],
         ["Generated:", generated_date.strftime("%B %d, %Y")],
     ]
     info_table = Table(student_info, colWidths=[1.5*inch, 3.5*inch])
@@ -93,10 +99,11 @@ def build_mastery_portfolio_pdf(
     story.append(Spacer(1, 0.2*inch))
 
     # Portfolio intro
-    story.append(Paragraph("MASTERY PORTFOLIO", section_style))
+    story.append(Paragraph("LEARNING PORTFOLIO", section_style))
     story.append(Paragraph(
-        "The following accomplishments represent real learning through making, building, "
-        "growing, publishing, and selling. Each entry reflects verified evidence of mastery.",
+        "Saved learning evidence, project records, recorded activities and reading history. "
+        "Saved work and reading completion are not by themselves proof of mastery or course credit. "
+        "Review approved course awards in the academic transcript.",
         italic_style))
     story.append(Spacer(1, 0.15*inch))
 
@@ -113,9 +120,9 @@ def build_mastery_portfolio_pdf(
         title_text = item.get("title", "Untitled")
         category_text = item.get("category", "")
 
-        story.append(Paragraph(f"{idx}. {title_text}", body_style))
+        story.append(Paragraph(f"{idx}. {_paragraph_text(title_text)}", body_style))
         if category_text:
-            story.append(Paragraph(f"Track: {category_text}", category_style))
+            story.append(Paragraph(f"Track: {_paragraph_text(category_text)}", category_style))
 
         # Metadata row
         completed = item.get("dateCompleted")
@@ -124,13 +131,13 @@ def build_mastery_portfolio_pdf(
                 completed = datetime.fromisoformat(completed.replace("Z", "+00:00"))
             except (ValueError, TypeError):
                 completed = None
-        date_str = completed.strftime("%B %d, %Y") if completed else "—"
+        date_str = completed.strftime("%B %d, %Y") if isinstance(completed, (date, datetime)) else "—"
 
         metadata = [
-            ["Date Completed:", date_str],
+            ["Recorded date:", date_str],
         ]
         if item.get("proofUrl"):
-            metadata.append(["Evidence:", item.get("proofUrl", "")])
+            metadata.append(["Evidence:", Paragraph(_paragraph_text(item["proofUrl"]), small_style)])
 
         if metadata:
             meta_table = Table(metadata, colWidths=[1.5*inch, 3.5*inch])
@@ -142,17 +149,33 @@ def build_mastery_portfolio_pdf(
             ]))
             story.append(meta_table)
 
+        if item.get("status"):
+            story.append(Paragraph(f"<b>Record status:</b> {_paragraph_text(item['status'])}", body_style))
+        if item.get("artifactDescription"):
+            story.append(Paragraph(f"<b>Artifact:</b> {_paragraph_text(item['artifactDescription'])}", small_style))
+        if item.get("attachmentCount"):
+            story.append(Paragraph(
+                f"Linked materials: {int(item['attachmentCount'])}. See the authenticated portfolio for access.",
+                small_style,
+            ))
+
         # Description
         description = item.get("description", "")
         if description:
             story.append(Paragraph("<b>Student Reflection:</b>", small_style))
-            story.append(Paragraph(description, small_style))
+            story.append(Paragraph(_paragraph_text(description), small_style))
 
-        # Impact
+        if item.get("reviewMessage"):
+            story.append(Paragraph("<b>Review note:</b>", small_style))
+            story.append(Paragraph(_paragraph_text(item["reviewMessage"]), small_style))
+        for next_step in item.get("nextSteps") or []:
+            story.append(Paragraph(f"<b>Next step:</b> {_paragraph_text(next_step)}", small_style))
+
+        # Recorded metadata / impact (not a new credit award)
         impact = item.get("impact", "")
         if impact:
-            story.append(Paragraph("<b>Real-World Impact:</b>", small_style))
-            story.append(Paragraph(impact, small_style))
+            story.append(Paragraph("<b>Recorded detail:</b>", small_style))
+            story.append(Paragraph(_paragraph_text(impact), small_style))
 
         story.append(Spacer(1, 0.1*inch))
 
@@ -161,12 +184,12 @@ def build_mastery_portfolio_pdf(
     # Portfolio seal
     story.append(HRFlowable(width="100%", thickness=0.5, color=ACCENT))
     story.append(Spacer(1, 0.08*inch))
-    story.append(Paragraph("PORTFOLIO CERTIFICATION",
+    story.append(Paragraph("RECORD SCOPE",
         ParagraphStyle("Seal", fontName="Times-Bold", fontSize=10, textColor=ACCENT)))
     story.append(Paragraph(
-        "This portfolio represents verified accomplishments in real-world learning. "
-        "Each entry documents what the student has made, built, grown, published, or sold—"
-        "not merely completed. This portfolio is submitted as evidence of mastery.",
+        "This export preserves learning records for review; it does not certify mastery, "
+        "graduation eligibility or external credit equivalency. The official transcript "
+        "separately records sealed parent-approved course awards.",
         italic_style))
     story.append(Spacer(1, 0.4*inch))
 
@@ -182,3 +205,4 @@ def build_mastery_portfolio_pdf(
     doc.build(story)
     buf.seek(0)
     return buf.read()
+
