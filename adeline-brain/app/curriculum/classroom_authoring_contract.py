@@ -78,6 +78,9 @@ def validate_draft(schema, content, context):
                 brief,
                 context["previous_scenes"],
                 context["supplied_resources"],
+                # Existing in-progress authoring keeps its prior visual revision;
+                # only fresh v5 drafts get the expanded fraction rules.
+                strict_fraction_contract=context.get("visual_contract") == VISUAL_CONTRACT_REVISION,
             )
         if context.get("quality_repair_fields"):
             validate_repair_changes(
@@ -98,7 +101,8 @@ def validate_draft(schema, content, context):
                 draft, context["runtime_capabilities"],
                 require_rubrics=context.get("rubric_contract") == RUBRIC_CONTRACT_REVISION,
                 require_portfolio=portfolio_requested(context),
-                require_visual_plan=context.get("visual_contract") == VISUAL_CONTRACT_REVISION,
+                require_visual_plan=context.get("visual_contract") in {"visual-first-v4", VISUAL_CONTRACT_REVISION},
+                strict_fraction_contract=context.get("visual_contract") == VISUAL_CONTRACT_REVISION,
                 track=context["track"],
             )
     if schema is Blueprint and context.get("skill_binding_contract") == TARGET_BINDING_REVISION:
@@ -542,3 +546,4 @@ def authoring_response_format(provider, schema, context):
             "schema": authoring_contract(schema, context),
         },
     }
+

@@ -14,7 +14,7 @@ from app.schemas.api_models import Track
 CLASSROOM_VERSION = "openmaic-classroom-v1"
 CLASSROOM_AUTHORING_REVISION = "rich-lessons-v2"
 RUBRIC_CONTRACT_REVISION = "autonomous-rubrics-v1"
-VISUAL_CONTRACT_REVISION = "visual-first-v4"
+VISUAL_CONTRACT_REVISION = "visual-first-v5"
 TARGET_BINDING_REVISION = "scene-target-bindings-v1"
 
 TeachingRepresentation = Literal[
@@ -706,6 +706,10 @@ timeline for source-grounded chronological events; chart/table for quantitative
 comparisons; layer_stack for spatial cross-sections; image only if an actual
 supplied cited image makes an important observation possible. native_activity
 requires an installed visual model or diagram in an interactive explain scene.
+For teaching equivalent fractions, prefer fraction_area with two differently
+partitioned strips of one equal-sized whole that show the same fraction value;
+a number_line or native fraction_compare are also meaningful. Do not plan an
+auto-scaled chart as the equivalent-fraction partition model.
 No arbitrary decorative graphics. Do not force a simulation onto a topic.
 Each independent_attempt, independent_check and evidence-producing application
 must plan a concrete situation: named case or supplied source/data/materials,
@@ -728,6 +732,15 @@ ONE strip from those two integers; labels, headers and rows must be empty.
 For multiple fractions, supply a separate fraction_area element per fraction,
 not a pair in labels or a hidden comparison in rows. The strip is a model of
 one shared size of whole, not a measurement of different-sized objects.
+When a fraction_area explanation teaches equivalent fractions, render two
+distinct fractional representations of the same value in separate strips
+(e.g. 1/2 and 2/4); use matching titles and describe the equal-sized wholes.
+Do not substitute an auto-scaled chart for those equal partitions. Charts
+render labels and values, not headers/rows, so for fraction instruction
+leave chart headers/rows empty; use an actual table for tabular data.
+Classroom and visual text are rendered literally: write fractions as 1/2,
+2/4, etc. Do not include LaTeX commands or math delimiters in the lesson,
+narration, worked examples, quiz prompts/choices/explanations, or visual text.
 A table renders only headers and matching rows; leave labels and values empty.
 Put all data in visible table cells, with explicit headers and meaningful row
 labels (for example numerator/denominator when needed).
@@ -755,7 +768,8 @@ only facilitate access, materials, safe setup, or waiting until submission;
 do not formulate reasoning, supply or check answers, or collaborate before
 the learner submits. Give age-appropriate access support without coaching.
 For equivalent-fraction comparisons, do not reuse both written operands of a
-solved pair from the worked example anywhere in the new independent scene.
+pair already shown together in earlier learner-facing explanation, worked
+examples, visual elements, narration or tasks anywhere in the new independent scene.
 Use fresh unsolved data including comparisons where the learner decides the
 relationship; no pre-identified equivalent pair, demonstration, or coaching.
 Use a fresh example with its own data and independent response. Fraction amounts
@@ -763,3 +777,4 @@ modeled side by side must make equal-sized wholes and equal subdivisions
 explicit (unless intentionally investigating different whole sizes); distinguish
 equivalent numbers from equal physical amounts.
 """
+

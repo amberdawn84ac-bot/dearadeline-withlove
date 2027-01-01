@@ -26,7 +26,8 @@ def portfolio_requested(context: dict) -> bool:
 
 
 def validate_teaching_plan(blueprint: Blueprint, capabilities: dict, *, require_rubrics=False,
-                           require_portfolio=False, require_visual_plan=False, track=None) -> None:
+                           require_portfolio=False, require_visual_plan=False, track=None,
+                           strict_fraction_contract=True) -> None:
     if blueprint.teaching_design is None:
         raise ValueError("Give the lesson an explicit teaching design.")
     if require_rubrics and (
@@ -75,6 +76,12 @@ def validate_teaching_plan(blueprint: Blueprint, capabilities: dict, *, require_
         for brief in explanations:
             if not brief.visual_kind or len(normalized(brief.visual_reason or "")) < 15:
                 errors.append(f"{brief.id}: choose a teaching representation and name the concept it makes visible.")
+            if (strict_fraction_contract and _equivalent_fraction_inquiry(brief.model_dump())
+                    and brief.visual_kind == "chart"):
+                errors.append(
+                    f"{brief.id}: equivalent-fraction explanation needs equal-whole fraction_area strips, "
+                    "a number_line, or native fraction_compare; an auto-scaled chart is not a partition model."
+                )
             if brief.visual_kind == "native_activity" and (
                 brief.type != "interactive" or brief.mechanism not in VISUAL_MODELS
             ):
@@ -96,17 +103,41 @@ def independent_evidence_scene(brief: dict) -> bool:
 
 
 
-def _fraction_operands(value) -> set[tuple[int, int]]:
-    """Exact written operands, not reduced fraction equivalence classes."""
+def _brief_objective(brief: dict) -> str:
+    return " ".join(str(brief.get(key) or "") for key in ("title", "objective", "brief", "evidence")).casefold()
+
+
+def _equivalent_fraction_inquiry(brief: dict) -> bool:
+    return bool(re.search(r"\bequivalent fractions?\b|\bfraction equivalen(?:ce|cy)\b", _brief_objective(brief)))
+
+
+# These are written operands, not reduced fraction equivalence classes. The
+# extended grammar recognises the slash notation and LaTeX forms actually seen
+# in authoring output; it does not attempt to evaluate arbitrary expressions.
+_SLASH_FRACTION = re.compile(r"(?<![\d.])([+-]?\d{1,6})\s*[/⁄∕]\s*([+-]?\d{1,6})(?!\d|\.\d)")
+_LATEX_FRACTION = re.compile(
+    r"\\(?:dfrac|tfrac|frac)\s*\{\s*([+-]?\d{1,6})\s*\}\s*\{\s*([+-]?\d{1,6})\s*\}"
+)
+_RAW_FRACTION_MARKUP = re.compile(r"\\(?:[a-zA-Z]+|[\[\]()])")
+
+
+def _fraction_operands(value, *, extended=True) -> set[tuple[int, int]]:
+    """Preserve numerator/denominator as written, with denominator sign normalized."""
     if isinstance(value, str):
-        return {
-            (int(n), int(d)) for n, d in re.findall(r"(?<!\d)(\d{1,6})\s*/\s*(\d{1,6})(?!\d)", value)
-            if int(d) > 0
-        }
+        matches = (
+            [*_SLASH_FRACTION.findall(value), *_LATEX_FRACTION.findall(value)]
+            if extended else re.findall(r"(?<!\d)(\d{1,6})\s*/\s*(\d{1,6})(?!\d)", value)
+        )
+        result = set()
+        for n, d in matches:
+            n, d = int(n), int(d)
+            if d != 0:
+                result.add((n, d) if d > 0 else (-n, -d))
+        return result
     if isinstance(value, list):
-        return set().union(*(_fraction_operands(item) for item in value))
+        return set().union(*(_fraction_operands(item, extended=extended) for item in value))
     if isinstance(value, dict):
-        result = set().union(*(_fraction_operands(item) for item in value.values()))
+        result = set().union(*(_fraction_operands(item, extended=extended) for item in value.values()))
         if value.get("type") == "fraction_area":
             operands = value.get("values") or []
             if len(operands) == 2 and all(
@@ -120,19 +151,8 @@ def _fraction_operands(value) -> set[tuple[int, int]]:
     return set()
 
 
-def reject_reused_fraction_comparison(scene: dict, brief: dict, previous: list[dict]) -> None:
-    """Reject exact reuse of a previously solved equivalent-fraction pair.
-
-    This narrow check is intentionally not a general answer-leak detector.
-    Preserve fresh comparisons with one familiar operand and other subjects'
-    legitimate references to supplied data. A teacher still reviews prose,
-    tasks, coaching and other forms of answer leakage.
-    """
-    if not independent_evidence_scene(brief):
-        return
-    objective = " ".join(str(brief.get(key) or "") for key in ("title", "objective", "brief", "evidence")).casefold()
-    if not re.search(r"\bequivalent fractions?\b|\bfraction equivalen(?:ce|cy)\b", objective):
-        return
+def _visible_fraction_fields(scene: dict, *, extended=True) -> dict:
+    """Project relevant text and native fraction data, never a private quiz key."""
     visible = {
         key: scene.get(key) for key in (
             "content", "key_points", "actions", "learner_task", "success_criteria",
@@ -141,10 +161,62 @@ def reject_reused_fraction_comparison(scene: dict, brief: dict, previous: list[d
     }
     if scene.get("question"):
         visible["question"] = scene["question"].get("prompt")
-    current = _fraction_operands(visible)
+    if not extended:
+        return visible
+
+    visible["title"] = scene.get("title")
+    visible["worked_example"] = scene.get("worked_example")
+    visible["actions"] = [
+        {"text": action.get("text"), "note": action.get("note")}
+        for action in scene.get("actions", []) if isinstance(action, dict)
+    ]
+    if scene.get("question"):
+        visible["choices"] = [choice.get("label") for choice in scene["question"].get("choices", [])]
+
+    visual = scene.get("visual")
+    if visual:
+        visible["visual"] = {
+            "reading": visual.get("reading"),
+            "elements": [
+                {key: element.get(key) for key in ("type", "text", "alt", "labels", "headers", "rows", "values")}
+                for element in visual.get("elements", [])
+            ],
+        }
+    return visible
+
+
+def _visible_text(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, list):
+        for item in value:
+            yield from _visible_text(item)
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _visible_text(item)
+
+
+def _equivalent_pair(operands: set[tuple[int, int]]) -> bool:
+    return any(a != b and a[0] * b[1] == b[0] * a[1] for a in operands for b in operands)
+
+
+def reject_reused_fraction_comparison(scene: dict, brief: dict, previous: list[dict], *, extended=True) -> None:
+    """Reject reuse of an exact equivalent-fraction pair already shown together.
+
+    This narrow freshness check is intentionally not a general answer-leak
+    detector. Only compare pairs of distinct written operands cooccurring in
+    a single earlier scene; a fresh comparison may reuse one known operand.
+    Earlier visible worked examples, explanation, narration, and visuals all
+    matter. A prior unsolved pair is also not fresh. Human/content review must
+    still assess coaching, implied answers and actual teaching quality.
+    """
+    if not independent_evidence_scene(brief) or not _equivalent_fraction_inquiry(brief):
+        return
+    current = _fraction_operands(_visible_fraction_fields(scene, extended=extended), extended=extended)
     for prior in previous:
-        shared = current & _fraction_operands(prior.get("worked_example"))
-        if any(a != b and a[0] * b[1] == b[0] * a[1] for a in shared for b in shared):
+        exposed = _visible_fraction_fields(prior) if extended else prior.get("worked_example")
+        shared = current & _fraction_operands(exposed, extended=extended)
+        if _equivalent_pair(shared):
             raise ValueError(
                 "Independent fraction comparison repeats an already solved pair. "
                 "Use fresh unsolved operands; do not reveal the comparison answer in narration, "
@@ -152,15 +224,68 @@ def reject_reused_fraction_comparison(scene: dict, brief: dict, previous: list[d
             )
 
 
+def _validate_equivalent_fraction_scene(scene: Scene, brief: dict) -> None:
+    if not re.search(r"\bfractions?\b", _brief_objective(brief)):
+        return
+    visible = _visible_fraction_fields(scene.model_dump())
+    if scene.question:
+        # Explanation is shown after an attempt, but it still uses plain text.
+        visible["post_attempt_explanation"] = scene.question.explanation
+    if any(_RAW_FRACTION_MARKUP.search(value) for value in _visible_text(visible)):
+        raise ValueError(
+            "Fraction instruction is rendered as plain text. Use readable 1/2 notation, "
+            "not raw LaTeX commands or delimiters, in learner-facing text."
+        )
+
+    if not _equivalent_fraction_inquiry(brief):
+        return
+    elements = scene.visual.elements if scene.visual else []
+    for element in elements:
+        if element.type == "chart" and (element.headers or element.rows):
+            raise ValueError(
+                f"{element.id}: chart renders labels and values, not headers or rows; "
+                "do not hide comparison data in unrendered chart fields."
+            )
+    if brief.get("purpose") != "explain":
+        return
+    planned = brief.get("visual_kind")
+    if planned == "chart":
+        raise ValueError(
+            "Equivalent-fraction explanation cannot use an auto-scaled chart as its planned partition model. "
+            "Choose paired equal-whole fraction_area strips, a number_line, or native fraction_compare."
+        )
+    if planned == "fraction_area":
+        strips = set()
+        for element in elements:
+            if element.type != "fraction_area":
+                continue
+            n, d = (int(operand) for operand in element.values)
+            strips.add((n, d))
+            # Titles with written operands must match the actual rendered strip.
+            named = _fraction_operands(element.text)
+            if named and (n, d) not in named:
+                raise ValueError(f"{element.id}: the fraction in the title must match the visible strip values.")
+        # Preserve the existing planned-representation error when no strip exists.
+        if strips and not _equivalent_pair(strips):
+            raise ValueError(
+                "Equivalent-fraction explanation needs two distinct equal-whole fraction_area strips "
+                "representing the same value with different partitions (for example 1/2 and 2/4). "
+                "One strip, duplicate operands or unequal fractions do not demonstrate equivalence."
+            )
+
+
 def validate_teaching_scene(
-    scene: Scene, brief: dict, previous: list[dict], sources: list[dict]
+    scene: Scene, brief: dict, previous: list[dict], sources: list[dict], *,
+    strict_fraction_contract: bool = True,
 ) -> None:
     if independent_evidence_scene(brief) and scene.worked_example is not None:
         raise ValueError(
             "Independent evidence cannot include a worked_example. Set it to null. "
             "Give concrete fresh unsolved inputs, with support limited to access and materials."
         )
-    reject_reused_fraction_comparison(scene.model_dump(), brief, previous)
+    reject_reused_fraction_comparison(scene.model_dump(), brief, previous, extended=strict_fraction_contract)
+    if strict_fraction_contract:
+        _validate_equivalent_fraction_scene(scene, brief)
     roles = {normalized(value) for value in scene.family_roles.values()}
     if len(roles) != 3 or "" in roles:
         raise ValueError(
@@ -300,3 +425,4 @@ def independently_bound_ids(blueprint: Blueprint) -> set[str]:
     return {target for brief in blueprint.scenes
             if brief.purpose in {"independent_check", "apply"} and brief.type == "pbl"
             for target in brief.review_targets}
+

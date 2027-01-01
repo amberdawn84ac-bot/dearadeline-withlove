@@ -150,9 +150,9 @@ def test_new_table_scene_rejects_data_in_fields_the_renderer_does_not_show():
 @pytest.mark.asyncio
 async def test_visual_cache_revision_isolated_but_saved_attempt_locks_survive():
     request = api.ClassroomRequest(topic="Synthetic fractions", track=Track.APPLIED_MATHEMATICS, level="6")
-    assert VISUAL_CONTRACT_REVISION == "visual-first-v4"
+    assert VISUAL_CONTRACT_REVISION == "visual-first-v5"
     assert CLASSROOM_AUTHORING_REVISION == "rich-lessons-v2"
-    with patch.object(api, "VISUAL_CONTRACT_REVISION", "visual-first-v3"):
+    with patch.object(api, "VISUAL_CONTRACT_REVISION", "visual-first-v4"):
         legacy_slug = api.classroom_slug(request, "student")
     assert legacy_slug != api.classroom_slug(request, "student")
     lesson = fraction_classroom()
@@ -427,3 +427,4 @@ def test_new_authoring_invokes_fraction_repeat_guard_before_accepting_scene():
     with pytest.raises(ValueError, match="repeats an already solved pair"):
         validate_teaching_scene(Scene(**scene), brief,
                                 [{"worked_example": "1/3 and 2/6 are equivalent."}], [])
+
