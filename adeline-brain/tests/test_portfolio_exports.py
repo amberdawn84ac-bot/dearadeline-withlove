@@ -137,7 +137,14 @@ async def test_portfolio_pdf_includes_owner_records_and_never_signs_private_link
     finally:
         await conn.execute('DELETE FROM "ClassroomAssessment" WHERE "studentId"=ANY($1::text[])', owners)
         await conn.execute('DELETE FROM "ActivityEvidence" WHERE "studentId"=ANY($1::text[])', owners)
-        await conn.execute('DELETE FROM "EvidenceAttempt" WHERE "studentId"=ANY($1::text[])', owners)
+        # The quality_accounts fixture asserts test mode and a local disposable
+        # CI database. Temporarily suspend only user triggers during fixture
+        # teardown; the transaction restores them even if the cleanup fails.
+        # Application requests above always run with append-only enforcement.
+        async with conn.transaction():
+            await conn.execute('ALTER TABLE "EvidenceAttempt" DISABLE TRIGGER USER')
+            await conn.execute('DELETE FROM "EvidenceAttempt" WHERE "studentId"=ANY($1::text[])', owners)
+            await conn.execute('ALTER TABLE "EvidenceAttempt" ENABLE TRIGGER USER')
         await conn.execute('DELETE FROM "StudentExperience" WHERE "studentId"=ANY($1::text[])', owners)
         await conn.execute('DELETE FROM "TranscriptEntry" WHERE "studentId"=ANY($1::text[])', owners)
         await conn.execute('DELETE FROM "ReadingSession" WHERE "studentId"=ANY($1::text[])', owners)

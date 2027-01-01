@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { OSRHEDashboard } from "@/components/transcript/OSRHEDashboard";
 import { downloadOfficialTranscript, downloadMasteryPortfolio } from "@/lib/brain-client";
 import { Download } from "lucide-react";
@@ -9,7 +10,7 @@ import { useStudent } from "@/lib/useStudent";
 type TabType = "osrhe" | "official" | "portfolio";
 
 export default function TranscriptPage() {
-  const { student } = useStudent();
+  const { student, parent } = useStudent();
   const studentId = student?.id ?? '';
   const [activeTab, setActiveTab] = useState<TabType>("osrhe");
   const [downloadingOfficial, setDownloadingOfficial] = useState(false);
@@ -57,6 +58,7 @@ export default function TranscriptPage() {
     }
   };
 
+  if (parent) return <div className="space-y-3 p-6"><h1 className="text-2xl font-bold">Family academic records</h1><p>Choose a learner in your family dashboard to review recorded academic progress and download their official transcript or learning portfolio.</p><Link href="/dashboard/parent#family-learners" className="inline-flex min-h-11 items-center font-semibold underline">Choose a learner</Link></div>;
   return (
     <div className="min-h-screen bg-gray-50">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -121,7 +123,7 @@ export default function TranscriptPage() {
               </div>
               <button
                 onClick={handleDownloadOfficial}
-                disabled={downloadingOfficial}
+                disabled={downloadingOfficial || !studentId}
                 className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:bg-gray-400 transition-colors"
               >
                 <Download className="w-4 h-4" />
@@ -139,7 +141,7 @@ export default function TranscriptPage() {
               </div>
               <button
                 onClick={handleDownloadPortfolio}
-                disabled={downloadingPortfolio}
+                disabled={downloadingPortfolio || !studentId}
                 className="flex items-center gap-2 px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 disabled:bg-gray-400 transition-colors"
               >
                 <Download className="w-4 h-4" />
@@ -152,4 +154,5 @@ export default function TranscriptPage() {
     </div>
   );
 }
+
 

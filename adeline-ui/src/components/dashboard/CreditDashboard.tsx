@@ -64,11 +64,11 @@ export function CreditDashboardComponent({ studentId }: Props) {
       <div className="rounded-lg border border-gray-200 bg-white p-6">
         <h2 className="text-2xl font-bold text-gray-900">Academic Portfolio</h2>
         <p className="mt-2 text-sm text-gray-600">
-          Progress comes from reviewed demonstrations against a defined course scope. Course credits require parent approval.
+          Progress comes from reviewed demonstrations against a defined course scope. Course credits require parent approval. The planning profile does not certify external graduation eligibility or compliance.
         </p>
         {currentProfile && (
           <div className="mt-4 flex items-center gap-2">
-            <span className="text-sm font-medium text-gray-700">Compliance Profile:</span>
+            <span className="text-sm font-medium text-gray-700">Selected planning profile:</span>
             <span className="rounded-full bg-blue-100 px-3 py-1 text-sm text-blue-900">{currentProfile.name}</span>
           </div>
         )}
@@ -154,3 +154,4 @@ export function CreditDashboardComponent({ studentId }: Props) {
     </div>
   );
 }
+

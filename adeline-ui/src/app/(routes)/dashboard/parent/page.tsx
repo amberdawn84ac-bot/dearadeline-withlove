@@ -30,6 +30,7 @@ import { AddStudentDialog } from '@/components/parent/AddStudentDialog';
 import { ClaimStudentDialog } from '@/components/parent/ClaimStudentDialog';
 import { PendingLearnerApproval } from '@/components/parent/PendingLearnerApproval';
 import { ParentAdelinePanel } from '@/components/parent/ParentAdelinePanel';
+import ParentAcademicRecords from '@/components/parent/ParentAcademicRecords';
 
 const TRACK_LABELS: Record<string, string> = {
   CREATION_SCIENCE: 'Creation Science', HEALTH_NATUROPATHY: 'Health & Naturopathy',
@@ -77,14 +78,25 @@ function ChildCard({ student, onSelect }: { student: StudentProgress; onSelect: 
   );
 }
 
-function ChildOverview({ student, portfolio, portfolioLoading, onClose }: {
+function ChildOverview({ student, onClose }: {
   student: StudentProgress;
-  portfolio: LessonPortfolioItem[];
-  portfolioLoading: boolean;
   onClose: () => void;
 }) {
   const learning = student.learning;
   const graduation = learning?.graduation_progress;
+  // This component is keyed by learner in FamilyHome. Ignore responses from a
+  // closed overview; a slow sibling request must not replace the next preview.
+  const [portfolio, setPortfolio] = useState<LessonPortfolioItem[]>([]);
+  const [portfolioLoading, setPortfolioLoading] = useState(true);
+  const [portfolioError, setPortfolioError] = useState(false);
+  useEffect(() => {
+    let active = true;
+    getLessonPortfolio(student.student_id)
+      .then(items => { if (active) setPortfolio(items); })
+      .catch(() => { if (active) setPortfolioError(true); })
+      .finally(() => { if (active) setPortfolioLoading(false); });
+    return () => { active = false; };
+  }, [student.student_id]);
   return (
     <section className="rounded-[30px] border border-[#CFC1A8] bg-[#FFFDF7] p-5 shadow-[0_20px_50px_rgba(62,50,33,.08)] sm:p-8">
       <button onClick={onClose} className="inline-flex items-center gap-2 text-xs font-black uppercase tracking-[.14em] text-[#9A3F4A]"><ArrowLeft className="h-4 w-4" /> Back to the whole family</button>
@@ -123,14 +135,23 @@ function ChildOverview({ student, portfolio, portfolioLoading, onClose }: {
         <div className="space-y-6">
           <section className="rounded-2xl border border-[#DED1BD] p-5">
             <p className="flex items-center gap-2 text-xs font-black uppercase tracking-[.14em] text-[#5B314E]"><BookHeart className="h-4 w-4" /> Portfolio evidence</p>
-            {portfolioLoading ? <div className="mt-5 flex items-center gap-2 text-sm text-[#2F4731]/55"><Loader2 className="h-4 w-4 animate-spin" /> Loading this learner&rsquo;s authorized portfolio…</div> : <div className="mt-4 space-y-3">{portfolio.slice(0, 5).map((item) => <div key={item.lesson_id} className="rounded-xl bg-[#F7F0E5] p-4"><p className="font-bold">{item.title}</p><p className="mt-1 text-xs font-semibold text-[#9A3F4A]">{trackLabel(item.track)}</p>{item.reflection && (item.evidence_only
+            {portfolioLoading ? <div className="mt-5 flex items-center gap-2 text-sm text-[#2F4731]/55"><Loader2 className="h-4 w-4 animate-spin" /> Loading this learner&rsquo;s authorized portfolio…</div> : portfolioError ? <p role="alert" className="mt-4 text-sm">The portfolio preview could not be loaded. Reopen this learner to try again.</p> : <div className="mt-4 space-y-3">{portfolio.slice(0, 5).map((item) => <div key={item.lesson_id} className="rounded-xl bg-[#F7F0E5] p-4"><p className="font-bold">{item.title}</p><p className="mt-1 text-xs font-semibold text-[#9A3F4A]">{trackLabel(item.track)}</p>{item.reflection && (item.evidence_only
               ? <details className="mt-2 text-sm"><summary className="cursor-pointer font-semibold">Read saved work</summary><p className="mt-2 whitespace-pre-wrap break-words">{item.reflection}</p></details>
               : <p className="mt-2 line-clamp-3 text-sm leading-5 text-[#2F4731]/62">“{item.reflection}”</p>)}{item.artifact_description && <p className="mt-2 text-xs text-[#2F4731]/52">Evidence: {item.artifact_description}</p>}{item.plan_item_id && <Link href={`/dashboard/lesson/${encodeURIComponent(item.plan_item_id)}`} className="mt-2 inline-flex items-center gap-1 text-xs font-bold text-[#2F6542]">Open this exploration <ArrowRight className="h-3 w-3" /></Link>}</div>)}{portfolio.length === 0 && <p className="text-sm leading-6 text-[#2F4731]/60">Portfolio evidence will appear as {student.student_name} creates, investigates, reflects, and demonstrates understanding.</p>}</div>}
           </section>
 
           <section className="rounded-2xl border border-[#DED1BD] p-5">
             <p className="flex items-center gap-2 text-xs font-black uppercase tracking-[.14em] text-[#2F6542]"><GraduationCap className="h-4 w-4" /> Graduation & transcript</p>
-            {graduation?.is_high_school ? <><div className="mt-4 grid grid-cols-3 gap-2"><div className="rounded-xl bg-[#E7EFE5] p-3"><p className="text-2xl font-black">{(graduation.total_earned ?? 0).toFixed(1)}</p><p className="text-[10px] font-bold uppercase text-[#2F4731]/45">Mastery credits</p></div><div className="rounded-xl bg-[#F3E8D5] p-3"><p className="text-2xl font-black">{(graduation.credits_remaining ?? 0).toFixed(1)}</p><p className="text-[10px] font-bold uppercase text-[#2F4731]/45">Still available</p></div><div className="rounded-xl bg-[#EEE4EC] p-3"><p className="text-2xl font-black">{portfolio.length}</p><p className="text-[10px] font-bold uppercase text-[#2F4731]/45">Evidence entries</p></div></div><div className="mt-4 space-y-2">{(learning?.credit_gaps ?? []).map((gap) => <div key={gap.bucket} className="flex justify-between gap-4 border-b border-[#E7DAC3] py-2 text-sm"><span className="font-semibold">{gap.bucket}</span><span className="text-[#2F4731]/55">{gap.earned.toFixed(1)} earned · {gap.remaining.toFixed(1)} remaining</span></div>)}</div></> : <p className="mt-4 text-sm leading-6 text-[#2F4731]/62">The record is building toward later transcript and graduation requirements through demonstrated concepts and portfolio evidence—not time spent.</p>}
+            <ParentAcademicRecords key={student.student_id} studentId={student.student_id} />
+            {graduation?.is_high_school && <details className="mt-4 rounded-xl border border-[#E7DAC3] p-3">
+              <summary className="cursor-pointer font-semibold">Earlier planning estimates</summary>
+              <p className="mt-2 text-sm">These estimates use the older 23-unit planning model, including legacy track allocations. They may be out of date or incomplete. They do not establish external graduation requirements or credits still required.</p>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <div className="rounded-xl bg-[#E7EFE5] p-3"><p className="text-xl font-black">{graduation.total_earned == null ? '—' : graduation.total_earned.toFixed(1)}</p><p className="text-xs">Credits used in the older plan</p></div>
+                <div className="rounded-xl bg-[#F3E8D5] p-3"><p className="text-xl font-black">{graduation.credits_remaining == null ? '—' : graduation.credits_remaining.toFixed(1)}</p><p className="text-xs">Gap against the older planning target</p></div>
+              </div>
+              <div className="mt-3 space-y-2">{(learning?.credit_gaps ?? []).map(gap => <div key={gap.bucket} className="flex flex-wrap justify-between gap-2 border-b border-[#E7DAC3] py-2 text-sm"><span className="font-semibold">{gap.bucket}</span><span>{gap.earned.toFixed(1)} in plan · {gap.remaining.toFixed(1)} estimated planning gap</span></div>)}</div>
+            </details>}
           </section>
 
           <section className="rounded-2xl bg-[#5B314E] p-5 text-white"><p className="text-xs font-black uppercase tracking-[.14em] text-[#F0BE62]">Recent learning</p><p className="mt-3 text-sm leading-6 text-white/70">{student.last_activity ? `${student.student_name} last added sealed learning evidence on ${new Date(student.last_activity).toLocaleDateString()}.` : 'No sealed evidence is recorded yet.'}</p><p className="mt-3 text-xs text-white/50">Current area: {trackLabel(student.active_track)}</p></section>
@@ -286,8 +307,6 @@ function FamilyHome({ parentId }: { parentId: string }) {
   const [showAddStudent, setShowAddStudent] = useState(false);
   const [showClaimStudent, setShowClaimStudent] = useState(false);
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
-  const [portfolio, setPortfolio] = useState<LessonPortfolioItem[]>([]);
-  const [portfolioLoading, setPortfolioLoading] = useState(false);
   const [weeklyDirection, setWeeklyDirection] = useState<{text:string;revision:number}>();
 
   const fetchData = useCallback(async () => {
@@ -302,12 +321,6 @@ function FamilyHome({ parentId }: { parentId: string }) {
   }, [parentId]);
 
   useEffect(() => { void fetchData(); }, [fetchData]);
-
-  useEffect(() => {
-    if (!selectedStudentId) { setPortfolio([]); return; }
-    setPortfolioLoading(true);
-    getLessonPortfolio(selectedStudentId).then(setPortfolio).catch(() => setPortfolio([])).finally(() => setPortfolioLoading(false));
-  }, [selectedStudentId]);
 
   const selectedStudent = dashboard?.students.find((item) => item.student_id === selectedStudentId && !item.consent_pending) ?? null;
 
@@ -336,9 +349,9 @@ function FamilyHome({ parentId }: { parentId: string }) {
           <FamilyTimeline householdId={dashboard.parent_id} />
           <SpacesInsightsFeed students={dashboard.students.filter((student) => !student.consent_pending).map((student) => ({ id: student.student_id, name: student.student_name }))} />
 
-          <section><div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between"><div><p className="text-xs font-black uppercase tracking-[.18em] text-[#BD6809]">Each child&rsquo;s learning</p><h2 className="mt-1 text-3xl font-bold" style={{ fontFamily: 'var(--font-emilys-candy), cursive' }}>One family, distinct learners</h2><p className="mt-2 text-sm text-[#2F4731]/62">No impersonating children. Choose one only when you want details.</p></div><div className="flex gap-2"><button onClick={() => setShowClaimStudent(true)} className="inline-flex items-center gap-2 rounded-xl border border-[#CFC1A8] bg-white px-4 py-2.5 text-xs font-bold"><Link2 className="h-4 w-4" /> Connect learner</button><button onClick={() => setShowAddStudent(true)} className="inline-flex items-center gap-2 rounded-xl bg-[#BD6809] px-4 py-2.5 text-xs font-bold text-white"><Plus className="h-4 w-4" /> Create learner</button></div></div><div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-4">{dashboard.students.map((student) => student.consent_pending ? <PendingLearnerApproval key={student.student_id} studentId={student.student_id} studentName={student.student_name} onApproved={fetchData} /> : <ChildCard key={student.student_id} student={student} onSelect={() => setSelectedStudentId(student.student_id)} />)}</div></section>
+          <section id="family-learners" className="scroll-mt-6"><div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between"><div><p className="text-xs font-black uppercase tracking-[.18em] text-[#BD6809]">Each child&rsquo;s learning</p><h2 className="mt-1 text-3xl font-bold" style={{ fontFamily: 'var(--font-emilys-candy), cursive' }}>One family, distinct learners</h2><p className="mt-2 text-sm text-[#2F4731]/62">No impersonating children. Choose a learner to review their work, recorded academic progress, or download their records.</p></div><div className="flex gap-2"><button onClick={() => setShowClaimStudent(true)} className="inline-flex items-center gap-2 rounded-xl border border-[#CFC1A8] bg-white px-4 py-2.5 text-xs font-bold"><Link2 className="h-4 w-4" /> Connect learner</button><button onClick={() => setShowAddStudent(true)} className="inline-flex items-center gap-2 rounded-xl bg-[#BD6809] px-4 py-2.5 text-xs font-bold text-white"><Plus className="h-4 w-4" /> Create learner</button></div></div><div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-4">{dashboard.students.map((student) => student.consent_pending ? <PendingLearnerApproval key={student.student_id} studentId={student.student_id} studentName={student.student_name} onApproved={fetchData} /> : <ChildCard key={student.student_id} student={student} onSelect={() => setSelectedStudentId(student.student_id)} />)}</div></section>
 
-          {selectedStudent && <ChildOverview student={selectedStudent} portfolio={portfolio} portfolioLoading={portfolioLoading} onClose={() => setSelectedStudentId(null)} />}
+          {selectedStudent && <ChildOverview key={selectedStudent.student_id} student={selectedStudent} onClose={() => setSelectedStudentId(null)} />}
           <ParentAdelinePanel key={dashboard.parent_id} onPlanDirection={text=>{setWeeklyDirection(old=>({text,revision:(old?.revision||0)+1}));document.getElementById('weekly-family-teaching')?.scrollIntoView({behavior:'smooth'});}} />
 
           <div className="grid gap-5 lg:grid-cols-2"><section className="rounded-[26px] border border-[#D4C3A7] bg-[#FFFDF7] p-6"><div className="flex items-start gap-4"><div className="rounded-2xl bg-[#E7EFE5] p-3"><Compass className="h-5 w-5 text-[#2F6542]" /></div><div><p className="text-xs font-black uppercase tracking-[.14em] text-[#2F6542]">Parent Resource Vault</p><h2 className="mt-1 text-2xl font-bold">Browse with intention</h2><p className="mt-2 text-sm leading-6 text-[#2F4731]/62">Explore primary sources, experiments, museums, books, coding tools, games, arts-integrated projects, and family activities.</p><Link href="/dashboard/parent/resources" className="mt-4 inline-flex items-center gap-2 text-sm font-black text-[#9A3F4A]">Open the Resource Vault <ExternalLink className="h-4 w-4" /></Link></div></div></section><section className="rounded-[26px] border border-[#D4C3A7] bg-[#FFFDF7] p-6"><div className="flex items-start gap-4"><div className="rounded-2xl bg-[#F3E8D5] p-3"><Link2 className="h-5 w-5 text-[#BD6809]" /></div><div><p className="text-xs font-black uppercase tracking-[.14em] text-[#BD6809]">Family connections</p><h2 className="mt-1 text-2xl font-bold">Keep every learner&rsquo;s history</h2><p className="mt-2 text-sm leading-6 text-[#2F4731]/62">Create a learner from the parent account or connect an existing learner by invitation. Linking never requires recreating the student.</p><button onClick={() => setShowClaimStudent(true)} className="mt-4 inline-flex items-center gap-2 text-sm font-black text-[#9A3F4A]">Connect existing learner <ArrowRight className="h-4 w-4" /></button></div></div></section></div>
@@ -349,3 +362,4 @@ function FamilyHome({ parentId }: { parentId: string }) {
     </main>
   );
 }
+

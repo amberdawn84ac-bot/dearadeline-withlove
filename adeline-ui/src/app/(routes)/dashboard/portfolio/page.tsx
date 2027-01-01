@@ -12,6 +12,7 @@ import {
 import type { ActivityEntry, LessonPortfolioItem } from "@/lib/brain-client";
 import SavedClassroomWork from "@/components/classroom/SavedClassroomWork";
 import { formatRecordedCredits } from "@/components/transcript/OSRHEDashboard";
+import Link from 'next/link';
 import { useStudent } from "@/lib/useStudent";
 
 const TRACK_LABELS: Record<string, string> = {
@@ -41,7 +42,8 @@ const TRACK_COLOR: Record<string, string> = {
 };
 
 export default function PortfolioPage() {
-  const { student } = useStudent();
+  const { student, parent } = useStudent();
+  if (parent) return <div className="space-y-3 p-6"><h1 className="text-2xl font-bold">Family portfolios</h1><p>Choose a learner in your family dashboard to review their authorized work and download their learning portfolio.</p><Link href="/dashboard/parent#family-learners" className="inline-flex min-h-11 items-center font-semibold underline">Choose a learner</Link></div>;
   const studentId = student?.id ?? '';
   if (!studentId) return <p role="status" className="p-6">Select a learner to view the portfolio.</p>;
   return <PortfolioContent key={studentId} studentId={studentId} />;
@@ -309,4 +311,5 @@ function PortfolioContent({ studentId }: { studentId: string }) {
     </div>
   );
 }
+
 
