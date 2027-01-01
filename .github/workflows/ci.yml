@@ -83,12 +83,18 @@ jobs:
           test "$ADELINE_ENV" = test
           test "$PGHOST" = localhost
           test "$PGDATABASE" = adeline_test
-          docker exec -i "$container" psql -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 <<'SQL'
+          # Clone the migrated fixture database first. The evidence tables
+          # below are intentionally append-only, so do not seed or delete them
+          # in the primary test database or weaken their triggers for cleanup.
+          docker exec "$container" createdb -U "$PGUSER" -T "$PGDATABASE" recovery_source
+          docker exec -i "$container" psql -U "$PGUSER" -d recovery_source -v ON_ERROR_STOP=1 <<'SQL'
           INSERT INTO "User" (id, name, email, role, interests, "coppaVerified")
           VALUES ('ci-recovery-parent', 'Synthetic guardian', 'ci-recovery-parent@example.invalid', 'PARENT', ARRAY[]::text[], true);
           INSERT INTO "User" (id, name, email, role, "parentId", "gradeLevel", interests, "coppaVerified")
           VALUES ('ci-recovery-learner', 'Synthetic learner', 'ci-recovery-learner@example.invalid',
-                  'STUDENT', 'ci-recovery-parent', '6', ARRAY['Water'], true);
+                  'STUDENT', 'ci-recovery-parent', '6', ARRAY['Water'], true),
+                 ('ci-recovery-sibling', 'Synthetic sibling', 'ci-recovery-sibling@example.invalid',
+                  'STUDENT', 'ci-recovery-parent', '6', ARRAY['Weather'], true);
           INSERT INTO "ChildPrivacyConsent" (id, "studentId", "parentId", "parentEmail", method, "privacyNoticeVersion")
           VALUES ('ci-recovery-consent', 'ci-recovery-learner', 'ci-recovery-parent',
                   'ci-recovery-parent@example.invalid', 'verified_parent_email', '2026-08-23');
@@ -96,17 +102,55 @@ jobs:
           VALUES ('ci-recovery-learner', 'ci-recovery-lesson', 'CREATION_SCIENCE', 3, '{"synthetic":true}');
           INSERT INTO "TranscriptEntry" (id, "studentId", "lessonId", "courseTitle", track, "creditHours", "sealedAt")
           VALUES ('ci-recovery-credit', 'ci-recovery-learner', 'ci-recovery-lesson',
-                  'Synthetic recovery test', 'CREATION_SCIENCE', 0.5, TIMESTAMP '2026-01-01 00:00:00');
+                  'Synthetic historical record', 'CREATION_SCIENCE', 0.5, TIMESTAMP '2026-01-01 00:00:00'),
+                 ('ci-recovery-approved-credit', 'ci-recovery-learner', 'course:ci-recovery-scope',
+                  'Synthetic parent-approved course', 'CREATION_SCIENCE', 0.5, TIMESTAMP '2026-01-02 00:00:00');
+          INSERT INTO "StudentExperience" (id, "studentId", "planItemId", "canonicalSlug", status, "blocksJson", "metadataJson", "updatedAt")
+          VALUES ('ci-recovery-experience', 'ci-recovery-learner', 'ci-recovery-plan', 'ci-recovery-canonical', 'ready', '[]',
+                  '{"format_version":"openmaic-classroom-v1","phase":"ready","private_drafts":{"scene":{"question":{"value":{"text":"Private synthetic draft"},"revision":2}}}}', now()),
+                 ('ci-recovery-sibling-experience', 'ci-recovery-sibling', 'ci-recovery-plan', 'ci-recovery-canonical', 'ready', '[]',
+                  '{"format_version":"openmaic-classroom-v1","phase":"ready","private_drafts":{"scene":{"question":{"value":{"text":"Separate sibling draft"},"revision":3}}}}', now());
+          INSERT INTO "EvidenceAttempt" (id, "studentId", "canonicalSlug", "canonicalRevision", "lessonId", "skillId", kind, content, "submissionKey")
+          VALUES ('ci-recovery-attempt', 'ci-recovery-learner', 'ci-recovery-canonical', 'synthetic-v1', 'ci-recovery-experience',
+                  'ci-recovery-skill', 'response', '{"text":"Synthetic original measurement"}', 'ci-recovery-submission');
+          INSERT INTO "EvidenceEvaluation" (id, "attemptId", "evaluatorId", "skillId", result, reasoning)
+          VALUES ('ci-recovery-evaluation', 'ci-recovery-attempt', 'ci-recovery-parent', 'ci-recovery-skill',
+                  'secure', 'Synthetic teacher-reviewed demonstration');
+          INSERT INTO "ClassroomAssessment" ("attemptId", "studentId", status, review)
+          VALUES ('ci-recovery-attempt', 'ci-recovery-learner', 'reviewed', '{"synthetic":true}');
+          INSERT INTO "StudentSkillState" ("studentId", "skillId", status, "workingLevel", "nextSkillReady", "lastEvidenceId", "evidenceCount")
+          VALUES ('ci-recovery-learner', 'ci-recovery-skill', 'secure', '6', true, 'ci-recovery-attempt', 1);
+          INSERT INTO "CourseScope" (id, "studentId", title, track, bucket, "creditUnits", "skillIds", rationale, "createdBy")
+          VALUES ('ci-recovery-scope', 'ci-recovery-learner', 'Synthetic parent-approved course', 'CREATION_SCIENCE',
+                  'ELECTIVES', 0.5, ARRAY['ci-recovery-skill'], 'Synthetic restoration fixture', 'ci-recovery-parent');
+          INSERT INTO "CourseAward" ("scopeId", "studentId", "approvedBy", snapshot, "transcriptId")
+          VALUES ('ci-recovery-scope', 'ci-recovery-learner', 'ci-recovery-parent',
+                  '{"evidence":["ci-recovery-attempt"],"synthetic":true}', 'ci-recovery-approved-credit');
+          INSERT INTO "CourseSkillAllocation" ("studentId", "skillId", "scopeId")
+          VALUES ('ci-recovery-learner', 'ci-recovery-skill', 'ci-recovery-scope');
+          INSERT INTO "FamilyUnit" (id, title, description)
+          VALUES ('ci-recovery-family-unit', 'Synthetic shared investigation', 'Water cycle');
+          INSERT INTO "FamilyUnitQueue" (id, "householdId", "unitId", position, status)
+          VALUES ('ci-recovery-family-queue', 'ci-recovery-parent', 'ci-recovery-family-unit', 0, 'active');
+          INSERT INTO "FamilyUnitExperience" (id, "unitId", position, "canonicalTopic", track)
+          VALUES ('ci-recovery-family-activity', 'ci-recovery-family-unit', 0, 'Water cycle', 'CREATION_SCIENCE');
+          INSERT INTO "FamilyUnitExperienceProgress" ("queueId", "experienceId")
+          VALUES ('ci-recovery-family-queue', 'ci-recovery-family-activity');
+          INSERT INTO parent_adeline_turns (parent_id, submission_key, question, answer)
+          VALUES ('ci-recovery-parent', 'ci-recovery-parent-message', 'Synthetic question', 'Synthetic answer');
           SQL
           docker exec "$container" createdb -U "$PGUSER" recovery_check
-          docker exec "$container" pg_dump -U "$PGUSER" -Fc "$PGDATABASE" |
+          docker exec "$container" pg_dump -U "$PGUSER" -Fc recovery_source |
             docker exec -i "$container" pg_restore -U "$PGUSER" --exit-on-error -d recovery_check
-          # Validate restored values and ownership, not only schema presence.
+          # Check exact values and ownership through the storage contracts;
+          # this is a database-level restore, not an authenticated app pilot.
           docker exec -i "$container" psql -U "$PGUSER" -d recovery_check -v ON_ERROR_STOP=1 <<'SQL'
           DO $$ BEGIN
             IF (SELECT count(*) FROM "User" u JOIN "User" p ON p.id = u."parentId"
                 WHERE u.id = 'ci-recovery-learner' AND p.id = 'ci-recovery-parent'
                 AND u."gradeLevel" = '6' AND u.interests = ARRAY['Water'] AND u."coppaVerified") <> 1
+            OR (SELECT count(*) FROM "User" WHERE id='ci-recovery-sibling'
+                AND "parentId"='ci-recovery-parent' AND interests=ARRAY['Weather']) <> 1
             OR (SELECT count(*) FROM "ChildPrivacyConsent" WHERE id = 'ci-recovery-consent'
                 AND "studentId" = 'ci-recovery-learner' AND "parentId" = 'ci-recovery-parent'
                 AND "privacyNoticeVersion" = '2026-08-23' AND "revokedAt" IS NULL) <> 1
@@ -116,20 +160,70 @@ jobs:
             OR (SELECT count(*) FROM "TranscriptEntry" WHERE id = 'ci-recovery-credit'
                 AND "studentId" = 'ci-recovery-learner' AND "lessonId" = 'ci-recovery-lesson'
                 AND "creditHours" = 0.5 AND "sealedAt" IS NOT NULL) <> 1
+            OR (SELECT count(*) FROM "StudentExperience" l JOIN "StudentExperience" s
+                ON l."planItemId" = s."planItemId" AND l."canonicalSlug" = s."canonicalSlug"
+                WHERE l.id = 'ci-recovery-experience' AND s.id = 'ci-recovery-sibling-experience'
+                AND l."studentId" = 'ci-recovery-learner' AND s."studentId" = 'ci-recovery-sibling'
+                AND l."metadataJson"#>>'{private_drafts,scene,question,value,text}' = 'Private synthetic draft'
+                AND l."metadataJson"#>>'{private_drafts,scene,question,revision}' = '2'
+                AND s."metadataJson"#>>'{private_drafts,scene,question,value,text}' = 'Separate sibling draft'
+                AND s."metadataJson"#>>'{private_drafts,scene,question,revision}' = '3') <> 1
+            OR (SELECT count(*) FROM "EvidenceAttempt" e JOIN "StudentExperience" x
+                ON x.id = e."lessonId" AND x."studentId" = e."studentId"
+                JOIN "EvidenceEvaluation" v ON v."attemptId" = e.id AND v."skillId" = e."skillId"
+                JOIN "ClassroomAssessment" a ON a."attemptId" = e.id AND a."studentId" = e."studentId"
+                JOIN "StudentSkillState" k ON k."lastEvidenceId" = e.id AND k."studentId" = e."studentId" AND k."skillId" = e."skillId"
+                WHERE e.id = 'ci-recovery-attempt' AND e."studentId" = 'ci-recovery-learner'
+                AND e.content->>'text' = 'Synthetic original measurement' AND e."submissionKey" = 'ci-recovery-submission'
+                AND e."canonicalRevision" = 'synthetic-v1'
+                AND v."evaluatorId" = 'ci-recovery-parent' AND v.result = 'secure'
+                AND a.status = 'reviewed' AND a.review = '{"synthetic":true}'::jsonb
+                AND k.status = 'secure' AND k."evidenceCount" = 1 AND k."nextSkillReady") <> 1
+            OR (SELECT count(*) FROM "CourseAward" a
+                JOIN "CourseScope" s ON s.id = a."scopeId" AND s."studentId" = a."studentId"
+                JOIN "TranscriptEntry" t ON t.id = a."transcriptId" AND t."studentId" = a."studentId"
+                JOIN "CourseSkillAllocation" l ON l."scopeId" = a."scopeId" AND l."studentId" = a."studentId"
+                WHERE a."scopeId" = 'ci-recovery-scope' AND a."studentId" = 'ci-recovery-learner'
+                AND a."approvedBy" = 'ci-recovery-parent' AND s."creditUnits" = 0.5
+                AND a.snapshot->'evidence' = '["ci-recovery-attempt"]'::jsonb
+                AND l."skillId" = 'ci-recovery-skill' AND t."creditHours" = 0.5 AND t."sealedAt" IS NOT NULL) <> 1
+            OR (SELECT count(*) FROM "CourseAward" WHERE "studentId" = 'ci-recovery-sibling') <> 0
+            OR (SELECT count(*) FROM "FamilyUnitQueue" q JOIN "FamilyUnitExperience" e ON e."unitId" = q."unitId"
+                JOIN "FamilyUnitExperienceProgress" p ON p."queueId" = q.id AND p."experienceId" = e.id
+                WHERE q.id = 'ci-recovery-family-queue' AND q."householdId" = 'ci-recovery-parent'
+                AND q.status = 'active' AND e."canonicalTopic" = 'Water cycle') <> 1
+            OR (SELECT count(*) FROM parent_adeline_turns WHERE parent_id = 'ci-recovery-parent'
+                AND submission_key = 'ci-recovery-parent-message' AND question = 'Synthetic question'
+                AND answer = 'Synthetic answer') <> 1
             THEN RAISE EXCEPTION 'Synthetic recovery record or relationship lost';
             END IF;
+            -- pg_restore must preserve append-only protections, not merely rows.
+            BEGIN
+              UPDATE "EvidenceAttempt" SET content='{}'::jsonb WHERE id='ci-recovery-attempt';
+              RAISE EXCEPTION 'Restored evidence was mutable';
+            EXCEPTION WHEN raise_exception THEN
+              IF SQLERRM <> 'Evidence is append-only; submit a revision' THEN RAISE; END IF;
+            END;
+            BEGIN
+              DELETE FROM "EvidenceEvaluation" WHERE id='ci-recovery-evaluation';
+              RAISE EXCEPTION 'Restored evaluation was deletable';
+            EXCEPTION WHEN raise_exception THEN
+              IF SQLERRM <> 'Evidence is append-only; submit a revision' THEN RAISE; END IF;
+            END;
           END $$;
           SQL
-          # Keep the subsequent suite's original database baseline unchanged.
+          # The original test baseline has no synthetic restoration records.
           docker exec -i "$container" psql -U "$PGUSER" -d "$PGDATABASE" -v ON_ERROR_STOP=1 <<'SQL'
-          DELETE FROM "TranscriptEntry" WHERE id = 'ci-recovery-credit';
-          DELETE FROM student_journal WHERE student_id = 'ci-recovery-learner' AND lesson_id = 'ci-recovery-lesson';
-          DELETE FROM "ChildPrivacyConsent" WHERE id = 'ci-recovery-consent';
-          DELETE FROM "User" WHERE id = 'ci-recovery-learner';
-          DELETE FROM "User" WHERE id = 'ci-recovery-parent';
+          DO $$ BEGIN
+            IF EXISTS (SELECT 1 FROM "User" WHERE id LIKE 'ci-recovery-%')
+            OR EXISTS (SELECT 1 FROM "EvidenceAttempt" WHERE id = 'ci-recovery-attempt')
+            OR EXISTS (SELECT 1 FROM "CourseAward" WHERE "scopeId" = 'ci-recovery-scope')
+            THEN RAISE EXCEPTION 'Restore rehearsal altered the test baseline'; END IF;
+          END $$;
           SQL
           docker exec "$container" dropdb -U "$PGUSER" recovery_check
-          echo "Synthetic household, consent, journal and sealed transcript survived isolated restore."
+          docker exec "$container" dropdb -U "$PGUSER" recovery_source
+          echo "Synthetic household, consent, private drafts, journal, evidence, assessment, approved course, history and family queue survived isolated restore."
       - name: Run tests
         run: |
           cd adeline-brain

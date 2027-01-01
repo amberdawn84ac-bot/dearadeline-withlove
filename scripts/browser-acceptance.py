@@ -68,6 +68,34 @@ def login(page, name):
 
 
 
+def dashboard_accessibility(page, progress):
+    """Exercise keyboard navigation and the actual mobile navigation CSS."""
+    menu = page.get_by_role("navigation", name="Dashboard menu")
+    expect(menu).to_be_visible(timeout=45_000)
+    bread = menu.get_by_role("link", name="Daily Bread", exact=True)
+    expect(bread).to_be_visible()
+    expect(bread).to_have_attribute("href", "/dashboard/daily-bread")
+
+    skip = page.get_by_role("link", name="Skip to main content")
+    skip.focus()
+    expect(skip).to_be_focused()
+    skip.press("Enter")
+    expect(page.locator("main#dashboard-main")).to_be_focused()
+
+    profile = page.get_by_role("button", name="Student profile")
+    profile.focus()
+    profile.press("Enter")
+    signout = page.get_by_role("button", name="Sign out")
+    expect(signout).to_be_visible()
+    expect(profile).to_have_attribute("aria-expanded", "true")
+    signout.focus()
+    signout.press("Escape")
+    expect(profile).to_be_focused()
+    expect(profile).to_have_attribute("aria-expanded", "false")
+    expect(signout).to_have_count(0)
+    progress.append("Mobile Daily Bread navigation is visible; keyboard skip and account disclosure Escape restore focus")
+
+
 def create_student_journey(page, progress):
     """Use the deterministic Energy map; no model or generated credit."""
     before = assert_ok(page.request.get(f"{BASE}/brain/unit-maps/adaptive/progress"), "starting academic progress")
@@ -155,6 +183,22 @@ def parent_week_acceptance(parent_page, learners, outsider, progress):
     assert parent_page.request.post(f"{BASE}/api/stripe/portal", data={"userId": learners[0][1]}).status == 403
     assert outsider.request.post(f"{BASE}/api/stripe/create-checkout", data={"userId": parent_id, "tier": "FAMILY"}).status == 403
     parent_page.goto(f"{BASE}/dashboard/parent")
+    # Parent can open the same family's sourced passage without selecting a
+    # child or starting another paid deep-dive authoring request.
+    deep_calls = []
+    def record_deep_request(request):
+        if request.method == "POST" and request.url.endswith("/daily-bread/deep-dive"):
+            deep_calls.append(request.url)
+    parent_page.on("request", record_deep_request)
+    parent_page.get_by_role("link", name=re.compile("Start Deep Dive Study")).click(timeout=45_000)
+    expect(parent_page).to_have_url(re.compile(r"/dashboard/daily-bread/?$"))
+    expect(parent_page.get_by_role("heading", name="Read and discuss together")).to_be_visible(timeout=45_000)
+    expect(parent_page.get_by_role("button", name="Start family deep dive")).to_be_visible()
+    assert not deep_calls, "Parent opening a shared reading initiated a deep-dive request"
+    parent_page.remove_listener("request", record_deep_request)
+    progress.append("Parent opened Daily Bread family reading without a child profile or automatic deep-dive call")
+    parent_page.get_by_role("link", name=re.compile("Back to today")).click()
+    expect(parent_page).to_have_url(re.compile(r"/dashboard/parent/?$"))
     weekly = parent_page.get_by_role("region", name="Weekly family teaching")
     expect(weekly).to_be_visible(timeout=45_000)
     assert outsider.request.get(f"{BASE}/brain/unit-maps/weekly/context").status == 403
@@ -273,6 +317,7 @@ def main():
             name = f"ci_a_{uuid4().hex[:10]}"
             student = register(page, name)
             progress.append("Real registration, signed identity, secure HttpOnly cookie")
+            dashboard_accessibility(page, progress)
             page.goto(f"{BASE}/dashboard/lesson/{ITEM}")
             page.get_by_role("button", name="Open the visual lesson").click(timeout=45_000)
             question = page.get_by_label("Talk it through with Adeline")

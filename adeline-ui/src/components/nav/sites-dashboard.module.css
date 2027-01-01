@@ -10,6 +10,8 @@
   background:radial-gradient(circle at 10% 15%,#f8e8c8,transparent 25rem),#fbf6ec;
   color:#303734;
 }
+.skipLink { position:fixed; left:12px; top:12px; padding:12px 16px; border-radius:10px; background:var(--forest); color:white; font-weight:800; transform:translateY(-160%); z-index:100; }
+.skipLink:focus { transform:translateY(0); outline:3px solid var(--gold); outline-offset:2px; }
 .header {
   min-height:74px;
   padding:0 max(24px,calc((100vw - 1220px)/2));
@@ -36,6 +38,7 @@
 .sidebar { position:sticky; top:102px; display:flex; flex-direction:column; gap:22px; }
 .menu { display:flex; flex-direction:column; gap:5px; padding:10px; border:1px solid rgba(41,76,53,.11); border-radius:24px; background:rgba(255,255,255,.78); box-shadow:0 12px 28px rgba(41,76,53,.07); }
 .menu a { display:flex; align-items:center; gap:12px; padding:11px 12px; border-radius:14px; color:#5f6c63; text-decoration:none; font-size:13px; font-weight:900; }
+.menu .mobileBreadLink { display:none; }
 .menu a:hover { background:#edf3e9; color:var(--forest); }
 .menu a[data-active='true'] { background:var(--forest); color:white; }
 .menu b { width:23px; text-align:center; font-size:17px; }
@@ -50,7 +53,8 @@
 .dailyBread p { margin:0 0 16px; color:#6e6a5d; font-size:13px; line-height:1.55; }
 .dailyBread strong { display:block; color:var(--coral); font:700 14px var(--font-kalam),cursive; }
 .dailyBread em { display:block; color:var(--forest); font-size:13px; font-style:normal; font-weight:800; line-height:1.45; }
-.content { min-width:0; }
+.content { min-width:0; scroll-margin-top:90px; }
+.content:focus-visible { outline:2px solid var(--forest); outline-offset:4px; }
 .todayWorkspace { display:grid; grid-template-columns:minmax(0,1fr); min-width:0; gap:24px; overflow-wrap:anywhere; }
 .todayWorkspace > * { min-width:0; }
 @media(max-width:620px){
@@ -140,6 +144,7 @@
   .sidebar { position:static; }
   .menu { flex-direction:row; overflow-x:auto; border-radius:18px; }
   .menu a { min-width:max-content; }
+  .menu .mobileBreadLink { display:flex; }
   .dailyBread { display:none; }
   .kanban { grid-template-columns:1fr; }
   .dayBoard { grid-template-columns:1fr; }

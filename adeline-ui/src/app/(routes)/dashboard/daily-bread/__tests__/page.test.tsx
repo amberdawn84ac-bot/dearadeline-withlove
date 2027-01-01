@@ -1,14 +1,81 @@
-import { render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import DailyBreadLessonPage from '../page';
-vi.mock('@/lib/useStudent', () => {
-  const student = { id: 'child', gradeLevel: '8' };
-  return { useStudent: () => ({ student }) };
+
+const state = vi.hoisted(() => ({
+  account: {} as { parent: { id: string } | null; student: { id: string; gradeLevel: string } | null },
+  request: vi.fn(),
+}));
+vi.mock('@/lib/useStudent', () => ({ useStudent: () => state.account }));
+vi.mock('@/lib/account-session', () => ({ accountFetch: state.request }));
+
+const passage = {
+  reference: 'Synthetic source reference',
+  lessonTitle: 'Family reading fixture',
+  verse: 'Synthetic close rendering',
+  originalText: 'Synthetic source characters',
+  translationLabel: 'Close rendering from a synthetic source',
+  original: 'Synthetic key word',
+  originalMeaning: 'Synthetic meaning',
+  context: 'Synthetic context',
+  bigIdea: 'Synthetic idea',
+  readTogether: ['Read the surrounding text'],
+  familyDiscussion: ['Discuss together'],
+  creditConnections: ['DISCIPLESHIP'],
+  portfolioEvidence: ['Record a reflection'],
+};
+const study = {
+  is_fox: false,
+  sections: [{ heading: 'Reviewed fixture section', content: 'Synthetic study content.' }],
+};
+afterEach(() => { cleanup(); vi.resetAllMocks(); });
+
+describe('Daily Bread family access', () => {
+  it('opens a parent reading without a learner or automatic provider request; family study is explicit', async () => {
+    state.account = { parent: { id: 'parent' }, student: null };
+    state.request.mockResolvedValueOnce(Response.json(passage)).mockResolvedValueOnce(Response.json(study));
+    render(<DailyBreadLessonPage />);
+    expect(await screen.findByRole('heading', { name: 'Read and discuss together' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Back to today/ })).toHaveAttribute('href', '/dashboard/parent');
+    expect(state.request).toHaveBeenCalledTimes(1);
+    expect(state.request).toHaveBeenCalledWith('/brain/daily-bread', { cache: 'no-store' });
+    fireEvent.click(screen.getByRole('button', { name: 'Start family deep dive' }));
+    expect(await screen.findByRole('heading', { name: 'Reviewed fixture section' })).toBeInTheDocument();
+    expect(state.request).toHaveBeenCalledTimes(2);
+    expect(state.request.mock.calls[1][0]).toBe('/brain/daily-bread/deep-dive');
+    expect(JSON.parse(state.request.mock.calls[1][1].body).grade_level).toBe('family');
+  });
+
+  it('keeps the family passage during a deep-dive outage, with an explicit retry', async () => {
+    state.account = { parent: { id: 'parent' }, student: null };
+    state.request.mockResolvedValueOnce(Response.json(passage))
+      .mockResolvedValueOnce(Response.json({}, { status: 503 }))
+      .mockResolvedValueOnce(Response.json(study));
+    render(<DailyBreadLessonPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Start family deep dive' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The deep-dive study could not load.');
+    expect(screen.getByText(/Synthetic close rendering/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry family deep dive' }));
+    expect(await screen.findByRole('heading', { name: 'Reviewed fixture section' })).toBeInTheDocument();
+    expect(state.request).toHaveBeenCalledTimes(3);
+  });
+
+  it('preserves grade-specific automatic study for an enrolled learner', async () => {
+    state.account = { parent: null, student: { id: 'learner', gradeLevel: '6' } };
+    state.request.mockResolvedValueOnce(Response.json(passage)).mockResolvedValueOnce(Response.json(study));
+    render(<DailyBreadLessonPage />);
+    expect(await screen.findByRole('heading', { name: 'Reviewed fixture section' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Back to today/ })).toHaveAttribute('href', '/dashboard');
+    expect(state.request).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(state.request.mock.calls[1][1].body).grade_level).toBe('6');
+  });
 });
-afterEach(() => vi.unstubAllGlobals());
+
+// Retain the prior student-mode provenance and translation regressions.
 const daily = { lessonTitle: 'A psalm of creation', bigIdea: 'Look closely at the text.', reference: 'Psalms 19:2', verse: 'The heavens recount the glory of El.', original: 'El', originalMeaning: 'God', context: 'A psalm.', readTogether: [], familyDiscussion: [], creditConnections: [], portfolioEvidence: [], originalText: 'Hebrew fixture', originalVersion: 'Source edition fixture', translationLabel: 'Close rendering from the Masoretic Hebrew source text' };
 function respond(sections: Array<{heading: string; content: string}>) {
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json(daily)).mockResolvedValueOnce(Response.json({ is_fox: false, sections })));
+  state.account = { parent: null, student: { id: 'child', gradeLevel: '8' } };
+  state.request.mockResolvedValueOnce(Response.json(daily)).mockResolvedValueOnce(Response.json({ is_fox: false, sections }));
 }
 describe('Daily Bread study sections', () => {
   it('hides old instruction fallback and empty sections while retaining the passage', async () => {
@@ -30,8 +97,9 @@ describe('Daily Bread study sections', () => {
 });
 
 function respondWith(dailyOverrides: Record<string, unknown>, study: Record<string, unknown>) {
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({...daily, ...dailyOverrides}))
-    .mockResolvedValueOnce(Response.json({is_fox: false, sections: [], ...study})));
+  state.account = { parent: null, student: { id: 'child', gradeLevel: '8' } };
+  state.request.mockResolvedValueOnce(Response.json({...daily, ...dailyOverrides}))
+    .mockResolvedValueOnce(Response.json({is_fox: false, sections: [], ...study}));
 }
 
 describe('Daily Bread provenance and source availability', () => {
@@ -86,3 +154,4 @@ describe('Daily Bread provenance and source availability', () => {
     expect(screen.queryByText('Everett Fox comparison')).not.toBeInTheDocument();
   });
 });
+

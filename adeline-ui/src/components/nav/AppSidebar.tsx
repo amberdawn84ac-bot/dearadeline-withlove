@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useStudent } from '@/lib/useStudent';
 import { supabase } from '@/lib/supabase';
 import { clearStudentDataCaches } from '@/lib/brain-client';
@@ -13,6 +13,7 @@ import { dailyBreadReading, type DailyBreadSource } from '@/lib/daily-bread-sour
 
 const NAV_ITEMS = [
   ['☀', 'Today', '/dashboard'],
+  ['❦', 'Daily Bread', '/dashboard/daily-bread'],
   ['◇', 'My Journeys', '/dashboard/journeys'],
   ['▥', 'Explore', '/dashboard/explore'],
   ['☷', 'Curriculum Library', '/dashboard/library'],
@@ -29,6 +30,7 @@ export function AppSidebar({ children }: { children: React.ReactNode }) {
   const { student, parent } = useStudent();
   const today = parent ? '/dashboard/parent' : '/dashboard';
   const [profileOpen, setProfileOpen] = useState(false);
+  const profileButton = useRef<HTMLButtonElement>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState('');
   const [dailyBread, setDailyBread] = useState<(DailyBreadSource & { reference: string; bigIdea: string }) | null>(null);
@@ -51,6 +53,13 @@ export function AppSidebar({ children }: { children: React.ReactNode }) {
     if (clean === '/dashboard/explore' && pathname === '/dashboard/spaces') return true;
     return pathname === clean || pathname.startsWith(`${clean}/`);
   };
+
+  function closeProfileOnEscape(event: React.KeyboardEvent<HTMLButtonElement>) {
+    if (event.key !== 'Escape' || !profileOpen) return;
+    event.preventDefault();
+    setProfileOpen(false);
+    profileButton.current?.focus();
+  }
 
   async function signOut() {
     if (signingOut) return;
@@ -77,22 +86,26 @@ export function AppSidebar({ children }: { children: React.ReactNode }) {
 
   return (
     <div className={styles.shell}>
+      <a href="#dashboard-main" className={styles.skipLink}>Skip to main content</a>
       <header className={styles.header}>
         <Link href={today} className={styles.brand}>Dear Adeline</Link>
         <div className={styles.profileWrap}>
           <button
             type="button"
+            ref={profileButton}
             className={styles.profileButton}
+            onKeyDown={closeProfileOnEscape}
             onClick={() => setProfileOpen((open) => !open)}
             aria-label={parent ? 'Parent profile' : student ? 'Student profile' : 'Account'}
             aria-expanded={profileOpen}
+            aria-controls={profileOpen ? 'dashboard-account-actions' : undefined}
           >
             {initial}
           </button>
           {profileOpen && (
-            <div className={styles.profileMenu}>
+            <div className={styles.profileMenu} id="dashboard-account-actions">
               <p>{parent ? parent.name + ' · Parent' : student?.name || 'Dear Adeline'}</p>
-              <button type="button" disabled={signingOut} onClick={signOut}>{signingOut ? 'Signing out…' : 'Sign out'}</button>
+              <button type="button" disabled={signingOut} onClick={signOut} onKeyDown={closeProfileOnEscape}>{signingOut ? 'Signing out…' : 'Sign out'}</button>
               {signOutError && <p role="alert">{signOutError}</p>}
             </div>
           )}
@@ -100,29 +113,29 @@ export function AppSidebar({ children }: { children: React.ReactNode }) {
       </header>
 
       <div className={styles.body}>
-        <aside className={styles.sidebar} aria-label="Dashboard menu">
-          <nav className={styles.menu}>
+        <aside className={styles.sidebar}>
+          <nav className={styles.menu} aria-label="Dashboard menu">
             {NAV_ITEMS.map(([icon, label, path]) => {
               const href = path === '/dashboard' ? today : path;
-              return <Link key={path} href={href} data-active={isActive(href)} aria-current={isActive(href) ? 'page' : undefined}>
+              return <Link key={path} href={href} className={path === '/dashboard/daily-bread' ? styles.mobileBreadLink : undefined} data-active={isActive(href)} aria-current={isActive(href) ? 'page' : undefined}>
                 <b aria-hidden="true">{icon}</b><span>{label}</span>
               </Link>;
             })}
           </nav>
 
           <article className={styles.dailyBread}>
-            <div className={styles.breadHeading}><span>DAILY BREAD</span><b>❦</b></div>
+            <div className={styles.breadHeading}><span>DAILY BREAD</span><b aria-hidden="true">❦</b></div>
             {reading.passage ? <blockquote>“{reading.passage}”</blockquote> : <p>{dailyBread ? reading.message : 'Open today’s passage and receive the text in context.'}</p>}
             <cite>{dailyBread?.reference || 'Today’s Scripture'}{reading.passage && <> · {reading.label}</>}</cite>
             <hr />
             <p>{dailyBread?.bigIdea || 'A new family Bible lesson is ready each day.'}</p>
-            <Link href="/dashboard/daily-bread" className="mt-4 inline-flex rounded-lg bg-[#2F4731] px-3 py-2 text-xs font-bold text-white">
+            <Link href="/dashboard/daily-bread" aria-current={isActive('/dashboard/daily-bread') ? 'page' : undefined} className="mt-4 inline-flex rounded-lg bg-[#2F4731] px-3 py-2 text-xs font-bold text-white">
               Start Deep Dive Study →
             </Link>
           </article>
         </aside>
 
-        <main className={styles.content}>{signingOut ? <p role="status">Signing out…</p> : children}</main>
+        <main id="dashboard-main" tabIndex={-1} className={styles.content}>{signingOut ? <p role="status">Signing out…</p> : children}</main>
       </div>
     </div>
   );

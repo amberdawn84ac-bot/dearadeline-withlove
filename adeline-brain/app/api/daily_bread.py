@@ -431,6 +431,7 @@ async def _build_deep_dive_study(
 ) -> tuple[str | None, list[DeepDiveSection]]:
     """Build a source-grounded close rendering and study sections."""
     grade_descriptions = {
+        "family": "a mixed-age homeschool family with adult guidance and accessible language",
         "K": "kindergarten (age 5-6)", "1": "1st grade", "2": "2nd grade",
         "3": "3rd grade", "4": "4th grade", "5": "5th grade",
         "6": "6th grade", "7": "7th grade", "8": "8th grade",
