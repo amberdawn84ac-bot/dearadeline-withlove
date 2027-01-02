@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'node:crypto';
-import { coppaVerificationUrl, sendCoppaVerificationEmail } from '@/lib/server/coppa-email';
+import { coppaVerificationUrl, logCoppaEmailFailure, sendCoppaVerificationEmail } from '@/lib/server/coppa-email';
 import { resolveBrainBaseUrl } from '@/lib/server/brain-url';
 import { consentRelaySecret } from '@/lib/server/consent-relay';
 import { AUTH_COOKIE_NAME, jwtSubject, sessionCookieOptions } from '@/lib/server/session-cookie';
@@ -98,8 +98,8 @@ export async function POST(request: NextRequest) {
         studentName: String(body.display_name),
         verifyUrl: coppaVerificationUrl(consentToken),
       });
-    } catch {
-      console.error('[student-auth] Parental verification email failed');
+    } catch (error) {
+      logCoppaEmailFailure('registration', error);
       return sessionJson({ detail: 'The account was reserved, but the parental verification email could not be sent.' }, { status: 502 });
     }
     return sessionJson({

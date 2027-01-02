@@ -11,7 +11,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "node:crypto";
-import { coppaVerificationUrl, sendCoppaVerificationEmail } from '@/lib/server/coppa-email';
+import { coppaVerificationUrl, logCoppaEmailFailure, sendCoppaVerificationEmail } from '@/lib/server/coppa-email';
 import { resolveBrainBaseUrl } from '@/lib/server/brain-url';
 import { consentRelaySecret } from '@/lib/server/consent-relay';
 
@@ -96,8 +96,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const verifyUrl = coppaVerificationUrl(token);
   try {
     await sendCoppaVerificationEmail({ ...destination, verifyUrl });
-  } catch {
-    console.error("[COPPA POST] email failed");
+  } catch (error) {
+    logCoppaEmailFailure('onboarding', error);
     return NextResponse.json({ error: 'Parental verification email could not be sent.' }, { status: 502 });
   }
 

@@ -1,6 +1,6 @@
 import { after, NextRequest, NextResponse } from 'next/server';
 import crypto from 'node:crypto';
-import { coppaVerificationUrl, sendCoppaVerificationEmail } from '@/lib/server/coppa-email';
+import { coppaVerificationUrl, logCoppaEmailFailure, sendCoppaVerificationEmail } from '@/lib/server/coppa-email';
 import { resolveBrainBaseUrl } from '@/lib/server/brain-url';
 import { consentRelaySecret } from '@/lib/server/consent-relay';
 
@@ -69,10 +69,10 @@ async function processRecovery(username: string, pin: string, relaySecret: strin
         studentName: delivery.student_name,
         verifyUrl: coppaVerificationUrl(token),
       }, AbortSignal.timeout(10_000));
-    } catch {
+    } catch (error) {
       // Rotation remains pending; retry is available after the cooldown.
       // Do not expose provider errors (which can contain private information).
-      console.error('[consent-resend] Approval email failed');
+      logCoppaEmailFailure('recovery', error);
     }
   }
 }

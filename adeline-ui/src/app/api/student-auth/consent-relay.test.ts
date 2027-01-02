@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sendCoppaVerificationEmail } from '@/lib/server/coppa-email';
 import { POST } from './route';
 
-vi.mock('@/lib/server/coppa-email', () => ({
+vi.mock('@/lib/server/coppa-email', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/server/coppa-email')>(),
   coppaVerificationUrl: (token: string) => 'https://dearadeline.co/coppa-verify?token=' + token,
   sendCoppaVerificationEmail: vi.fn(async () => undefined),
 }));
@@ -60,6 +61,27 @@ describe('under-13 signup delivery relay', () => {
     expect((await POST(request(under13))).status).toBe(503);
     expect(fetcher).not.toHaveBeenCalled();
     expect(sendCoppaVerificationEmail).not.toHaveBeenCalled();
+  });
+
+  it('leaves the reserved account pending without a session and logs no provider details', async () => {
+    vi.stubEnv('RESEND_API_KEY', 'unit-test-placeholder');
+    vi.stubEnv('COPPA_BRAIN_RELAY_SECRET', relay);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({
+      student_id: 'synthetic', requires_parent_verification: true,
+    })));
+    vi.mocked(sendCoppaVerificationEmail).mockRejectedValueOnce(new Error('private provider details and guardian@example.invalid'));
+    const logger = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const response = await POST(request(under13));
+      expect(response.status).toBe(502);
+      expect(response.headers.get('set-cookie')).toBeNull();
+      expect(await response.json()).toEqual({ detail: 'The account was reserved, but the parental verification email could not be sent.' });
+      expect(logger.mock.calls).toEqual([['[consent-email] delivery failed', {
+        flow: 'registration', category: 'unclassified', status: null,
+      }]]);
+    } finally {
+      logger.mockRestore();
+    }
   });
 
   it('does not leak a generated token in structured upstream validation errors', async () => {

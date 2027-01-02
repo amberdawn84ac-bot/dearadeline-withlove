@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sendCoppaVerificationEmail } from '@/lib/server/coppa-email';
 import { GET, POST } from './route';
 
-vi.mock('@/lib/server/coppa-email', () => ({
+vi.mock('@/lib/server/coppa-email', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/server/coppa-email')>(),
   coppaVerificationUrl: (token: string) => 'https://dearadeline.co/coppa-verify?token=' + token,
   sendCoppaVerificationEmail: vi.fn(async () => undefined),
 }));
@@ -109,6 +110,26 @@ describe('parental consent approval', () => {
     expect((await POST(request({ studentId: 'synthetic' }, 'Bearer synthetic'))).status).toBe(503);
     expect(fetcher).not.toHaveBeenCalled();
     expect(sendCoppaVerificationEmail).not.toHaveBeenCalled();
+  });
+
+  it('logs only a bounded diagnosis and preserves the failed-delivery response', async () => {
+    vi.stubEnv('RESEND_API_KEY', 'unit-test-placeholder');
+    vi.stubEnv('COPPA_BRAIN_RELAY_SECRET', 'test-consent-relay-not-production-0001');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({
+      ok: true, studentName: 'Stored Learner', parentName: 'Stored Guardian', parentEmail: 'saved@example.invalid',
+    })));
+    vi.mocked(sendCoppaVerificationEmail).mockRejectedValueOnce(new Error('private provider details with saved@example.invalid'));
+    const logger = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const response = await POST(request({ studentId: 'synthetic' }, 'Bearer synthetic'));
+      expect(response.status).toBe(502);
+      expect(await response.json()).toEqual({ error: 'Parental verification email could not be sent.' });
+      expect(logger.mock.calls).toEqual([['[consent-email] delivery failed', {
+        flow: 'onboarding', category: 'unclassified', status: null,
+      }]]);
+    } finally {
+      logger.mockRestore();
+    }
   });
 
   it('never falls back to a browser address when the saved contact is missing', async () => {
