@@ -1,0 +1,349 @@
+{
+  "schema": 1,
+  "source_index": "https://oklahoma.gov/education/services/standards-learning/oklahoma-academic-standards.html",
+  "baseline": "ba80941e1e8f43a2dd46404860a61cd6e719bf35",
+  "pdfs": {
+    "fa": {
+      "url": "https://oklahoma.gov/content/dam/ok/en/osde/documents/services/standards-learning/fine-arts/OAS-FA.pdf",
+      "sha256": "8c2af9d3c3ca83663fbfb38324b07e278688b6f66c9bf78482f27124a15b10d6",
+      "pdf_pages": 89
+    },
+    "wl": {
+      "url": "https://oklahoma.gov/content/dam/ok/en/osde/documents/services/literacy-policy-and-programs/oklahoma-academic-standards/2022-OAS-World-Languages-Standards.pdf",
+      "sha256": "8e37f63ffb24a90fbc8349310434f41f94c0bb77d8c97c4fc5875853b3888c51",
+      "pdf_pages": 27
+    },
+    "pe": {
+      "url": "https://oklahoma.gov/content/dam/ok/en/osde/documents/services/standards-learning/physical-education/2026%20OAS%20Physical%20Education.pdf",
+      "sha256": "60622f5b920fd4fa66a338aad321d00672059dd2ebf9cdf894f482a0856c8fec",
+      "pdf_pages": 35
+    },
+    "he": {
+      "url": "https://oklahoma.gov/content/dam/ok/en/osde/documents/services/standards-learning/health/2026%20OAS%20Health.pdf",
+      "sha256": "4e6670957b7923466bd4e04c727cf0491a544e8ffa7a4e362fd4e9e8de0a58d0",
+      "pdf_pages": 20
+    }
+  },
+  "packages": {
+    "dance": {
+      "document_guid": "583251d7-132f-4d92-9d65-79ea1c101476",
+      "case_url": "https://ok-satchel.commongoodlt.com/ims/case/v1p0/CFPackages/583251d7-132f-4d92-9d65-79ea1c101476",
+      "title": "Oklahoma Academic Standards for Fine Arts: Dance (2023)",
+      "adoption_status": "Adopted",
+      "case_sha256": "e1eee702630df3790ee9a3d8be55afb1a38e4a3eb57ab17c780d44dc86b98012",
+      "pdf": "fa",
+      "physical_pdf_pages": [
+        8,
+        29
+      ],
+      "all_CASE_nodes": 497,
+      "CASE_node_types": {
+        "Grade": 13,
+        "Artistic Process": 52,
+        "Standard": 143,
+        "Objective": 289
+      },
+      "register_rows": 289,
+      "terminal_candidates_including_review_holds": 289,
+      "source_status_counts": {
+        "CODE_AND_NORMALIZED_TEXT_MATCH": 278,
+        "LOCATED_CODE_CONFLICT_REVIEW": 3,
+        "CODE_LOCATED_TEXT_REVIEW": 8
+      },
+      "nonterminal_candidate_parents": 0,
+      "excluded_pdf_placeholders": [],
+      "unmapped_learner_targets": []
+    },
+    "drama": {
+      "document_guid": "b5bafe05-6280-4846-912c-d34bd380d964",
+      "case_url": "https://ok-satchel.commongoodlt.com/ims/case/v1p0/CFPackages/b5bafe05-6280-4846-912c-d34bd380d964",
+      "title": "Oklahoma Academic Standards for Fine Arts: Drama/Theatre (2023)",
+      "adoption_status": "Adopted",
+      "case_sha256": "4061fbb03f2514daa38d0ce22af9ee853b3ffb858c69cbd60b99953205d6ab45",
+      "pdf": "fa",
+      "physical_pdf_pages": [
+        31,
+        55
+      ],
+      "all_CASE_nodes": 536,
+      "CASE_node_types": {
+        "Grade": 13,
+        "Artistic Process": 52,
+        "Standard": 159,
+        "Objective": 312
+      },
+      "register_rows": 312,
+      "terminal_candidates_including_review_holds": 312,
+      "source_status_counts": {
+        "CODE_AND_NORMALIZED_TEXT_MATCH": 310,
+        "CODE_LOCATED_TEXT_REVIEW": 2
+      },
+      "nonterminal_candidate_parents": 0,
+      "excluded_pdf_placeholders": [],
+      "unmapped_learner_targets": []
+    },
+    "media": {
+      "document_guid": "8b505af4-f07f-49a3-8293-3fb6072c7b16",
+      "case_url": "https://ok-satchel.commongoodlt.com/ims/case/v1p0/CFPackages/8b505af4-f07f-49a3-8293-3fb6072c7b16",
+      "title": "Oklahoma Academic Standards for Fine Arts: Media Arts (2023)",
+      "adoption_status": "Adopted",
+      "case_sha256": "eedfb13418bcb38dab92174e0038281fe6848480066f33ccd00be6f353c180c3",
+      "pdf": "fa",
+      "physical_pdf_pages": [
+        57,
+        59
+      ],
+      "all_CASE_nodes": 67,
+      "CASE_node_types": {
+        "Grade": 2,
+        "Artistic Process": 8,
+        "Standard": 22,
+        "Objective": 35
+      },
+      "register_rows": 35,
+      "terminal_candidates_including_review_holds": 35,
+      "source_status_counts": {
+        "CODE_AND_NORMALIZED_TEXT_MATCH": 35
+      },
+      "nonterminal_candidate_parents": 0,
+      "excluded_pdf_placeholders": [],
+      "unmapped_learner_targets": []
+    },
+    "music": {
+      "document_guid": "35afe83a-ea57-4ed9-b30f-7b5a28791c17",
+      "case_url": "https://ok-satchel.commongoodlt.com/ims/case/v1p0/CFPackages/35afe83a-ea57-4ed9-b30f-7b5a28791c17",
+      "title": "Oklahoma Academic Standards for Fine Arts: Music (2023)",
+      "adoption_status": "Adopted",
+      "case_sha256": "b765e40ffaed457b27b0bc5320dad27babcf6d335d09046fe460c3cb66d5bd85",
+      "pdf": "fa",
+      "physical_pdf_pages": [
+        61,
+        74
+      ],
+      "all_CASE_nodes": 368,
+      "CASE_node_types": {
+        "Grade": 9,
+        "Artistic Process": 36,
+        "Standard": 47,
+        "Objective": 204,
+        "Component": 72
+      },
+      "register_rows": 276,
+      "terminal_candidates_including_review_holds": 262,
+      "source_status_counts": {
+        "CODE_AND_NORMALIZED_TEXT_MATCH": 261,
+        "CODE_LOCATED_TEXT_REVIEW": 7,
+        "LOCATED_CODE_CONFLICT_REVIEW": 8
+      },
+      "nonterminal_candidate_parents": 14,
+      "excluded_pdf_placeholders": [],
+      "unmapped_learner_targets": []
+    },
+    "visual": {
+      "document_guid": "dd02f223-70f1-448c-b2f7-df7699f847b7",
+      "case_url": "https://ok-satchel.commongoodlt.com/ims/case/v1p0/CFPackages/dd02f223-70f1-448c-b2f7-df7699f847b7",
+      "title": "Oklahoma Academic Standards for Fine Arts: Visual Arts (2023)",
+      "adoption_status": "Adopted",
+      "case_sha256": "5903b3461aacfcb364300dcf8e489318fc5b94fa7bea53ca5a9af366b609f218",
+      "pdf": "fa",
+      "physical_pdf_pages": [
+        76,
+        89
+      ],
+      "all_CASE_nodes": 435,
+      "CASE_node_types": {
+        "Grade": 13,
+        "Artistic Process": 52,
+        "Standard": 117,
+        "Objective": 241,
+        "Component": 12
+      },
+      "register_rows": 253,
+      "terminal_candidates_including_review_holds": 247,
+      "source_status_counts": {
+        "CODE_AND_NORMALIZED_TEXT_MATCH": 252,
+        "LOCATED_CODE_CONFLICT_REVIEW": 1
+      },
+      "nonterminal_candidate_parents": 6,
+      "excluded_pdf_placeholders": [],
+      "unmapped_learner_targets": []
+    },
+    "languages": {
+      "document_guid": "699e5861-561a-417c-b621-428631d2a9e3",
+      "case_url": "https://ok-satchel.commongoodlt.com/ims/case/v1p0/CFPackages/699e5861-561a-417c-b621-428631d2a9e3",
+      "title": "Oklahoma Academic Standards for World Languages (2022)",
+      "adoption_status": "Adopted",
+      "case_sha256": "6ba84a56d537c0fdee3fa897f328e545cf22a32efc9322c29a89527e574dd95b",
+      "pdf": "wl",
+      "physical_pdf_pages": [
+        8,
+        21
+      ],
+      "all_CASE_nodes": 292,
+      "CASE_node_types": {
+        "Competency Grouping": 2,
+        "Goal Area": 5,
+        "Standard": 11,
+        "Benchmark Group": 13,
+        "Proficiency Level": 69,
+        "Learner Target": 192
+      },
+      "register_rows": 192,
+      "terminal_candidates_including_review_holds": 192,
+      "source_status_counts": {
+        "CASE_LOCATOR_AND_NORMALIZED_TEXT_MATCH": 190,
+        "LOCATED_CODE_CONFLICT_REVIEW": 2
+      },
+      "nonterminal_candidate_parents": 0,
+      "excluded_pdf_placeholders": [],
+      "unmapped_learner_targets": []
+    },
+    "pe": {
+      "document_guid": "f5ca933c-bc15-489e-9969-b70ecbf431f6",
+      "case_url": "https://ok-satchel.commongoodlt.com/ims/case/v1p0/CFPackages/f5ca933c-bc15-489e-9969-b70ecbf431f6",
+      "title": "Oklahoma Academic Standards for Physical Education (2026)",
+      "adoption_status": "Adopted",
+      "case_sha256": "ae3e83171eb08e7b6cf62c3642d7bebd332e5976e757625c1b2866a2b652e9ce",
+      "pdf": "pe",
+      "physical_pdf_pages": [
+        6,
+        35
+      ],
+      "all_CASE_nodes": 458,
+      "CASE_node_types": {
+        "Grade Band": 7,
+        "Standard": 35,
+        "Skill": 108,
+        "Objective": 308
+      },
+      "register_rows": 308,
+      "terminal_candidates_including_review_holds": 287,
+      "source_status_counts": {
+        "SHARED_PLE_ALIAS_NOT_NEW_OBJECTIVE": 20,
+        "CODE_AND_NORMALIZED_TEXT_MATCH": 258,
+        "CODE_LOCATED_TEXT_REVIEW": 29,
+        "TEXT_LOCATED_CODE_REVIEW": 1
+      },
+      "nonterminal_candidate_parents": 1,
+      "excluded_pdf_placeholders": [
+        {
+          "pdf_code": "S1.E2.K",
+          "pdf_page": 7,
+          "status": "DEVELOPMENTAL_PLACEHOLDER_NOT_ASSIGNABLE"
+        },
+        {
+          "pdf_code": "S1.E5.K",
+          "pdf_page": 8,
+          "status": "DEVELOPMENTAL_PLACEHOLDER_NOT_ASSIGNABLE"
+        },
+        {
+          "pdf_code": "S1.E5.2",
+          "pdf_page": 8,
+          "status": "DEVELOPMENTAL_PLACEHOLDER_NOT_ASSIGNABLE"
+        },
+        {
+          "pdf_code": "S1.E9.K",
+          "pdf_page": 9,
+          "status": "DEVELOPMENTAL_PLACEHOLDER_NOT_ASSIGNABLE"
+        },
+        {
+          "pdf_code": "S1.E10.K",
+          "pdf_page": 9,
+          "status": "DEVELOPMENTAL_PLACEHOLDER_NOT_ASSIGNABLE"
+        },
+        {
+          "pdf_code": "S1.E10.2",
+          "pdf_page": 9,
+          "status": "DEVELOPMENTAL_PLACEHOLDER_NOT_ASSIGNABLE"
+        },
+        {
+          "pdf_code": "S1.E16.K",
+          "pdf_page": 11,
+          "status": "DEVELOPMENTAL_PLACEHOLDER_NOT_ASSIGNABLE"
+        },
+        {
+          "pdf_code": "S1.E17.K",
+          "pdf_page": 11,
+          "status": "DEVELOPMENTAL_PLACEHOLDER_NOT_ASSIGNABLE"
+        },
+        {
+          "pdf_code": "S1.E17.2",
+          "pdf_page": 11,
+          "status": "DEVELOPMENTAL_PLACEHOLDER_NOT_ASSIGNABLE"
+        },
+        {
+          "pdf_code": "S1.E21.K",
+          "pdf_page": 12,
+          "status": "DEVELOPMENTAL_PLACEHOLDER_NOT_ASSIGNABLE"
+        },
+        {
+          "pdf_code": "S1.E22.K",
+          "pdf_page": 12,
+          "status": "DEVELOPMENTAL_PLACEHOLDER_NOT_ASSIGNABLE"
+        },
+        {
+          "pdf_code": "S2.E4.K",
+          "pdf_page": 15,
+          "status": "DEVELOPMENTAL_PLACEHOLDER_NOT_ASSIGNABLE"
+        },
+        {
+          "pdf_code": "S2.E4.2",
+          "pdf_page": 15,
+          "status": "DEVELOPMENTAL_PLACEHOLDER_NOT_ASSIGNABLE"
+        },
+        {
+          "pdf_code": "S3.E4.K",
+          "pdf_page": 16,
+          "status": "DEVELOPMENTAL_PLACEHOLDER_NOT_ASSIGNABLE"
+        },
+        {
+          "pdf_code": "S3.E5.K",
+          "pdf_page": 17,
+          "status": "DEVELOPMENTAL_PLACEHOLDER_NOT_ASSIGNABLE"
+        },
+        {
+          "pdf_code": "S3.E5.2",
+          "pdf_page": 17,
+          "status": "DEVELOPMENTAL_PLACEHOLDER_NOT_ASSIGNABLE"
+        }
+      ],
+      "unmapped_learner_targets": []
+    },
+    "health": {
+      "document_guid": "c0d4f476-5cbd-4cb6-84d7-f30277d25a8f",
+      "case_url": "https://ok-satchel.commongoodlt.com/ims/case/v1p0/CFPackages/c0d4f476-5cbd-4cb6-84d7-f30277d25a8f",
+      "title": "Oklahoma Academic Standards for Health Education (2026)",
+      "adoption_status": "Adopted",
+      "case_sha256": "e1b0370cc14794ef663e47df0fb08e28e839de808885da629b63f34f05ddffca",
+      "pdf": "he",
+      "physical_pdf_pages": [
+        7,
+        20
+      ],
+      "all_CASE_nodes": 259,
+      "CASE_node_types": {
+        "Grade Band": 4,
+        "Standard": 32,
+        "Strand": 24,
+        "Objective": 170,
+        "Skill": 28,
+        "UNCLASSIFIED": 1
+      },
+      "register_rows": 171,
+      "terminal_candidates_including_review_holds": 170,
+      "source_status_counts": {
+        "EXISTING_PDF_VERIFIED_ID_PRESERVE": 170,
+        "CASE_ONLY_EXISTING_LEGACY_HOLD": 1
+      },
+      "nonterminal_candidate_parents": 0,
+      "excluded_pdf_placeholders": [],
+      "unmapped_learner_targets": []
+    }
+  },
+  "notes": [
+    "Objective-level SOURCE INVENTORY only. NO lessons approved or published; proposed track allocation is not verified instructional alignment.",
+    "Source statements withheld; CASE GUID plus authoritative PDF locator and raw source hashes permit exact retrieval and independent review.",
+    "PE shared PLE cloned CASE records collapse to one PDF scope; level-specific duplicate codes retain distinct GUIDs. PDF placeholder codes excluded explicitly.",
+    "Health existing 170 official terminal IDs preserved; CASE-only legacy held. World language levels are proficiency, not a fixed grade."
+  ]
+}
