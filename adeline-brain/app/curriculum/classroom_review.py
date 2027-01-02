@@ -9,6 +9,9 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.curriculum.classroom import Blueprint, Classroom
+from app.curriculum.adeline_teaching_standard import (
+    MENTOR_VISUAL_POLICY, review_rubric, uses_teaching_standard,
+)
 
 
 # Only actual, editable learner-facing fields (or source/answer accuracy)
@@ -55,7 +58,7 @@ class ClassroomQualityPending(ValueError):
 
 class QualityReview(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    findings: list[QualityFinding] = Field(min_length=2, max_length=5)
+    findings: list[QualityFinding] = Field(min_length=2, max_length=11)
 
 
 POLICY = """Critically review this COMPLETE Dear Adeline class against its
@@ -174,14 +177,30 @@ Output only JSON. This judgment is a draft quality review, not scientific
 verification or evidence of actual student learning."""
 
 
-def checked_review(review: QualityReview, blueprint: Blueprint) -> dict[str, list[str]]:
+def checked_review(review: QualityReview, blueprint: Blueprint, *, enforce_standard=False) -> dict[str, list[str]]:
     rubric = blueprint.class_quality_rubric
     if rubric is None:
         raise ValueError("A new classroom needs its precommitted quality rubric.")
     return checked_review_ids(
-        review, {criterion.id for criterion in rubric.criteria},
+        review, {criterion["id"] for criterion in review_rubric(blueprint, enforce=enforce_standard)["criteria"]},
         {scene.id for scene in blueprint.scenes},
     )
+
+
+def require_final_standard_review(blueprint: Blueprint, scenes: list, value: dict | None) -> None:
+    """Recheck the exact saved review and current visible evidence before reuse."""
+    if not value:
+        raise ClassroomQualityPending("The permanent teaching review is missing.")
+    review = QualityReview.model_validate(value)
+    expected = review_rubric(blueprint, enforce=True)
+    repairs = checked_review_ids(
+        review, {c["id"] for c in expected["criteria"]},
+        {brief.id for brief in blueprint.scenes},
+        scenes=[scene.model_dump() for scene in scenes],
+    )
+    validate_review_decisions(review, [brief.model_dump() for brief in blueprint.scenes])
+    if repairs:
+        raise ClassroomQualityPending("The permanent teaching review still has required changes.")
 
 
 def scene_evidence_text(scene: dict) -> list[str]:
@@ -412,15 +431,17 @@ async def review_and_repair(
     # trying to repair a comparison when the actual records are unavailable.
     if comparison_required and not participant_comparison(reviewed_primary_ids):
         raise ClassroomQualityPending("Reviewed participant records are unavailable; comparison cannot publish.")
+    standard = uses_teaching_standard(review_context or {})
+    rubric = review_rubric(blueprint, enforce=standard)
     for attempt in range(max_passes):
         classroom = Classroom(blueprint=blueprint, scenes=scenes)
         review = await generate(
-            POLICY, QualityReview,
+            POLICY + ("\n" + MENTOR_VISUAL_POLICY + "\nKeep each observation under 30 words and any revision under 25 words; still name the actual defect and field." if standard else ""), QualityReview,
             {
                 "review_context": review_context or {},
                 # No previous verdict or suggested wording to anchor the reviewer.
                 # Each pass independently examines the complete current classroom.
-                "class_quality_rubric": blueprint.class_quality_rubric.model_dump(),
+                "class_quality_rubric": rubric,
                 "mastery_rubric": blueprint.mastery_rubric.model_dump() if blueprint.mastery_rubric else None,
                 "teaching_design": blueprint.teaching_design.model_dump() if blueprint.teaching_design else None,
                 "understanding": blueprint.understanding,
@@ -431,7 +452,7 @@ async def review_and_repair(
             },
         )
         try:
-            repairs = checked_review(review, blueprint)
+            repairs = checked_review(review, blueprint, enforce_standard=standard)
         except ValueError as exc:
             raise ValueError("The quality review returned invalid evidence.") from exc
         # Server-owned source comparison gate, not a model's self-certification.

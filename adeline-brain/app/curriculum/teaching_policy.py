@@ -6,6 +6,7 @@ approaches (https://campfirecurriculums.com/high-school-themed-studies/),
 """
 
 from app.curriculum.truth_policy import TRUTH_FIRST_POLICY
+from app.curriculum.adeline_teaching_standard import MENTOR_VISUAL_POLICY
 
 TEACHING_POLICY = TRUTH_FIRST_POLICY + "\n\n" + """DEAR ADELINE SUBJECT TEACHING POLICY
 The unit is a lens into a coherent curriculum. Connect disciplines where the
@@ -52,3 +53,5 @@ MASTERY: Return to earlier ideas for retention and transfer, but award mastery
 only through the existing evidence evaluator. A finished unit, lab table, age,
 page count, confident claim or sibling's performance is not proof of mastery.
 """
+
+TEACHING_POLICY += "\n\n" + MENTOR_VISUAL_POLICY

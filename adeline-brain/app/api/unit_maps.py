@@ -16,6 +16,7 @@ from app.config import get_db_conn
 from app.services.rate_limit import enforce_rate_limit
 from app.services.unit_grounding import CurriculumCandidate, candidates_for_outline
 from app.schemas.api_models import Track
+from app.curriculum.teaching_hold import require_unreviewed_teaching_open as require_teaching_open
 from app.curriculum.truth_policy import (
     cherokee_land_inquiry, participant_comparison, comparison_instruction,
     reviewed_archive_primary_ids,
@@ -163,6 +164,7 @@ class AuthoredJourney(AuthoredBranch):
 
 @router.post("/outline")
 async def outline(body: MapRequest, uid: str = Depends(get_current_user_id)):
+    require_teaching_open()
     await enforce_rate_limit("unit-map", uid, limit=15)
     if not body.branch and re.fullmatch(r"(?:(?:all about |the study of )?energy|how does energy work)[.!?]?", body.topic.strip(), re.I):
         return await ground_outline(energy(), body.track)
@@ -252,6 +254,7 @@ class GuideRequest(BaseModel):
 
 @router.post("/guide")
 async def guide(body: GuideRequest, uid: str = Depends(get_current_user_id)):
+    require_teaching_open()
     await enforce_rate_limit("unit-guide", uid, limit=20)
     if any(len(g) > 100 for g in body.grades):
         raise HTTPException(422, "Shorten the grade list.")
@@ -394,6 +397,7 @@ async def index(uid: str = Depends(get_current_user_id)):
 
 @router.get("/{item}")
 async def read(item: str, uid: str = Depends(get_current_user_id)):
+    require_teaching_open()
     async with database() as conn:
         row = await conn.fetchrow("SELECT data,rev FROM family_unit_maps WHERE owner=$1 AND item=$2", uid, item)
         return dict(json.loads(row["data"]), revision=row["rev"]) if row else None
@@ -401,6 +405,7 @@ async def read(item: str, uid: str = Depends(get_current_user_id)):
 
 @router.put("/{item}")
 async def save(item: str, unit: Unit, uid: str = Depends(get_current_user_id)):
+    require_teaching_open()
     if not re.fullmatch(r"new-[a-zA-Z0-9-]{1,64}", item):
         raise HTTPException(422, "Invalid unit identifier")
     payload = unit.model_dump_json()
@@ -448,6 +453,7 @@ class Assignment(BaseModel):
 
 @router.post("/{item}/assign/{key}")
 async def assign(item: str, key: str, body: Assignment, uid: str = Depends(get_current_user_id)):
+    require_teaching_open()
     from app.services.learning_loop import known_skills
 
     async with database() as conn, conn.transaction():
@@ -493,6 +499,7 @@ async def assign(item: str, key: str, body: Assignment, uid: str = Depends(get_c
 @router.post("/{item}/assign-journey")
 async def assign_journey(item: str, body: Assignment, uid: str = Depends(get_current_user_id)):
     """Copy a selected family route for one learner; do not share evidence or overwrite work."""
+    require_teaching_open()
     grade = body.grade.strip()
     if not grade or len(grade) > 100:
         raise HTTPException(422, "Choose the learner's working grade.")
@@ -583,6 +590,7 @@ async def foundations(conn, uid, ids):
 
 @router.post("/adaptive/plan")
 async def adapt(body: Focus, uid: str = Depends(get_current_user_id)):
+    require_teaching_open()
     from app.services.learning_loop import known_skills
 
     await enforce_rate_limit("unit-alignment", uid, limit=30)
@@ -633,6 +641,7 @@ class FollowUp(BaseModel):
 
 @router.post("/adaptive/next")
 async def next_lesson(body: FollowUp, uid: str = Depends(get_current_user_id)):
+    require_teaching_open()
     from app.api.classrooms import plan_key
     from app.services.learning_loop import decoded, known_skills
 
@@ -781,6 +790,7 @@ async def weekly_context(response: Response, uid: str = Depends(get_current_user
 
 @router.post("/weekly/prepare")
 async def weekly_prepare(body: WeekRequest, uid: str = Depends(get_current_user_id)):
+    require_teaching_open()
     from app.services.weekly_planning import prepare
     await enforce_rate_limit("family-weekly-prepare", uid, limit=5)
     return await prepare(uid, body)

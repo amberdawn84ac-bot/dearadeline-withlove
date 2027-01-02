@@ -48,6 +48,9 @@ class UnitRequest(BaseModel):
 @router.post("/households/{household_id}/units/plan")
 async def plan_family_unit(household_id: str, body: SequenceRequest, _: str = Depends(verify_household_access)):
     """Preview an ordered outline; queueing it uses the ordinary unit endpoint."""
+    from app.curriculum.teaching_hold import require_unreviewed_teaching_open as require_teaching_open
+
+    require_teaching_open()
     from app.api.spaces import _parse_json_response, _space_turn_llm
     conn = await get_db_conn()
     try:

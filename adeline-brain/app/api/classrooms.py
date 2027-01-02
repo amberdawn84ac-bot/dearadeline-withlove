@@ -12,6 +12,13 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field, ValidationError
 
 from app.agents.persona import ADELINE_CLASSROOM_PERSONA
+from app.curriculum.teaching_hold import exact_review_required, require_teaching_open, teaching_held
+from app.curriculum.exact_classroom_review import require_reviewed_classroom, unavailable
+from app.curriculum.adeline_teaching_standard import (
+    TEACHING_STANDARD_REVISION, MENTOR_VISUAL_POLICY, uses_teaching_standard,
+    validate_standard_plan, validate_standard_scene,
+)
+from app.curriculum.classroom_quality import VISUAL_KINDS, VISUAL_MODELS
 from app.curriculum.truth_policy import (
     TRUTH_POLICY_REVISION, authoring_truth_policy, comparison_instruction,
     cherokee_land_inquiry, participant_comparison, reviewed_archive_primary_ids,
@@ -42,12 +49,14 @@ from app.curriculum.classroom import (
     Classroom,
     Scene,
     public_classroom,
+    public_blueprint,
 )
 from app.curriculum.classroom_quality import (
     portfolio_requested, validate_review_target_bindings, independently_bound_ids,
 )
 from app.curriculum.classroom_review import (
     ClassroomQualityPending, QualityReview, review_and_repair, scene_evidence_catalog,
+    require_final_standard_review,
 )
 from app.curriculum.fraction_evidence import (
     allocated_scene, fraction_delivery_context, fraction_lesson,
@@ -179,6 +188,7 @@ def classroom_slug(request, learner_id=None, readiness=None):
                 # New visual authoring rules require a cold canonical namespace,
                 # not an authoring/document version bump that unlocks saved work.
                 VISUAL_CONTRACT_REVISION,
+                TEACHING_STANDARD_REVISION,
                 READINESS_REVISION,
                 readiness,
                 TARGET_BINDING_REVISION,
@@ -217,7 +227,10 @@ def classroom_position(doc):
     return doc.get("position") or {"scene_id": None, "revision": 0}
 
 
-def public_state(record):
+def public_state(record, *, reviewed=False):
+    require_teaching_open()
+    if exact_review_required() and not reviewed:
+        raise unavailable()
     doc = document_from(record)
     if not doc:
         raise HTTPException(404, "No new exploration has been planned yet.")
@@ -269,11 +282,12 @@ def public_state(record):
                 scene["resources"] = stored["resources"]
             result["classroom"]["scenes"][index] = restore_equine_anatomy(scene, teacher_id)
     else:
-        result["plan"] = blueprint.model_dump()
+        result["plan"] = public_blueprint(blueprint, include_scene_outline=True)
     return result
 
 
 async def generate_json(policy, schema, context):
+    require_teaching_open()
     if schema is Scene:
         try:
             context = fraction_delivery_context(context)
@@ -319,6 +333,8 @@ async def generate_json(policy, schema, context):
             + ", ".join(t.value for t in Track)
             + "\nIntegrate only tracks with a substantive connection; never force all ten into one lesson."
         )
+    if schema in (Blueprint, Scene) and uses_teaching_standard(context):
+        instructions += "\n" + MENTOR_VISUAL_POLICY
     if schema is Blueprint and fraction_lesson(context):
         instructions += (
             "\nFor independent_attempt and independent_check choose a written PBL scene with "
@@ -683,6 +699,8 @@ async def build_heartbeat(student_id, item_id):
 
 
 async def build_document(student_id, item_id):
+    if teaching_held() or exact_review_required():
+        return  # Learner-triggered provider authoring cannot create public reviewed content.
     record = await student_experience_store.get(student_id, plan_key(item_id))
     initial = document_from(record)
     if not initial:
@@ -752,6 +770,7 @@ async def build_document(student_id, item_id):
                     "authoring_revision": doc.get("authoring_revision"),
                     "rubric_contract": doc.get("rubric_contract"),
                     "visual_contract": doc.get("visual_contract"),
+                    "teaching_standard_revision": doc.get("teaching_standard_revision"),
                 },
             )
             if (scene.id, scene.type) != (brief.id, brief.type):
@@ -788,6 +807,7 @@ async def build_document(student_id, item_id):
                     "authoring_revision": doc.get("authoring_revision"),
                     "rubric_contract": doc.get("rubric_contract"),
                     "visual_contract": doc.get("visual_contract"),
+                    "teaching_standard_revision": doc.get("teaching_standard_revision"),
                     "quality_review_feedback": diagnostic,
                 }
 
@@ -807,10 +827,17 @@ async def build_document(student_id, item_id):
                     "skill_binding_contract": doc.get("skill_binding_contract"),
                     "supplied_resources": sources,
                     "truth_policy_revision": doc.get("truth_policy_revision"),
+                    "teaching_standard_revision": doc.get("teaching_standard_revision"),
                 },
             )
             doc["quality_review"] = quality_review
 
+        if uses_teaching_standard(doc):
+            # Recheck final persisted/repaired artifacts, including resumed drafts.
+            validate_standard_plan(blueprint, visual_kinds=VISUAL_KINDS, visual_models=VISUAL_MODELS)
+            for brief, scene in zip(blueprint.scenes, scenes, strict=True):
+                validate_standard_scene(scene, brief.model_dump(), visual_kinds=VISUAL_KINDS)
+            require_final_standard_review(blueprint, scenes, doc.get("quality_review"))
         classroom = Classroom(blueprint=blueprint, scenes=scenes)
         doc.update(phase="ready", scenes=[s.model_dump() for s in classroom.scenes])
         await save_document(student_id, item_id, record, doc)
@@ -826,6 +853,9 @@ async def build_document(student_id, item_id):
                     {
                         "metadata": {
                             "classroom": classroom.model_dump(),
+                            "teaching_standard_revision": doc.get("teaching_standard_revision"),
+                            "quality_review": doc.get("quality_review"),
+                            "curriculum_targets": doc.get("curriculum_targets", []),
                             "skill_binding_contract": doc.get("skill_binding_contract"),
                             "source_context": doc.get("source_context", []),
                         }
@@ -875,11 +905,12 @@ async def build_document(student_id, item_id):
 async def get_classroom(
     student_id: str, plan_item_id: str, response: Response = None, _user=Depends(verify_student_access)
 ):
+    require_teaching_open()
     if response is not None:
         response.headers["Cache-Control"] = "private, no-store"
-    return public_state(
-        await student_experience_store.get(student_id, plan_key(plan_item_id))
-    )
+    record = await student_experience_store.get(student_id, plan_key(plan_item_id))
+    await require_reviewed_classroom(document_from(record))
+    return public_state(record, reviewed=True)
 
 
 @router.post("/{student_id}/{plan_item_id}")
@@ -889,11 +920,17 @@ async def prepare_classroom(
     body: ClassroomRequest,
     _user=Depends(verify_student_access),
 ):
+    require_teaching_open()
     from app.services.rate_limit import enforce_rate_limit
 
     await enforce_rate_limit("classroom-build", student_id, limit=8)
     record = await student_experience_store.get(student_id, plan_key(plan_item_id))
     doc = document_from(record)
+    if exact_review_required():
+        # Only an assigned exact reviewed classroom may be opened; this path
+        # does not initiate paid generation, reassign old keys, or replace work.
+        await require_reviewed_classroom(doc)
+        return public_state(record, reviewed=True)
     reference = REFERENCE_CLASSROOMS.get(plan_item_id)
     is_reference = reference is not None
     if reference:
@@ -1012,16 +1049,27 @@ async def prepare_classroom(
         canonical_metadata = ((canonical or {}).get("blocks") or [{}])[0].get(
             "metadata"
         ) or {}
+        if canonical_metadata and not is_reference and not uses_teaching_standard(canonical_metadata):
+            raise HTTPException(503, "This saved teaching revision requires review before reuse.")
         shared = canonical_metadata.get("classroom")
+        if shared and not is_reference and not canonical_metadata.get("quality_review"):
+            raise HTTPException(503, "This saved lesson has no teaching review.")
         if shared or is_reference:
             classroom = reference.build() if reference else Classroom.model_validate(shared)
+            if not is_reference:
+                validate_standard_plan(classroom.blueprint, visual_kinds=VISUAL_KINDS, visual_models=VISUAL_MODELS)
+                for brief, scene in zip(classroom.blueprint.scenes, classroom.scenes, strict=True):
+                    validate_standard_scene(scene, brief.model_dump(), visual_kinds=VISUAL_KINDS)
+                require_final_standard_review(classroom.blueprint, classroom.scenes, canonical_metadata.get("quality_review"))
             doc = {
                 **classroom.model_dump(),
                 "phase": "ready",
                 **({} if is_reference else {"truth_policy_revision": TRUTH_POLICY_REVISION}),
                 "authoring_revision": CLASSROOM_AUTHORING_REVISION,
                 "rubric_contract": RUBRIC_CONTRACT_REVISION,
-                **({} if is_reference else {"visual_contract": VISUAL_CONTRACT_REVISION}),
+                **({} if is_reference else {"visual_contract": VISUAL_CONTRACT_REVISION,
+                                            "teaching_standard_revision": TEACHING_STANDARD_REVISION,
+                                            "quality_review": canonical_metadata.get("quality_review")}),
                 "request": body.model_dump(mode="json"),
                 "canonical_slug": slug,
                 "responses": {},
@@ -1072,10 +1120,12 @@ async def prepare_classroom(
                         "authoring_revision": CLASSROOM_AUTHORING_REVISION,
                         "rubric_contract": RUBRIC_CONTRACT_REVISION,
                         "visual_contract": VISUAL_CONTRACT_REVISION,
+                        "teaching_standard_revision": TEACHING_STANDARD_REVISION,
                     },
                 )
             )
             validate_review_target_bindings(blueprint, curriculum_targets)
+            validate_standard_plan(blueprint, visual_kinds=VISUAL_KINDS, visual_models=VISUAL_MODELS)
             if not shared_plan and blueprint.teaching_design is None:
                 raise ValueError("New classrooms require an explicit teaching design")
             if not blueprint.class_quality_rubric or not blueprint.mastery_rubric:
@@ -1088,6 +1138,7 @@ async def prepare_classroom(
                 "authoring_revision": CLASSROOM_AUTHORING_REVISION,
                 "rubric_contract": RUBRIC_CONTRACT_REVISION,
                 "visual_contract": VISUAL_CONTRACT_REVISION,
+                "teaching_standard_revision": TEACHING_STANDARD_REVISION,
                 "phase": "planned",
                 "blueprint": blueprint.model_dump(),
                 "scenes": [],
@@ -1113,6 +1164,7 @@ async def prepare_classroom(
                             {
                                 "metadata": {
                                     "classroom_blueprint": blueprint.model_dump(),
+                                    "teaching_standard_revision": TEACHING_STANDARD_REVISION,
                                     "skill_binding_contract": TARGET_BINDING_REVISION,
                                 }
                             }
@@ -1170,6 +1222,7 @@ async def save_classroom_draft(
     student_id: str, plan_item_id: str, body: ClassroomDraftBody, response: Response,
     _user=Depends(verify_learner_author),
 ):
+    require_teaching_open()
     response.headers["Cache-Control"] = "private, no-store"
     conn = await get_db_conn()
     try:
@@ -1183,6 +1236,7 @@ async def save_classroom_draft(
                 doc = json.loads(doc)
             if not doc or doc.get("format_version") != CLASSROOM_VERSION or doc.get("phase") != "ready":
                 raise HTTPException(409, "Open a complete classroom before saving a draft.")
+            await require_reviewed_classroom(doc, conn=conn)
             scene = next((s for s in doc["scenes"] if s["id"] == body.scene_id), None)
             if not scene:
                 raise HTTPException(404, "Scene not found.")
@@ -1254,6 +1308,7 @@ async def save_classroom_position(
     response: Response,
     _user=Depends(verify_learner_author),
 ):
+    require_teaching_open()
     response.headers["Cache-Control"] = "private, no-store"
     conn = await get_db_conn()
     try:
@@ -1269,6 +1324,7 @@ async def save_classroom_position(
                 doc = json.loads(doc)
             if not doc or doc.get("format_version") != CLASSROOM_VERSION or doc.get("phase") != "ready":
                 raise HTTPException(409, "Open a complete exploration to save your place.")
+            await require_reviewed_classroom(doc, conn=conn)
             classroom = Classroom(blueprint=doc["blueprint"], scenes=doc["scenes"])
             target = next((i for i, scene in enumerate(classroom.scenes) if scene.id == body.scene_id), None)
             if target is None:
@@ -1307,6 +1363,7 @@ async def save_response(
     body: Submission,
     _user=Depends(verify_learner_author),
 ):
+    require_teaching_open()
     conn = await get_db_conn()
     try:
         async with conn.transaction():
@@ -1326,6 +1383,7 @@ async def save_response(
                 raise HTTPException(
                     409, "Open a complete new exploration before submitting work."
                 )
+            await require_reviewed_classroom(doc, conn=conn)
             classroom = Classroom(blueprint=doc["blueprint"], scenes=doc["scenes"])
             scene = next((s for s in classroom.scenes if s.id == body.scene_id), None)
             if not scene:
@@ -1497,15 +1555,29 @@ async def save_response(
 
 @router.get("/{student_id}")
 async def list_classrooms(student_id: str, _user=Depends(verify_student_access)):
+    if teaching_held():
+        return []  # Saved-work history remains separately available.
     conn = await get_db_conn()
     try:
         rows = await conn.fetch(
-            """SELECT "planItemId",title,"metadataJson"->>'phase' AS phase
+            """SELECT "planItemId",title,"metadataJson"->>'phase' AS phase,"metadataJson"
             FROM "StudentExperience" WHERE "studentId"=$1 AND "metadataJson"->>'format_version'=$2
             ORDER BY "updatedAt" DESC LIMIT 100""",
             student_id,
             CLASSROOM_VERSION,
         )
+        if exact_review_required():
+            verified = []
+            for row in rows:
+                doc = row["metadataJson"]
+                if isinstance(doc, str):
+                    doc = json.loads(doc)
+                try:
+                    await require_reviewed_classroom(doc, conn=conn)
+                except HTTPException:
+                    continue
+                verified.append(row)
+            rows = verified
         return [
             {
                 "item_id": r["planItemId"][len(CLASSROOM_VERSION) + 1 :],
@@ -1591,6 +1663,7 @@ async def converse(
     body: CoachRequest,
     _user=Depends(verify_learner_author),
 ):
+    require_teaching_open()
     from app.services.rate_limit import enforce_rate_limit
 
     await enforce_rate_limit("classroom-conversation", student_id, limit=20)
@@ -1611,6 +1684,7 @@ async def converse(
                 or doc.get("phase") != "ready"
             ):
                 raise HTTPException(409, "Open a complete exploration first.")
+            await require_reviewed_classroom(doc, conn=conn)
             scene = next((s for s in doc["scenes"] if s["id"] == body.scene_id), None)
             if not scene:
                 raise HTTPException(404, "Scene not found.")
@@ -1706,6 +1780,7 @@ async def scene_materials(
     body: MaterialRequest,
     _user=Depends(verify_student_access),
 ):
+    require_teaching_open()
     from app.curriculum.scene_materials import (
         MATERIAL_POLICY,
         MaterialDraft,
@@ -1733,12 +1808,15 @@ async def scene_materials(
                 or doc.get("phase") != "ready"
             ):
                 raise HTTPException(409, "Open a complete exploration first.")
+            await require_reviewed_classroom(doc, conn=conn)
             scene = next((s for s in doc["scenes"] if s["id"] == body.scene_id), None)
             if not scene:
                 raise HTTPException(404, "Scene not found.")
             if scene.get("resources"):
                 return scene["resources"]
             resources = attached_sources(scene)
+            if exact_review_required():
+                return resources  # only material already in the approved lesson
             if not resources:
                 safe_scene = {
                     k: v
@@ -1780,6 +1858,7 @@ async def assess_response(
     body: AssessmentRequest,
     _user=Depends(verify_student_access),
 ):
+    require_teaching_open()
     from app.services.classroom_assessment import assess_saved_work
     from app.services.rate_limit import enforce_rate_limit
 
@@ -1788,6 +1867,8 @@ async def assess_response(
         return await assess_saved_work(
             student_id, plan_item_id, body.submission_key, generate_json
         )
+    except HTTPException:
+        raise
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     except Exception as exc:

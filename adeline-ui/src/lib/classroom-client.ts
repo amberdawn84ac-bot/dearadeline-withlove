@@ -55,7 +55,7 @@ export type ClassroomScene = {
   sorting?: { instruction: string; categories: { id: string; label: string }[]; items: { id: string; label: string }[] } | null;
   materials: string[]; steps: string[]; resources?: SceneMaterial[];
 };
-export type Blueprint = { title: string; understanding: string; essential_question: string; demonstration: string; integrated_tracks: ClassroomTrack[]; next_revisit: string; roster: { id: string; name: string; role: string; persona: string }[]; scenes?: { id: string; title: string; type: SceneType; objective: string; brief: string }[] };
+export type Blueprint = { title: string; understanding: string; essential_question: string; demonstration: string; integrated_tracks: ClassroomTrack[]; next_revisit: string; roster: { id: string; name: string; role: string; persona: string }[]; scenes?: { id: string; title: string; type: SceneType; objective: string; purpose?: string; review_targets?: string[]; portfolio_title?: string | null }[] };
 export type LearningReview = { status: 'prediction' | 'reviewed' | 'needs_review' | 'unmapped'; message: string; findings: { skill_id: string; result: 'developing' | 'demonstrated' | 'needs_review'; reasoning: string; evidence_quote: string; next_step: string }[] };
 export type Feedback = { submission_key?: string; assessment?: LearningReview; assessment_pending?: boolean; saved: boolean; review: string; correct?: boolean; items?: { item_id: string; correct: boolean; explanation: string }[] };
 export type ClassroomPosition = { scene_id: string | null; revision: number };

@@ -123,7 +123,10 @@ async def test_reopening_ready_experience_makes_zero_author_or_resource_calls():
     }
     author = AsyncMock()
     resource_search = AsyncMock()
+    # Simulate an available authoritative store; an outage is not a miss.
+    lookup = AsyncMock(return_value=None)
     with (
+        patch("app.api.experience_builder.canonical_store.get", new=lookup),
         patch("app.api.experience_builder.student_experience_store.claim", new=AsyncMock(
             return_value=GenerationClaim("ready", False, record)
         )),
@@ -138,6 +141,38 @@ async def test_reopening_ready_experience_makes_zero_author_or_resource_calls():
         second = [frame async for frame in _stream(_request())]
 
     assert first == second
+    author.assert_not_awaited()
+    resource_search.assert_not_awaited()
+    assert lookup.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_ready_experience_refuses_unverified_publication_during_outage():
+    from app.connections.canonical_store import CanonicalApprovalUnavailable
+
+    record = {
+        "id": "experience-ready", "status": "ready", "title": "Saved lesson",
+        "track": "CREATION_SCIENCE",
+        "blocks": [{"block_id": "experience-ready-0", "block_type": "EXPERIMENT",
+                    "content": "Saved synthetic payload"}],
+        "metadata": {"required_standard_codes": ["ORIGINAL.STANDARD"]},
+    }
+    author, resource_search, invalidate = AsyncMock(), AsyncMock(), AsyncMock()
+    with (
+        patch("app.api.experience_builder.student_experience_store.invalidate_ready", new=invalidate),
+        patch("app.api.experience_builder.student_experience_store.claim",
+              new=AsyncMock(return_value=GenerationClaim("ready", False, record))),
+        patch("app.api.experience_builder.canonical_store.get",
+              new=AsyncMock(side_effect=CanonicalApprovalUnavailable("unavailable"))),
+        patch("app.api.experience_builder._author", new=author),
+        patch("app.api.experience_builder.resource_router.search", new=resource_search),
+    ):
+        frames = []
+        with pytest.raises(CanonicalApprovalUnavailable):
+            async for frame in _stream(_request()):
+                frames.append(frame)
+    assert not any("Saved synthetic payload" in frame for frame in frames)
+    invalidate.assert_not_awaited()
     author.assert_not_awaited()
     resource_search.assert_not_awaited()
 

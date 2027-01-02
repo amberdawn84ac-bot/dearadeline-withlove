@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from app.api.classrooms import CLASSROOM_VERSION, plan_key
 from app.api.middleware import get_current_user_id
 from app.config import get_db_conn
+from app.curriculum.teaching_hold import require_unreviewed_teaching_open as require_teaching_open
 from app.services.rate_limit import enforce_rate_limit
 
 router = APIRouter(prefix="/brain/study")
@@ -95,6 +96,10 @@ async def groups(uid: str = Depends(get_current_user_id)):
 
 @router.post("")
 async def update(a: Action, uid: str = Depends(get_current_user_id)):
+    # Do not create, distribute, or open new access to retired lesson copies.
+    # Existing history, parent moderation, and leaving a group remain available.
+    if a.action in ("start", "join", "approve", "invite"):
+        require_teaching_open()
     await enforce_rate_limit("study-" + ("join" if a.action == "join" else "write"), uid,
                              limit=8 if a.action == "join" else 30)
     async with session() as c:

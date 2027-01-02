@@ -26,7 +26,7 @@ EXPERIENCE_LAYOUTS = frozenset({
 # validation rules a canonical satisfied; PROMPT_VERSION tracks which exact
 # system prompt produced it.
 CONTRACT_VERSION = "2026-09-03.1"
-PROMPT_VERSION = "v16-truth-first-2026-12-30"
+PROMPT_VERSION = "v17-adeline-mentor-visual-2027-01-02"
 
 EVIDENCE_CAPABLE_TYPES = frozenset({"PRIMARY_SOURCE", "RESEARCH_MISSION"})
 
@@ -490,8 +490,9 @@ Preserve terminology supplied by the source; do not flatten it into familiar
 English church language.
 
 VISUALS:
-Visuals are semantic learning assets, not decoration. When useful, describe
-what the learner should see and why it matters. The renderer decides exact
+Visuals are semantic learning assets, not decoration. Every new lesson needs
+a substantive visual explanation: describe what the learner should see, the
+actual labels or relationships, and why they matter. The renderer decides exact
 placement, styling, pagination, and frontend behavior.
 
 PRINTABLE AWARENESS:

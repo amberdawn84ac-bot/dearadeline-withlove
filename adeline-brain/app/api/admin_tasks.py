@@ -8,8 +8,8 @@ import sys
 from pathlib import Path
 from typing import Dict, Any, Optional
 
-from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks
-from pydantic import BaseModel
+from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks, Response
+from pydantic import BaseModel, Field
 
 from app.schemas.api_models import UserRole
 from app.api.middleware import require_role, get_current_user_id
@@ -453,28 +453,43 @@ async def list_pending_canonicals(
     return await canonical_store.list_pending()
 
 
+class CanonicalApprovalRequest(BaseModel):
+    expected_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+@router.get(
+    "/canonicals/{slug}/review",
+    dependencies=[Depends(require_role(UserRole.ADMIN))],
+)
+async def inspect_canonical(
+    slug: str, response: Response,
+    user_id: str = Depends(get_current_user_id),
+) -> dict:
+    """Admin-only private inspection, including the exact content review digest."""
+    from app.connections.canonical_store import canonical_store
+    response.headers["Cache-Control"] = "private, no-store, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+    result = await canonical_store.inspect_pending(slug)
+    if not result:
+        raise HTTPException(status_code=404, detail="No pending canonical found")
+    return result
+
+
 @router.post(
     "/canonicals/{slug}/approve",
     dependencies=[Depends(require_role(UserRole.ADMIN))],
 )
 async def approve_canonical(
-    slug: str,
+    slug: str, body: CanonicalApprovalRequest, response: Response,
     user_id: str = Depends(get_current_user_id),
 ) -> dict:
-    """
-    Approve a pending canonical lesson, making it live for all students.
-    Clears pendingApproval flag in DB and publishes to Redis cache.
-    """
+    """Record an exact-revision approval decision, without disabling the teaching hold."""
     from app.connections.canonical_store import canonical_store
-    approved = await canonical_store.approve(slug, approved_by=user_id)
+    response.headers["Cache-Control"] = "private, no-store"
+    approved = await canonical_store.approve(slug, approved_by=user_id, expected_digest=body.expected_digest)
     if not approved:
-        from fastapi import HTTPException
-        raise HTTPException(
-            status_code=404,
-            detail=f"No pending canonical found for slug '{slug}'",
-        )
-    logger.info(f"[Admin] Canonical approved — {slug} by {user_id}")
-    return {"approved": True, "slug": slug, "approved_by": user_id}
+        raise HTTPException(status_code=409, detail="Pending content changed or is missing. Inspect the current revision before approving.")
+    return {"approved": True, "slug": slug, "approved_by": user_id, "expected_digest": body.expected_digest}
 
 
 @router.post(
@@ -490,8 +505,8 @@ async def archive_canonical(
     """
     Archive (soft-delete) a canonical lesson by topic + track.
 
-    Marks pendingApproval=TRUE in DB so the next request regenerates it fresh,
-    and evicts the Redis cache entry. Use this to fix bad cached lessons without
+    Marks pendingApproval=TRUE in DB and evicts the Redis cache entry.
+    Learner requests cannot silently regenerate it; reviewed replacement is required. Use this to fix bad cached lessons without
     losing xAPI foreign key references.
 
     Query params:
