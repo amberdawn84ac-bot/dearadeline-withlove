@@ -188,6 +188,19 @@ def validate_fraction_plan(plan, context):
     if not fraction_lesson(context):
         return
     doc = plan.model_dump()
+    # The required first explanation must actually show a partition model,
+    # not merely map vocabulary. Supplemental concept maps remain available.
+    if context.get("visual_contract") == VISUAL_CONTRACT_REVISION:
+        explanation = next((brief for brief in doc["scenes"] if brief["purpose"] == "explain"), None)
+        if explanation is None or not (
+            explanation.get("visual_kind") == "fraction_area"
+            or (explanation.get("visual_kind") == "native_activity"
+                and explanation["type"] == "interactive"
+                and explanation.get("mechanism") == "fraction_compare")
+        ):
+            raise ValueError("The first equivalent-fraction explanation needs paired fraction_area strips of "
+                             "equal-sized wholes or the native fraction_compare interaction; a concept map "
+                             "may supplement but may not replace the quantitative model.")
     for brief in doc["scenes"]:
         if not _reserved_stage(brief):
             continue

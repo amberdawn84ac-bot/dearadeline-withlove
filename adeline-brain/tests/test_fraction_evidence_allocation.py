@@ -327,3 +327,22 @@ async def test_actual_generation_ordinary_explanation_still_calls_mock_provider(
     sent = json.loads(client.chat.completions.create.await_args.kwargs["messages"][1]["content"])
     assert sent["reserved_fraction_operands"]
     assert "server_owned_fraction_stage" not in sent
+
+
+def test_v7_primary_equivalent_fraction_explanation_cannot_plan_concept_map():
+    context, _ = _case()
+    plan = deepcopy(context["blueprint"])
+    primary = next(b for b in plan["scenes"] if b["purpose"] == "explain")
+    primary.update(visual_kind="concept_map", visual_reason="Show how numerators and denominators relate.")
+    with pytest.raises(ValueError, match="first equivalent-fraction explanation"):
+        validate_fraction_plan(Blueprint.model_validate(plan), context)
+    # Saved v6 plans retain their existing semantics.
+    validate_fraction_plan(Blueprint.model_validate(plan), {**context, "visual_contract": "visual-first-v6"})
+    schema = authoring_contract(Blueprint, context)["$defs"]
+    assert schema["ExplanationSceneBrief"]["properties"]["visual_kind"]["enum"] == ["fraction_area"]
+    interactive = schema["ExplanationInteractiveSceneBrief"]["properties"]
+    assert interactive["visual_kind"]["enum"] == ["native_activity"]
+    assert interactive["mechanism"]["enum"] == ["fraction_compare"]
+    schema = authoring_contract(Scene, _scene_context(context, "explain"))["$defs"]
+    assert schema["VisualElement"]["properties"]["type"]["enum"] == ["fraction_area"]
+    assert schema["Visual"]["properties"]["elements"]["minItems"] == 2

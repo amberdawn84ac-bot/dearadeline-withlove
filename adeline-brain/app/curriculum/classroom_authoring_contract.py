@@ -79,9 +79,14 @@ def validate_draft(schema, content, context):
         if any(action.role_id not in roles for action in draft.actions):
             raise ValueError("Use only role_id values from the supplied roster.")
         if context.get("authoring_revision") == CLASSROOM_AUTHORING_REVISION:
+            teaching_brief = brief
+            if (context.get("visual_contract") == VISUAL_CONTRACT_REVISION
+                    and fraction_lesson(context) and brief.get("purpose") == "explain"):
+                # Preserve the objective even if the scene brief is generic.
+                teaching_brief = {**brief, "objective": f"{brief.get('objective', '')} Explain equivalent fractions."}
             validate_teaching_scene(
                 draft,
-                brief,
+                teaching_brief,
                 context["previous_scenes"],
                 context["supplied_resources"],
                 # v5 remains strict for already-started drafts; v6 adds
@@ -174,6 +179,9 @@ def scene_delivery_rules(context):
         "the other two must be null. Every interaction needs prediction_prompt and "
         "observation_prompt, including diagrams, sequence and matching. "
     )
+    if context.get("visual_contract") == VISUAL_CONTRACT_REVISION and brief.get("visual_kind"):
+        rules += (f"Deliver the exact planned visual_kind={brief['visual_kind']!r}; "
+                  "do not substitute another visual representation. ")
     images = [source.get("image_url") for source in context.get("supplied_resources", [])
               if isinstance(source.get("image_url"), str) and source["image_url"].startswith("https://")]
     if images:
@@ -343,6 +351,15 @@ def authoring_contract(schema, context):
                 variant["properties"]["visual_kind"] = {"anyOf": [
                     {"type": "string", "enum": choices}, {"type": "null"},
                 ]}
+                if name in {"ExplanationSceneBrief", "ExplanationInteractiveSceneBrief"} and fraction_lesson(context):
+                    # The primary explanation is quantitative. Keep supplemental
+                    # maps available on other scenes; don't promise an incompatible
+                    # representation in this specific math lesson.
+                    if types == ["interactive"]:
+                        variant["properties"]["visual_kind"] = {"type": "string", "enum": ["native_activity"]}
+                        variant["properties"]["mechanism"] = {"type": "string", "enum": ["fraction_compare"]}
+                    else:
+                        variant["properties"]["visual_kind"] = {"type": "string", "enum": ["fraction_area"]}
             if binding:
                 targets = variant["properties"]["review_targets"]
                 if not set(purposes).intersection({"independent_attempt","practice","independent_check","apply"}):
@@ -517,8 +534,20 @@ def authoring_contract(schema, context):
             if independent_evidence_scene(brief):
                 native["properties"]["type"]["enum"].remove("concept_map")
             native["properties"]["url"] = {"type": "null"}
+            fraction_strips = (
+                context.get("visual_contract") == VISUAL_CONTRACT_REVISION
+                and fraction_lesson(context) and brief.get("purpose") == "explain"
+                and brief.get("visual_kind") == "fraction_area"
+            )
+            if fraction_strips:
+                native["properties"]["type"] = {"type": "string", "enum": ["fraction_area"]}
+                native["properties"]["values"]["minItems"] = 2
+                native["properties"]["values"]["maxItems"] = 2
+                for unused in ("labels", "headers", "rows"):
+                    native["properties"][unused]["maxItems"] = 0
+                definitions["Visual"]["properties"]["elements"]["minItems"] = 2
             definitions["VisualElement"] = native
-            if image_urls:
+            if image_urls and not fraction_strips:
                 image = deepcopy(original)
                 image["title"] = "SourcedVisualElement"
                 image["properties"]["type"] = {"type": "string", "enum": ["image"] if independent_evidence_scene(brief) else ["image", "annotated_image"]}
