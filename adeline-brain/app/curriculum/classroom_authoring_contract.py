@@ -359,6 +359,7 @@ def authoring_contract(schema, context):
                         variant["properties"]["visual_kind"] = {"type": "string", "enum": ["native_activity"]}
                         variant["properties"]["mechanism"] = {"type": "string", "enum": ["fraction_compare"]}
                     else:
+                        variant["properties"]["type"] = {"type": "string", "enum": ["slide"]}
                         variant["properties"]["visual_kind"] = {"type": "string", "enum": ["fraction_area"]}
             if binding:
                 targets = variant["properties"]["review_targets"]

@@ -53,6 +53,7 @@ from app.curriculum.fraction_evidence import (
     allocated_scene, fraction_delivery_context, fraction_lesson,
     FRACTION_CHECK_PORTFOLIO_TITLE, FRACTION_APPLY_PORTFOLIO_TITLE,
 )
+from app.curriculum.fraction_explanation import verified_fraction_explanation
 from app.curriculum.classroom_authoring_contract import (
     AUTHORING_SCENE_GROUPS as AUTHORING_SCENE_GROUPS,
     INTERACTION_AUTHORING_FIELDS as INTERACTION_AUTHORING_FIELDS,
@@ -277,6 +278,9 @@ async def generate_json(policy, schema, context, *, single_attempt=False):
     if schema is Scene:
         try:
             context = fraction_delivery_context(context)
+            explanation = verified_fraction_explanation(context)
+            if explanation is not None:
+                return validate_draft(schema, json.dumps(explanation), context)
             fixed = allocated_scene(context)
             if fixed is not None:
                 brief = context["requested_scene"]
@@ -288,7 +292,7 @@ async def generate_json(policy, schema, context, *, single_attempt=False):
         except ValueError as exc:
             # Preserve the same fail-closed outward error as provider validation.
             # Do not include task operands or learner-visible content in logs.
-            logger.warning("Reserved fraction scene validation failed")
+            logger.warning("Server-authored fraction scene validation failed")
             raise HTTPException(
                 502, "Adeline could not finish a valid exploration. Please try again; saved scenes are safe."
             ) from exc

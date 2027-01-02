@@ -193,7 +193,7 @@ def validate_fraction_plan(plan, context):
     if context.get("visual_contract") == VISUAL_CONTRACT_REVISION:
         explanation = next((brief for brief in doc["scenes"] if brief["purpose"] == "explain"), None)
         if explanation is None or not (
-            explanation.get("visual_kind") == "fraction_area"
+            (explanation["type"] == "slide" and explanation.get("visual_kind") == "fraction_area")
             or (explanation.get("visual_kind") == "native_activity"
                 and explanation["type"] == "interactive"
                 and explanation.get("mechanism") == "fraction_compare")

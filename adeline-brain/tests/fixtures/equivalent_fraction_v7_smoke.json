@@ -1,0 +1,321 @@
+{
+  "plan": {
+    "title": "Understanding Equivalent Fractions",
+    "understanding": "Students will explore the concept of equivalent fractions and understand how to compare them using equal-sized wholes.",
+    "essential_question": "How can we determine if two fractions are equivalent?",
+    "demonstration": "Using fraction strips to physically represent and compare equivalent fractions in a visual and hands-on manner.",
+    "integrated_tracks": [
+      "APPLIED_MATHEMATICS"
+    ],
+    "roster": [
+      {
+        "id": "1",
+        "name": "Adeline",
+        "role": "teacher",
+        "persona": "A wise and patient guide who encourages exploration and understanding."
+      },
+      {
+        "id": "2",
+        "name": "Max",
+        "role": "assistant",
+        "persona": "A supportive partner who helps facilitate learning."
+      }
+    ],
+    "scenes": [
+      {
+        "id": "1",
+        "title": "Introduction to Equivalent Fractions",
+        "type": "slide",
+        "objective": "Introduce the concept of equivalent fractions using visual aids.",
+        "brief": "We will explore equivalent fractions through examples that demonstrate their equality using equal-sized wholes. Let's look at some visuals to help us understand!",
+        "evidence": "Learners will observe and note key points in a presentation about equivalent fractions, focusing on how the same amount can be represented in different fractions.",
+        "mechanism": null,
+        "review_targets": [],
+        "purpose": "introduce",
+        "visual_kind": "chart",
+        "visual_reason": "This visual shows how two different fractions can represent the same quantity.",
+        "portfolio_title": null
+      },
+      {
+        "id": "2",
+        "title": "First Attempt at Equivalent Fractions",
+        "type": "pbl",
+        "objective": "Learners will create their own visual representations of equivalent fractions.",
+        "brief": "Now, using strips or paper, create your own set of equivalent fractions. Show at least two different pairs that are equivalent. Be prepared to explain your reasoning.",
+        "evidence": "Learners will present their fraction strips or drawings showing equivalent fractions, explaining how each pair represents the same value.",
+        "mechanism": null,
+        "review_targets": [
+          "synthetic-smoke-target"
+        ],
+        "purpose": "independent_attempt",
+        "visual_kind": null,
+        "visual_reason": null,
+        "portfolio_title": null
+      },
+      {
+        "id": "3",
+        "title": "Understanding Equivalent Fractions",
+        "type": "slide",
+        "objective": "Explain how to determine equivalent fractions and the mathematics behind it.",
+        "brief": "We're going to dive deeper into how to compare and create equivalent fractions using a number line and fraction area models today. Let's review the math principles that guide us!",
+        "evidence": "Learners will write a brief explanation about how to find equivalent fractions using number lines and symbolic representations, including examples they’ve created.",
+        "mechanism": null,
+        "review_targets": [],
+        "purpose": "explain",
+        "visual_kind": "fraction_area",
+        "visual_reason": "Using the fraction area visual helps learners see how equal parts can represent different fractions.",
+        "portfolio_title": null
+      },
+      {
+        "id": "4",
+        "title": "Practice Equivalent Fractions Comparison",
+        "type": "pbl",
+        "objective": "Practice comparing pairs of equivalent fractions and validating their equivalence.",
+        "brief": "Now, let’s compare fractions in pairs. Use what you’ve learned to determine if the fractions are equivalent. Provide a visual representation alongside your explanation!",
+        "evidence": "Learners will create a comparison document that shows pairs of fractions, a visual method used (like fraction strips or area models), and a textual explanation of their reasoning behind each pair’s equivalence.",
+        "mechanism": null,
+        "review_targets": [],
+        "purpose": "practice",
+        "visual_kind": null,
+        "visual_reason": null,
+        "portfolio_title": null
+      },
+      {
+        "id": "5",
+        "title": "Independent Check on Equivalent Fractions",
+        "type": "pbl",
+        "objective": "Demonstrate understanding of equivalent fractions through a final comparative task.",
+        "brief": "In this final activity, you will compare two new pairs of fractions and justify if they are equivalent or not using visuals and explanations.",
+        "evidence": "Learners will submit an 'Equivalent Fractions Comparison Document' that includes constructed examples, justifications, and visual representations of their comparisons.",
+        "mechanism": null,
+        "review_targets": [
+          "synthetic-smoke-target"
+        ],
+        "purpose": "independent_check",
+        "visual_kind": null,
+        "visual_reason": null,
+        "portfolio_title": "Equivalent Fractions Comparison Document"
+      },
+      {
+        "id": "6",
+        "title": "Reflection and Real-Life Application",
+        "type": "pbl",
+        "objective": "Reflect on the concept of equivalent fractions and its applications in real life.",
+        "brief": "Think about where you may see equivalent fractions in real life. Write a brief reflection on how understanding equivalent fractions can help in everyday situations and share with the class.",
+        "evidence": "Learners will submit a reflective piece that connects learning about equivalent fractions to real-life examples, discussing the relevance of the concept.",
+        "mechanism": null,
+        "review_targets": [],
+        "purpose": "apply",
+        "visual_kind": null,
+        "visual_reason": null,
+        "portfolio_title": null
+      }
+    ],
+    "next_revisit": "In the next session, we will revisit equivalent fractions with a focus on applying them in problem-solving and real-life budgeting scenarios.",
+    "teaching_design": {
+      "approach": "workshop",
+      "rationale": "A workshop structure allows for both exploration and practice of the concept with multiple methods of representation.",
+      "initial_attempt": "Learners create visual representations of equivalent fractions with hands-on materials.",
+      "likely_difficulty": "Students may struggle with abstract concepts without concrete visuals.",
+      "support": "Use guided examples and peer collaboration to reinforce understanding of equivalence.",
+      "independent_check": "Learners will produce a detailed comparison document to illustrate their understanding independently.",
+      "learning_strategy": "Utilize a concrete-to-visual-to-symbolic progression for learning.",
+      "revisit_adds": "Next revisit will include deeper explorations into the role of equivalent fractions in ratios and proportions."
+    },
+    "class_quality_rubric": {
+      "purpose": "Evaluate the effectiveness of teaching methods in conveying the concept of equivalent fractions.",
+      "criteria": [
+        {
+          "id": "Q1",
+          "focus": "Lesson Clarity",
+          "evidence": "Presence of clear and cohesive instructions regarding equivalent fractions.",
+          "emerging": "Confusing instructions; learners struggle to engage with the content.",
+          "developing": "Instructions are somewhat clear but may lack detail; some learner confusion.",
+          "proficient": "Instructions are clear and facilitate understanding effectively; most students engage positively.",
+          "advanced": "Instructions are exceptionally clear, engaging and promote deep understanding; all students are actively engaged."
+        },
+        {
+          "id": "Q2",
+          "focus": "Exploration of Concepts",
+          "evidence": "Facilitation of exploratory tasks related to equivalent fractions.",
+          "emerging": "Limited opportunity for exploration; learning feels one-dimensional.",
+          "developing": "Some exploration, but tasks may not fully encourage deep understanding of the concept.",
+          "proficient": "Opportunity for meaningful exploration; learners engage with tasks that enhance understanding.",
+          "advanced": "Provides rich, varied explorations that challenge learners and deepen understanding of equivalent fractions."
+        },
+        {
+          "id": "Q3",
+          "focus": "Feedback Mechanics",
+          "evidence": "Quality and relevance of feedback provided to learners during practice.",
+          "emerging": "Feedback lacks specific guidance or is unhelpful; learners show little improvement.",
+          "developing": "Feedback is occasionally relevant but may be vague or general; some improvement is noted.",
+          "proficient": "Feedback is constructive, clear, and helps guide improvement for most learners effectively.",
+          "advanced": "Feedback is personalized, insightful, and fosters significant growth and understanding for each learner."
+        }
+      ]
+    },
+    "mastery_rubric": {
+      "purpose": "Assess the degree of mastery demonstrated by learners in understanding and applying equivalent fractions.",
+      "criteria": [
+        {
+          "id": "M1",
+          "focus": "Understanding of Equivalent Fractions",
+          "evidence": "Demonstration of knowledge regarding the concept of equivalent fractions.",
+          "emerging": "Attempts at understanding; inability to demonstrate equivalence without help.",
+          "developing": "Can identify some equivalent fractions; reasoning is not fully developed or clear.",
+          "proficient": "Effectively identifies and explains equivalent fractions with sound reasoning.",
+          "advanced": "Deep understanding of equivalent fractions; provides insights and can apply the concept in varied contexts."
+        },
+        {
+          "id": "M2",
+          "focus": "Visual Representation",
+          "evidence": "Quality and accuracy of visual representations of equivalent fractions created by learners.",
+          "emerging": "Visuals poorly represent the fractions; lacks clarity and correctness.",
+          "developing": "Visuals show some attempt at proportional representation but contain inaccuracies.",
+          "proficient": "Visuals are accurate, clear and effectively represent equivalent fractions.",
+          "advanced": "Visuals are exceptionally clear, detailed, and demonstrate a high level of understanding of equivalence."
+        },
+        {
+          "id": "M3",
+          "focus": "Application and Comparison",
+          "evidence": "Ability to compare fractions accurately and justify their reasoning during independent tasks.",
+          "emerging": "Struggles to make correct comparisons or justify reasoning; minimal understanding.",
+          "developing": "Can make some comparisons but reasoning is weak or simplistic.",
+          "proficient": "Effectively compares fractions and provides clear, justified reasoning in written tasks.",
+          "advanced": "Compares fractions expertly, justifies reasoning with precision, and provides insightful reflections."
+        }
+      ]
+    }
+  },
+  "sample_scenes": [
+    {
+      "id": "3",
+      "title": "Understanding Equivalent Fractions",
+      "type": "slide",
+      "content": "Today, we will dive deeper into understanding how to compare and create equivalent fractions. Using number lines and fraction area models, we will explore the principles that help us see how different fractions can represent the same value. Let's start by looking at what equivalent fractions are and how we can visualize them!",
+      "key_points": [
+        "Understanding equivalent fractions helps in comparing values accurately.",
+        "Equal-sized wholes allow us to see how different fractions can represent the same amount.",
+        "Using visual models like number lines and fraction areas can simplify our understanding of fractions."
+      ],
+      "actions": [
+        {
+          "role_id": "1",
+          "text": "Let's review the concept of equivalent fractions. Equivalent fractions are fractions that represent the same value even though they have different numerators and denominators. For example, 1/2 is equivalent to 2/4 because the same amount is represented in different ways.",
+          "focus": "content",
+          "node_id": null,
+          "kind": "speak",
+          "target_id": null,
+          "note": null
+        },
+        {
+          "role_id": "2",
+          "text": "To explore this, we can use fraction area models. Imagine a pizza cut in half. If you divide that half into two equal parts, you have four equal pieces in total, which can be represented as 2/4, while still consuming 1/2 of the pizza. This shows that 1/2 = 2/4!",
+          "focus": "task",
+          "node_id": null,
+          "kind": "speak",
+          "target_id": null,
+          "note": null
+        }
+      ],
+      "learner_task": "Write a brief explanation about how to find equivalent fractions using number lines and symbolic representations. Include examples you create.",
+      "success_criteria": [
+        "Clear explanations of equivalent fractions are provided.",
+        "Visuals are correctly represented using fraction areas and number lines.",
+        "Examples show understanding of the relationship between fractional parts."
+      ],
+      "family_roles": {
+        "elementary": "Help your child visualize fractions using everyday objects like pizza or candy to show how equivalent fractions work.",
+        "middle": "Encourage your child to create their own fraction models using strips or drawings to understand equivalent fractions better.",
+        "high_school": "Discuss how equivalent fractions can be applied in real-world scenarios, such as cooking or budgeting."
+      },
+      "question": null,
+      "simulation": null,
+      "sorting": null,
+      "interaction": null,
+      "visual": {
+        "reading": "Using fraction area visuals helps learners see how equal parts can represent different fractions.",
+        "elements": [
+          {
+            "id": "fractionModel1",
+            "type": "fraction_area",
+            "text": "1/2",
+            "alt": "Fraction area representing 1/2 of a whole",
+            "url": null,
+            "labels": [],
+            "values": [
+              1,
+              2
+            ],
+            "headers": [],
+            "rows": []
+          },
+          {
+            "id": "fractionModel2",
+            "type": "fraction_area",
+            "text": "2/4",
+            "alt": "Fraction area representing 2/4 of a whole",
+            "url": null,
+            "labels": [],
+            "values": [
+              2,
+              4
+            ],
+            "headers": [],
+            "rows": []
+          }
+        ]
+      },
+      "worked_example": "Consider the fractions 1/2 and 2/4. To understand why they are equivalent, visualize them using a fraction area model. If you take a rectangle divided into 2 equal parts and shade 1 part, you represent 1/2 of the whole. Now, if you take the same rectangle and divide it into 4 equal parts, and shade 2 parts, you still occupy the same space visually, confirming that 1/2 = 2/4.",
+      "source_uses": [],
+      "portfolio_title": null,
+      "materials": [],
+      "steps": []
+    },
+    {
+      "id": "5",
+      "title": "Final independent comparison",
+      "type": "pbl",
+      "content": "Final independent comparison: work on your own. Use equal-sized wholes for your representation and explain your thinking.",
+      "key_points": [],
+      "actions": [
+        {
+          "role_id": "1",
+          "text": "Read both comparisons. Work independently and record your own reasoning.",
+          "focus": "task",
+          "node_id": null,
+          "kind": "speak",
+          "target_id": null,
+          "note": null
+        }
+      ],
+      "learner_task": "Pair A: 8/9 and 10/11. Pair B: 2/3 and 8/12. Decide whether each pair represents the same amount of two equal-sized wholes. Explain each decision in your own words without help.",
+      "success_criteria": [
+        "State a decision for each pair.",
+        "Justify both decisions with a labelled representation or valid numerical reasoning."
+      ],
+      "family_roles": {
+        "elementary": "Independently draw or describe equal-length fraction strips and explain your decisions. An adult may read the directions or provide materials only.",
+        "middle": "Independently show a diagram or numerical method and explain why it supports each decision. Family help is limited to access or materials.",
+        "high_school": "Independently justify each decision and explain why your comparison method is valid. Family help is limited to access or materials."
+      },
+      "question": null,
+      "simulation": null,
+      "sorting": null,
+      "interaction": null,
+      "visual": null,
+      "worked_example": null,
+      "source_uses": [],
+      "portfolio_title": "Equivalent Fractions Comparison Document",
+      "materials": [
+        "Paper or notes app",
+        "Pencil if drawing on paper"
+      ],
+      "steps": [
+        "Read both comparisons in the task below.",
+        "Solve each separately using a representation or arithmetic.",
+        "Enter your decisions and reasoning in the response box. If you drew on paper, label and describe your drawing in words."
+      ]
+    }
+  ]
+}

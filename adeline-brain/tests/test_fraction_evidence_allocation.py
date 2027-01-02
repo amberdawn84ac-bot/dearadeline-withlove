@@ -281,7 +281,7 @@ async def test_actual_generation_invalid_reserved_input_fails_closed_without_pro
 
 
 @pytest.mark.asyncio
-async def test_actual_generation_ordinary_explanation_still_calls_mock_provider(monkeypatch):
+async def test_v6_ordinary_explanation_still_calls_mock_provider(monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock, MagicMock, patch
     from app.api import classrooms as api
@@ -293,7 +293,7 @@ async def test_actual_generation_ordinary_explanation_still_calls_mock_provider(
     }.items():
         monkeypatch.setattr(api, key, value)
     context, fixture = _case()
-    stage = _scene_context(context, "explain")
+    stage = _scene_context({**context, "visual_contract": "visual-first-v6"}, "explain")
     raw = deepcopy(fixture["sample_scenes"][0])
     raw.update(
         title="Compare equal-sized wholes",
@@ -340,6 +340,7 @@ def test_v7_primary_equivalent_fraction_explanation_cannot_plan_concept_map():
     validate_fraction_plan(Blueprint.model_validate(plan), {**context, "visual_contract": "visual-first-v6"})
     schema = authoring_contract(Blueprint, context)["$defs"]
     assert schema["ExplanationSceneBrief"]["properties"]["visual_kind"]["enum"] == ["fraction_area"]
+    assert schema["ExplanationSceneBrief"]["properties"]["type"]["enum"] == ["slide"]
     interactive = schema["ExplanationInteractiveSceneBrief"]["properties"]
     assert interactive["visual_kind"]["enum"] == ["native_activity"]
     assert interactive["mechanism"]["enum"] == ["fraction_compare"]
