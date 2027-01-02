@@ -6,6 +6,9 @@ WORKDIR /app
 COPY requirements.lock .
 RUN python -m venv /venv && /venv/bin/pip install --no-cache-dir -r requirements.lock
 COPY app/ app/
+# Owner-bounded test: disallow automatic provider validation retries, test image only.
+RUN test "$(grep -Fc 'while requests < 3:' app/api/classrooms.py)" = 1 \
+    && sed -i 's/while requests < 3:/while requests < 1:/' app/api/classrooms.py
 COPY tests/ tests/
 COPY data/ data/
 COPY prisma/ prisma/
