@@ -1,0 +1,834 @@
+{
+  "approved_revisions": 0,
+  "artifacts": {
+    "civic/community-rule-lab/independent.md": "2fd2b8fbad94b5ad34987d6278fe198e7fc7153b073d5b6a7647e549c446b298",
+    "civic/community-rule-lab/metadata.json": "d20ccf91c01269580f966445f71b0eb3f0d51b740c5acf2ef4096b0d2640d406",
+    "civic/community-rule-lab/student.md": "2266bca244b91b08b4d15556d8f511e6ee9406e32c65bbe079b9792905144202",
+    "civic/community-rule-lab/teacher-private.md": "0ab2018dae330d8323d7c7c17aa3d34b14be5d516bad04c45241a797c7a407c1",
+    "civic/community-rule-lab/visual.svg": "277c16f2476579f8ab165c3122bab5815993e57757102f07051d223556b550c9",
+    "civic/fair-sharing/independent.md": "7babbaffa28775e9b83acf901f88be3246e07036b4946ae6d7e6366698ab3cad",
+    "civic/fair-sharing/metadata.json": "45986b4bf87bc44b512557235e340725222eb5d05ebd37a86b4bddc5f2ec4cc8",
+    "civic/fair-sharing/student.md": "68923bbbabcbb85a112c976cc619cd9cdf5c15c396677082d27e8879d4745e79",
+    "civic/fair-sharing/teacher-private.md": "dac6b1c4811613b23bb8f9622e4f973fbdf565c430ab6af7b16cd7fe920ba889",
+    "civic/fair-sharing/visual.svg": "7ca1faf5f752d845b92c5c9d27d46bfc9c186313eb58514612acea9d245c66b3",
+    "civic/first-sewn-pouch/independent.md": "665a8fddfce6a87713477114d5176f16622012000e2d0f73fdef6f39f9b0b1eb",
+    "civic/first-sewn-pouch/metadata.json": "c78d93298898318e93e6457c1a4f8d1059a53d447c30d3b5d7d42d143b3dd747",
+    "civic/first-sewn-pouch/student.md": "6c8f4433e3557ea68a8364165beea31c8368fcf58a26a855e6936832e922c031",
+    "civic/first-sewn-pouch/teacher-private.md": "28c2c24a235203de0e5878d9453853a7b8b1afa68b6886755b9d6aae4ce05e1e",
+    "civic/first-sewn-pouch/visual.svg": "27cd9ba489958beb10b635682137af0e985a1b6203cc505f8ae09cbed6580f95",
+    "civic/material-detectives/independent.md": "27b109974cec8042190c9ef37639e631b4e9174c23d326c0477c4d6e83ba1aed",
+    "civic/material-detectives/metadata.json": "33671e6c546f9bd53cd2c1d5a7814d7c47512022dae1364044bd272738698319",
+    "civic/material-detectives/student.md": "639eb8add6bea56f8ddd51684594e405830a94b7dd30335ccc14d3dc4946f634",
+    "civic/material-detectives/teacher-private.md": "43e4d2cb0bb476488c7b556b2fdd4bfeea587c83b2013757814a4bca88d5e5a3",
+    "civic/material-detectives/visual.svg": "c8839a9510f624c0be0f8e533b3d095798f9902055b2c7baa77ae95524bbe7a3",
+    "civic/rules-and-unequal-outcomes/independent.md": "076549c7ab529f674d95cb585cec1591c6fb40a406181656b65d4c1f7306cc53",
+    "civic/rules-and-unequal-outcomes/metadata.json": "83ad213e14080cc59d09ed60cb2df1d2d7ea86088d7ab84ff06d12c10193f654",
+    "civic/rules-and-unequal-outcomes/student.md": "27b300074a8fed5e10fee961bb5be7fc37b07b304b8222576ef9eaeefb3f62c1",
+    "civic/rules-and-unequal-outcomes/teacher-private.md": "36244fac1f108de52aa8c46a8f72bedeba6d118448347970ff84e9ec2ff20dbf",
+    "civic/rules-and-unequal-outcomes/visual.svg": "bb415699426dd0c1ed6a905d59fbd52dca672fe3b3566f116afa2d3c34da659e",
+    "civic/town-service-trace/independent.md": "bdefa084c4076ed41032b0b9394fa9b2db347c2532c11cfc82548fd760fd2eb1",
+    "civic/town-service-trace/metadata.json": "c1b9f87cb99ed03329326cbc467d3b8d92a57c90c68a2b4bd0c1a6da86a348c6",
+    "civic/town-service-trace/student.md": "ef6195c76bac136bc976e6e76991efe3210519ae43b8d3cbe40c861572896c24",
+    "civic/town-service-trace/teacher-private.md": "117ff1eb8b8e2741c4f52da4946499b5b2d504ab90360fa10c0736005f18868b",
+    "civic/town-service-trace/visual.svg": "59d63ab620ce3d873f2b066d6d8aaa244d84b053b6196d77dab3080ae5a6b285",
+    "humanities/care-what-grows/independent.md": "8bc2a4d0a1e6cf2b2274e515883a4e3369de40544a362dd1c549c7944189378e",
+    "humanities/care-what-grows/metadata.json": "99a65d9111983c59f98b08e00890f9e0ba681eeeda2fe0f668ec6e8df1202561",
+    "humanities/care-what-grows/student.md": "5347b6462fe681766da4ea8b434d6be6c91d270ebc170856245a84778750128f",
+    "humanities/care-what-grows/teacher-private.md": "db3fbcbd6019e48d5d138c988f6a75d53ac0a6ee61790a6a3cd616d1bebdf566",
+    "humanities/care-what-grows/visual.svg": "33199ec2ad33d4b0f8afefa31d9f6885a9ad5d3b39cf85b4c92f61c965220206",
+    "humanities/make-story-turn/independent.md": "d008e87f4ed540d0b8dfc0504f1833b0d306263fc9a50c465ed0f985d9f7a4ad",
+    "humanities/make-story-turn/metadata.json": "6aac440970b9f4e1c1fb33823cb1c8f559329052850aaece99f199cdc5f654a7",
+    "humanities/make-story-turn/student.md": "52e9d2703de3834f9a7055221b97c689ca9583072d97daf248ffd53eca03695c",
+    "humanities/make-story-turn/teacher-private.md": "2d6ce1ebf5e96284bd58d86f73e4c46b955b5237fe10b8d43f22dac222c7491e",
+    "humanities/make-story-turn/visual.svg": "2347604c6ccd672e73038be72137cb723fc9bb05b6cfd11eba07bb527f784f8a",
+    "humanities/many-one-seal/independent.md": "6c29af2b72b7c550113bdab72e486eaba09f46380d314d1e7a78ce0c86985dc7",
+    "humanities/many-one-seal/metadata.json": "4fba3e8a11b853a9c1c23f9ba7f170a8dfb81c511692955f349f9051e75abcc1",
+    "humanities/many-one-seal/student.md": "4d7700d32dfc59e8cd529aa12b4e3d6a149262e55183c2fea7f2306f012c6e31",
+    "humanities/many-one-seal/teacher-private.md": "5213e68aed6ce627a9f1e1a44d9084625a5f6e44e6875db4a2143087a9e5fe1e",
+    "humanities/many-one-seal/visual.svg": "4f60b6824ca3a73af8c02aed85ff79be82946c07532cabae836b643b013abf88",
+    "humanities/story-field-map/independent.md": "2679b63996d2b29a15f3a00f19316535a5e7a2158d8c56a22f9a89a101b8679f",
+    "humanities/story-field-map/metadata.json": "f7219959c754fe4ea9d3d91390e7a6eb54216267df35530bce576465cf861ac9",
+    "humanities/story-field-map/student.md": "8776e70203eec9d2bcc92a3c6aaf8b18669773102b92c0c9faee68a6e4a5461e",
+    "humanities/story-field-map/teacher-private.md": "717d40156454f70a0f1a90edebb72d5dfabc841652c5a8b916a2255cea26706c",
+    "humanities/story-field-map/visual.svg": "15e278f548f553cc4ecd30443e36f0737e34c451f6210d188b4291d4d9855a86",
+    "humanities/two-windows-first-flight/independent.md": "4c2b86579dd6824a1880e066aaaef5d5a0b0a3b4e2bbd0d4ee3ade9f32ed95df",
+    "humanities/two-windows-first-flight/metadata.json": "9c93d6319ee41b90646a44f7a2b053a3dd9d76fcab2d72108cca785ffbaaa2ec",
+    "humanities/two-windows-first-flight/student.md": "4c9d5631ff0a9e437e39504d0a9c1d8218a8653bbff103a7365b88d33a2f1757",
+    "humanities/two-windows-first-flight/teacher-private.md": "501a19f197158bf0d971f8e5e52c39ec441963a6a5c53a0f0d82ac6316e65a56",
+    "humanities/two-windows-first-flight/visual.svg": "10e33d45229ab9a3cb0416cafa01a6010f58fe536c996b53117bd14d7f31b452",
+    "humanities/walk-in-anothers-shoes/independent.md": "1279d85e9a060bf760fb4ae4ae4f8e05c8f2d386a7133e6535b6b3ce0078bacc",
+    "humanities/walk-in-anothers-shoes/metadata.json": "3234a897e2f916f316eeacbaf23501459890f0c016ef9c9257977d514baee82c",
+    "humanities/walk-in-anothers-shoes/student.md": "70847975c6e2b25ff7193725a1e52cfef7fb6c48e9355720c10a223b866bb48c",
+    "humanities/walk-in-anothers-shoes/teacher-private.md": "a1ee5cf8450203ca2d58ad350a5ac72d285ccd3c94e9bd92457b46c8ac655e0d",
+    "humanities/walk-in-anothers-shoes/visual.svg": "c9998d41ab166041d47b27cf4451c924a4bb28acf1e9d8af050fbdf42e0edf7b",
+    "math/decimal-workbench/independent.md": "1ac560726457c078c1d2a41ccbe4a8fc7cd9de57fcb7b330d8500e7adffb6056",
+    "math/decimal-workbench/metadata.json": "f1606881fc7bba9a5787a3f3dff99c402e6a6eba044f80d3b89197b0b14d3da9",
+    "math/decimal-workbench/student.md": "501216f7af79f376aff1c574a4b58ffe093f7d1e45676f914dea74a3e5b77aec",
+    "math/decimal-workbench/teacher-private.md": "ea680bae8eb0c840909a984bcbd059892397eaeff9ab4e175e068da67e257b9b",
+    "math/decimal-workbench/visual.svg": "e86627a626a4be84e46c1aa1f52e0ab3f54cb3639ab14b93cfcdc8b8fed6f12b",
+    "math/fraction-trail/independent.md": "22500098fb7ae42a627a142249d92dd9b94d427f490d1d158aaa7043c81579a5",
+    "math/fraction-trail/metadata.json": "a33f51aa5b40e6b1cd65bc74b9227c7441bb325275d788709a86ebff66641cc3",
+    "math/fraction-trail/student.md": "9ad32610be3f0c7a089fecaeef7f0bfe73cae609fc23b38ee638aded8cbadf47",
+    "math/fraction-trail/teacher-private.md": "e5467bbac02ccdf7c4fb6388cffc148a4cccf1f8e5deec6925b15dd86ef842a5",
+    "math/fraction-trail/visual.svg": "dcaf8f0527f124a112ef4d90a6e57bd3ed810842bb5873d80df53c99723da22e",
+    "math/joining-shares/independent.md": "fe3863a507ef79ef2e0e7af84ee7cbaf280cf00f5362065f27bd0d34555c4958",
+    "math/joining-shares/metadata.json": "e6ce30eb4fba279791c67a028645de31f0aad490ff618d0fb4893353d1d2da10",
+    "math/joining-shares/student.md": "eea260c4217c15412381afd5e9db0af80bca770c889e67bdf77311c27628beba",
+    "math/joining-shares/teacher-private.md": "a5ad78821edcce3f5d3d0e91355a8b64939accfca80d7fc5e874b4adf98bb7d2",
+    "math/joining-shares/visual.svg": "bbf0f23420363ad69d3a65ab7e46de2e9f95fd014ade0e8c9b6eb0e497d702b3",
+    "math/mapping-the-machine/independent.md": "3e70364dde4c1be91a5bb84ebfe193d5866106de69d67f8a207f33110ca9646c",
+    "math/mapping-the-machine/metadata.json": "515a90463ecf93368e40bb22233501b765e7ac8a0080f36969d5ae5f9420fbc5",
+    "math/mapping-the-machine/student.md": "0051d4c707a2f245df69feb70a0bab9b498a6ff53c31d636c1ad4ab563b9cb2c",
+    "math/mapping-the-machine/teacher-private.md": "6a74012715f67ecc69dc3c6aa140ba39c090c2fb06065760a803fb6a9fec2590",
+    "math/mapping-the-machine/visual.svg": "1a8f8b0baa99f24a6c4f351b212175e8932f491f5dd975f67d1f2fea00540622",
+    "math/measuring-with-decimals/independent.md": "f5a8d0d0a2b5051632b716562707ebee864029091af064f225d61b7437a2ab6c",
+    "math/measuring-with-decimals/metadata.json": "299d07d97ac0da6287dca86e0dd842218063b214e869b2394880253b46cb0ba5",
+    "math/measuring-with-decimals/student.md": "6981177f5e726620f7378c1e916f2c594b971d232af3ab0acfb1f02c82ff8232",
+    "math/measuring-with-decimals/teacher-private.md": "69faf5cbb13e57e1abd4c082a373a42e6c4dfd9782dc6423d5f67918690aca48",
+    "math/measuring-with-decimals/visual.svg": "98cccf2516b02bdc9de2624ac9136b7137db123ddb87445a51453e4f14e91a10",
+    "math/rate-and-start/independent-graph.svg": "842572cbb1164fed301f5131bf5afda4b8d7efc0137be5400ad68a3eb4e93be3",
+    "math/rate-and-start/independent.md": "b6d08ca5c63853df095518c089b234d56bf5b31683122aef81bec8330d8406b6",
+    "math/rate-and-start/metadata.json": "4ffae6c60c45021fd68af0d1a9b8ff53a04098917fecb678523fb0b072a8932a",
+    "math/rate-and-start/student.md": "5a367bc7bf2ff93f8aad95310b298f2142896c6ae2de85450289027ab1110938",
+    "math/rate-and-start/teacher-private.md": "74949716e11fb7abf836a267fcc27cdff2ad2ceaf75ceafcb1963d13ba545985",
+    "math/rate-and-start/visual.svg": "0a2b1d302988097a834778840779ef454d26e9e68f4610b442b8fc94b86fcff2",
+    "science/finding-help/independent.md": "5354b96dfd1c8b00edb003c4db551fe4cc0c993deecad2aefffbd8335d15c300",
+    "science/finding-help/metadata.json": "591f7c295570eacf8d9faf0d5562fcc652d4801630416dd793680713843db504",
+    "science/finding-help/student.md": "60b4a087388d75d030c2ff3c4e96ef2006c0e0767f63b399b7d9adf07fd3adff",
+    "science/finding-help/teacher-private.md": "cc7aba6928541945e92d01c6a8f9de19d1b28221cc48a0711bc26fd3478afac3",
+    "science/finding-help/visual.svg": "a5133ae7b6b25545eabfa5277588f7f90ec1370da9b1dbf950c2aafccf1211f3",
+    "science/kind-boundaries/independent.md": "3add804a9062bbae68274489e5ecba26d7c20c0e0ec9913b6ddfba1d426deda9",
+    "science/kind-boundaries/metadata.json": "7a7580a261775209e97e2d0f1a97b68a4efe3824b98af6016c90012b675c01ad",
+    "science/kind-boundaries/student.md": "b2f2f7e9e208c96e6387db710be6ceff378491d8283f5e25f28adc45adbfb4d2",
+    "science/kind-boundaries/teacher-private.md": "7fc604e108227730e642aa5ad338fd4654ade714893bf774cacd638c6c9a75b1",
+    "science/kind-boundaries/visual.svg": "d6b20d435413cfc6afbbd3d3013f2dc0c8f7346ed13302a42c59ff66fe5de993",
+    "science/moon-journal/independent.md": "160467a744254f39cda23011644340966fff39f73e17a752c1b6c1fc0c820ba2",
+    "science/moon-journal/metadata.json": "3132901355dd70a2dc2d51d0917073833ce5bf91c27bfa312552dd8878051c9d",
+    "science/moon-journal/student.md": "7f9993695a520c502b4665c9fe3820a8b10e214c12793a91f549b0b05857a96d",
+    "science/moon-journal/teacher-private.md": "4e128e30565a17b935b2a2967ca4b92de0b0fff47679c69d790f6e961485e783",
+    "science/moon-journal/visual.svg": "6b9b1527c6987e7f4c0afa2ad2448e4a3922827a92fcb4e36cc5abc5d205275f",
+    "science/paper-resource-ledger/independent.md": "a02e044a0d9788d462fa0046f8de96df000a54902743cac6272a0767fc8cc08d",
+    "science/paper-resource-ledger/metadata.json": "675e2a9efa09df057a060ae3a10112bd61992a97b59b62c5552fca521bcf6501",
+    "science/paper-resource-ledger/student.md": "bc6318344aed16b8751b8d3a27acf7b9bc3e5bf10931c56aaf41ad57346325d9",
+    "science/paper-resource-ledger/teacher-private.md": "05e1e4bb5bb9d7d7e4abf459def6e0acad08cf4226e016d0f08e3804bc8a5f0e",
+    "science/paper-resource-ledger/visual.svg": "76cfabc9eaba0ee07875e46b2e152b1e5b7de2c87fd8c7b53809967bdc4426ff",
+    "science/thermal-shield/independent.md": "f22dc7b0de3608733190965fae4479cb1885b583fd5aef8b8d605fd1382d1be1",
+    "science/thermal-shield/metadata.json": "e74fc5cc656432446436740c6005ccbcc262efa523711b233f2172f2c8a09287",
+    "science/thermal-shield/student.md": "282e5c45ff5c52d1dedfaded8082bd165d26c894ea1b915e21db239b62347cbd",
+    "science/thermal-shield/teacher-private.md": "0325df066bbba94c61ca8a02afe16b720ecbd74b7c28982cee122052e88df30f",
+    "science/thermal-shield/visual.svg": "774002fff8f73046a3c327ed0de15d8f096b2553ddae375c3822204b5b51a701",
+    "science/waves-and-materials/independent.md": "2e313453dc6ca4289f6f347ea6d7f4bc939c80685941155fdf2809d9b41c2837",
+    "science/waves-and-materials/metadata.json": "98e83fbab2f827ad197a0f792351a19440d7cb71dff0e639de21d3d7abf478e9",
+    "science/waves-and-materials/student.md": "6bddb07feff63c2c45c5b9f33f8335c2ce597cbf0182dedcf9eb3e6728fab64e",
+    "science/waves-and-materials/teacher-private.md": "65ad67e29eb7c5f22bf25e5de552ce7b0db78911da059da72a0b56cb12d5ff36",
+    "science/waves-and-materials/visual.svg": "c3c0b01f92d1af2da5df196e6292c0eaec1a2226d9af63bf897d7018bceed4e5"
+  },
+  "baseline_assignable_unique_count": 2712,
+  "counts_by_track": {
+    "APPLIED_MATHEMATICS": {
+      "baseline_assignable_ids": 511,
+      "new_distinct_targets": 16,
+      "new_draft_packages": 6,
+      "not_targeted_by_this_batch": 495
+    },
+    "CREATION_SCIENCE": {
+      "baseline_assignable_ids": 211,
+      "new_distinct_targets": 2,
+      "new_draft_packages": 2,
+      "not_targeted_by_this_batch": 209
+    },
+    "CREATIVE_ECONOMY": {
+      "baseline_assignable_ids": 163,
+      "new_distinct_targets": 2,
+      "new_draft_packages": 2,
+      "not_targeted_by_this_batch": 161
+    },
+    "DISCIPLESHIP": {
+      "baseline_assignable_ids": 74,
+      "new_distinct_targets": 2,
+      "new_draft_packages": 2,
+      "not_targeted_by_this_batch": 72
+    },
+    "ENGLISH_LITERATURE": {
+      "baseline_assignable_ids": 807,
+      "new_distinct_targets": 2,
+      "new_draft_packages": 2,
+      "not_targeted_by_this_batch": 805
+    },
+    "GOVERNMENT_ECONOMICS": {
+      "baseline_assignable_ids": 184,
+      "new_distinct_targets": 3,
+      "new_draft_packages": 2,
+      "not_targeted_by_this_batch": 181
+    },
+    "HEALTH_NATUROPATHY": {
+      "baseline_assignable_ids": 178,
+      "new_distinct_targets": 4,
+      "new_draft_packages": 2,
+      "not_targeted_by_this_batch": 174
+    },
+    "HOMESTEADING": {
+      "baseline_assignable_ids": 50,
+      "new_distinct_targets": 2,
+      "new_draft_packages": 2,
+      "not_targeted_by_this_batch": 48
+    },
+    "JUSTICE_CHANGEMAKING": {
+      "baseline_assignable_ids": 45,
+      "new_distinct_targets": 2,
+      "new_draft_packages": 2,
+      "not_targeted_by_this_batch": 43
+    },
+    "TRUTH_HISTORY": {
+      "baseline_assignable_ids": 489,
+      "new_distinct_targets": 2,
+      "new_draft_packages": 2,
+      "not_targeted_by_this_batch": 487
+    }
+  },
+  "draft_target_unique_count": 37,
+  "editorial_status_by_group": {
+    "civic": "six revised packages independently editorial pass within declared scope; human/runtime HOLD",
+    "humanities": "six content editorial pass; richer visual design required, human/runtime HOLD",
+    "math": "six content reviewed, corrections applied; final exact revision recheck and runtime HOLD",
+    "science": "six authored repairs after independent review; exact revised rereview pending, human/runtime HOLD"
+  },
+  "four_session_count_declared": 96,
+  "limitations": [
+    "Static package and source-ID checks only; source URLs require independent factual review, scope is author-declared, exact visual/print/accessibility and runtime tests remain.",
+    "Excludes historical pilots from draft counts; candidate new standards frameworks need separate semantic mapping. New draft target is not completed coverage, learner mastery or credit.",
+    "No package is authorized for import, serving, or publishing."
+  ],
+  "owner_review_archive_sha256": "e4035a5fae4503cd95de21532ef8abe824485479c6260f78b6af9dd6688a09e8",
+  "owner_review_html_sha256": "3ec17ffbf5c158cb287c31f95ab24cdbf288c399337942b4fce48730a004b7f5",
+  "owner_review_storage": "Private owner delivery; actual lesson files, assessments, teacher keys and review findings are not placed in this public repository.",
+  "package_count": 24,
+  "packages": [
+    {
+      "file_hashes": {
+        "independent.md": "2fd2b8fbad94b5ad34987d6278fe198e7fc7153b073d5b6a7647e549c446b298",
+        "metadata.json": "d20ccf91c01269580f966445f71b0eb3f0d51b740c5acf2ef4096b0d2640d406",
+        "student.md": "2266bca244b91b08b4d15556d8f511e6ee9406e32c65bbe079b9792905144202",
+        "teacher-private.md": "0ab2018dae330d8323d7c7c17aa3d34b14be5d516bad04c45241a797c7a407c1",
+        "visual.svg": "277c16f2476579f8ab165c3122bab5815993e57757102f07051d223556b550c9"
+      },
+      "path": "civic/community-rule-lab",
+      "release_status": "HOLD",
+      "scope": {
+        "SOCIAL_G1_1.C.1.4": {
+          "coverage": "full",
+          "remaining": "Exact 2026 OAS objective confirmed, with individual actual community example now required; independent review of amended task and learner evidence remain."
+        },
+        "ge-001": {
+          "coverage": "full",
+          "remaining": "Further independent examples and human review before mastery."
+        }
+      },
+      "standard_ids": [
+        "ge-001",
+        "SOCIAL_G1_1.C.1.4"
+      ],
+      "svg_elements": 42,
+      "title": "Why do we make rules?",
+      "track": "GOVERNMENT_ECONOMICS"
+    },
+    {
+      "file_hashes": {
+        "independent.md": "7babbaffa28775e9b83acf901f88be3246e07036b4946ae6d7e6366698ab3cad",
+        "metadata.json": "45986b4bf87bc44b512557235e340725222eb5d05ebd37a86b4bddc5f2ec4cc8",
+        "student.md": "68923bbbabcbb85a112c976cc619cd9cdf5c15c396677082d27e8879d4745e79",
+        "teacher-private.md": "dac6b1c4811613b23bb8f9622e4f973fbdf565c430ab6af7b16cd7fe920ba889",
+        "visual.svg": "7ca1faf5f752d845b92c5c9d27d46bfc9c186313eb58514612acea9d245c66b3"
+      },
+      "path": "civic/fair-sharing",
+      "release_status": "HOLD",
+      "scope": {
+        "jc-001": {
+          "coverage": "full",
+          "remaining": "Independent later transfer and reviewer sign-off; other justice topics not claimed."
+        }
+      },
+      "standard_ids": [
+        "jc-001"
+      ],
+      "svg_elements": 36,
+      "title": "Fair does not always mean identical",
+      "track": "JUSTICE_CHANGEMAKING"
+    },
+    {
+      "file_hashes": {
+        "independent.md": "665a8fddfce6a87713477114d5176f16622012000e2d0f73fdef6f39f9b0b1eb",
+        "metadata.json": "c78d93298898318e93e6457c1a4f8d1059a53d447c30d3b5d7d42d143b3dd747",
+        "student.md": "6c8f4433e3557ea68a8364165beea31c8368fcf58a26a855e6936832e922c031",
+        "teacher-private.md": "28c2c24a235203de0e5878d9453853a7b8b1afa68b6886755b9d6aae4ce05e1e",
+        "visual.svg": "27cd9ba489958beb10b635682137af0e985a1b6203cc505f8ae09cbed6580f95"
+      },
+      "path": "civic/first-sewn-pouch",
+      "release_status": "HOLD",
+      "scope": {
+        "ce-002": {
+          "coverage": "partial",
+          "remaining": "Foundational safe measurement and sewing of prepared fabric, with learner-observed finished artifact; supervised sharp hand-tool proficiency and independent transfer on an additional simple project remain."
+        }
+      },
+      "standard_ids": [
+        "ce-002"
+      ],
+      "svg_elements": 56,
+      "title": "A useful seam: first pouch",
+      "track": "CREATIVE_ECONOMY"
+    },
+    {
+      "file_hashes": {
+        "independent.md": "27b109974cec8042190c9ef37639e631b4e9174c23d326c0477c4d6e83ba1aed",
+        "metadata.json": "33671e6c546f9bd53cd2c1d5a7814d7c47512022dae1364044bd272738698319",
+        "student.md": "639eb8add6bea56f8ddd51684594e405830a94b7dd30335ccc14d3dc4946f634",
+        "teacher-private.md": "43e4d2cb0bb476488c7b556b2fdd4bfeea587c83b2013757814a4bca88d5e5a3",
+        "visual.svg": "c8839a9510f624c0be0f8e533b3d095798f9902055b2c7baa77ae95524bbe7a3"
+      },
+      "path": "civic/material-detectives",
+      "release_status": "HOLD",
+      "scope": {
+        "ce-001": {
+          "coverage": "full",
+          "remaining": "Actual physical artefact and later transfer must be reviewed; saleability is potential, not proven market demand."
+        }
+      },
+      "standard_ids": [
+        "ce-001"
+      ],
+      "svg_elements": 31,
+      "title": "Find the right material",
+      "track": "CREATIVE_ECONOMY"
+    },
+    {
+      "file_hashes": {
+        "independent.md": "076549c7ab529f674d95cb585cec1591c6fb40a406181656b65d4c1f7306cc53",
+        "metadata.json": "83ad213e14080cc59d09ed60cb2df1d2d7ea86088d7ab84ff06d12c10193f654",
+        "student.md": "27b300074a8fed5e10fee961bb5be7fc37b07b304b8222576ef9eaeefb3f62c1",
+        "teacher-private.md": "36244fac1f108de52aa8c46a8f72bedeba6d118448347970ff84e9ec2ff20dbf",
+        "visual.svg": "bb415699426dd0c1ed6a905d59fbd52dca672fe3b3566f116afa2d3c34da659e"
+      },
+      "path": "civic/rules-and-unequal-outcomes",
+      "release_status": "HOLD",
+      "scope": {
+        "jc-004": {
+          "coverage": "full",
+          "remaining": "Needs independent later transfer and broader historical examples before general mastery; no mastery of local jc-005 or any official standard claimed."
+        }
+      },
+      "standard_ids": [
+        "jc-004"
+      ],
+      "svg_elements": 42,
+      "title": "When a rule changes access",
+      "track": "JUSTICE_CHANGEMAKING"
+    },
+    {
+      "file_hashes": {
+        "independent.md": "bdefa084c4076ed41032b0b9394fa9b2db347c2532c11cfc82548fd760fd2eb1",
+        "metadata.json": "c1b9f87cb99ed03329326cbc467d3b8d92a57c90c68a2b4bd0c1a6da86a348c6",
+        "student.md": "ef6195c76bac136bc976e6e76991efe3210519ae43b8d3cbe40c861572896c24",
+        "teacher-private.md": "117ff1eb8b8e2741c4f52da4946499b5b2d504ab90360fa10c0736005f18868b",
+        "visual.svg": "59d63ab620ce3d873f2b066d6d8aaa244d84b053b6196d77dab3080ae5a6b285"
+      },
+      "path": "civic/town-service-trace",
+      "release_status": "HOLD",
+      "scope": {
+        "ge-002": {
+          "coverage": "full",
+          "remaining": "Compare with own town\u2019s actual charter and independent later demonstration; local structures differ."
+        }
+      },
+      "standard_ids": [
+        "ge-002"
+      ],
+      "svg_elements": 31,
+      "title": "Follow a town decision",
+      "track": "GOVERNMENT_ECONOMICS"
+    },
+    {
+      "file_hashes": {
+        "independent.md": "8bc2a4d0a1e6cf2b2274e515883a4e3369de40544a362dd1c549c7944189378e",
+        "metadata.json": "99a65d9111983c59f98b08e00890f9e0ba681eeeda2fe0f668ec6e8df1202561",
+        "student.md": "5347b6462fe681766da4ea8b434d6be6c91d270ebc170856245a84778750128f",
+        "teacher-private.md": "db3fbcbd6019e48d5d138c988f6a75d53ac0a6ee61790a6a3cd616d1bebdf566",
+        "visual.svg": "33199ec2ad33d4b0f8afefa31d9f6885a9ad5d3b39cf85b4c92f61c965220206"
+      },
+      "path": "humanities/care-what-grows",
+      "release_status": "HOLD",
+      "scope": {
+        "BIBLIC_G2_D.2.1": {
+          "coverage": "full",
+          "detail": "Understand Genesis 2:15 as biblical basis for stewardship and individually demonstrate care for plants, animals and environment.",
+          "remaining": "No unaddressed clause within this candidate; mastery and independent review pending."
+        }
+      },
+      "standard_ids": [
+        "BIBLIC_G2_D.2.1"
+      ],
+      "svg_elements": 37,
+      "title": "Care for what grows",
+      "track": "DISCIPLESHIP"
+    },
+    {
+      "file_hashes": {
+        "independent.md": "d008e87f4ed540d0b8dfc0504f1833b0d306263fc9a50c465ed0f985d9f7a4ad",
+        "metadata.json": "6aac440970b9f4e1c1fb33823cb1c8f559329052850aaece99f199cdc5f654a7",
+        "student.md": "52e9d2703de3834f9a7055221b97c689ca9583072d97daf248ffd53eca03695c",
+        "teacher-private.md": "2d6ce1ebf5e96284bd58d86f73e4c46b955b5237fe10b8d43f22dac222c7491e",
+        "visual.svg": "2347604c6ccd672e73038be72137cb723fc9bb05b6cfd11eba07bb527f784f8a"
+      },
+      "path": "humanities/make-story-turn",
+      "release_status": "HOLD",
+      "scope": {
+        "ENGLIS_G4_4.3.W.1": {
+          "coverage": "full",
+          "detail": "Compose real/imagined narrative with climax, resolution, developed characters overcoming conflict using dialogue, consistent POV, chronological sequence, sentence variety, sensory detail/vivid language and modeled mentor technique.",
+          "remaining": "No unaddressed clause within this candidate; mastery and independent review pending."
+        }
+      },
+      "standard_ids": [
+        "ENGLIS_G4_4.3.W.1"
+      ],
+      "svg_elements": 37,
+      "title": "Make your story turn",
+      "track": "ENGLISH_LITERATURE"
+    },
+    {
+      "file_hashes": {
+        "independent.md": "6c29af2b72b7c550113bdab72e486eaba09f46380d314d1e7a78ce0c86985dc7",
+        "metadata.json": "4fba3e8a11b853a9c1c23f9ba7f170a8dfb81c511692955f349f9051e75abcc1",
+        "student.md": "4d7700d32dfc59e8cd529aa12b4e3d6a149262e55183c2fea7f2306f012c6e31",
+        "teacher-private.md": "5213e68aed6ce627a9f1e1a44d9084625a5f6e44e6875db4a2143087a9e5fe1e",
+        "visual.svg": "4f60b6824ca3a73af8c02aed85ff79be82946c07532cabae836b643b013abf88"
+      },
+      "path": "humanities/many-one-seal",
+      "release_status": "HOLD",
+      "scope": {
+        "SOCIAL_G2_2.C.1.10": {
+          "coverage": "full",
+          "detail": "Locate the phrase on the Great Seal and examine its meaning, historical application and limits.",
+          "remaining": "No unaddressed clause within this candidate; mastery and independent review pending."
+        }
+      },
+      "standard_ids": [
+        "SOCIAL_G2_2.C.1.10"
+      ],
+      "svg_elements": 42,
+      "title": "Many voices, one seal",
+      "track": "TRUTH_HISTORY"
+    },
+    {
+      "file_hashes": {
+        "independent.md": "2679b63996d2b29a15f3a00f19316535a5e7a2158d8c56a22f9a89a101b8679f",
+        "metadata.json": "f7219959c754fe4ea9d3d91390e7a6eb54216267df35530bce576465cf861ac9",
+        "student.md": "8776e70203eec9d2bcc92a3c6aaf8b18669773102b92c0c9faee68a6e4a5461e",
+        "teacher-private.md": "717d40156454f70a0f1a90edebb72d5dfabc841652c5a8b916a2255cea26706c",
+        "visual.svg": "15e278f548f553cc4ecd30443e36f0737e34c451f6210d188b4291d4d9855a86"
+      },
+      "path": "humanities/story-field-map",
+      "release_status": "HOLD",
+      "scope": {
+        "ENGLIS_G3_3.3.R.3": {
+          "coverage": "full",
+          "detail": "Find setting, plot, characters, characterization with evidence in a new literary text.",
+          "remaining": "No unaddressed clause within this candidate; mastery and independent review pending."
+        }
+      },
+      "standard_ids": [
+        "ENGLIS_G3_3.3.R.3"
+      ],
+      "svg_elements": 41,
+      "title": "Map a living story",
+      "track": "ENGLISH_LITERATURE"
+    },
+    {
+      "file_hashes": {
+        "independent.md": "4c2b86579dd6824a1880e066aaaef5d5a0b0a3b4e2bbd0d4ee3ade9f32ed95df",
+        "metadata.json": "9c93d6319ee41b90646a44f7a2b053a3dd9d76fcab2d72108cca785ffbaaa2ec",
+        "student.md": "4c9d5631ff0a9e437e39504d0a9c1d8218a8653bbff103a7365b88d33a2f1757",
+        "teacher-private.md": "501a19f197158bf0d971f8e5e52c39ec441963a6a5c53a0f0d82ac6316e65a56",
+        "visual.svg": "10e33d45229ab9a3cb0416cafa01a6010f58fe536c996b53117bd14d7f31b452"
+      },
+      "path": "humanities/two-windows-first-flight",
+      "release_status": "HOLD",
+      "scope": {
+        "SOCIAL_G2_2.C.2.2": {
+          "coverage": "full",
+          "detail": "Distinguish primary/secondary sources; explain the distinct benefits and why both help interpret an event.",
+          "remaining": "No unaddressed clause within this candidate; mastery and independent review pending."
+        }
+      },
+      "standard_ids": [
+        "SOCIAL_G2_2.C.2.2"
+      ],
+      "svg_elements": 40,
+      "title": "Two windows into first flight",
+      "track": "TRUTH_HISTORY"
+    },
+    {
+      "file_hashes": {
+        "independent.md": "1279d85e9a060bf760fb4ae4ae4f8e05c8f2d386a7133e6535b6b3ce0078bacc",
+        "metadata.json": "3234a897e2f916f316eeacbaf23501459890f0c016ef9c9257977d514baee82c",
+        "student.md": "70847975c6e2b25ff7193725a1e52cfef7fb6c48e9355720c10a223b866bb48c",
+        "teacher-private.md": "a1ee5cf8450203ca2d58ad350a5ac72d285ccd3c94e9bd92457b46c8ac655e0d",
+        "visual.svg": "c9998d41ab166041d47b27cf4451c924a4bb28acf1e9d8af050fbdf42e0edf7b"
+      },
+      "path": "humanities/walk-in-anothers-shoes",
+      "release_status": "HOLD",
+      "scope": {
+        "BIBLIC_G1_D.1.2": {
+          "coverage": "full",
+          "detail": "Apply Matthew 7:12 to actual home, school/learning and community settings, with observed respectful safe action.",
+          "remaining": "No unaddressed clause within this candidate; mastery and independent review pending."
+        }
+      },
+      "standard_ids": [
+        "BIBLIC_G1_D.1.2"
+      ],
+      "svg_elements": 38,
+      "title": "Walk in another\u2019s shoes",
+      "track": "DISCIPLESHIP"
+    },
+    {
+      "file_hashes": {
+        "independent.md": "1ac560726457c078c1d2a41ccbe4a8fc7cd9de57fcb7b330d8500e7adffb6056",
+        "metadata.json": "f1606881fc7bba9a5787a3f3dff99c402e6a6eba044f80d3b89197b0b14d3da9",
+        "student.md": "501216f7af79f376aff1c574a4b58ffe093f7d1e45676f914dea74a3e5b77aec",
+        "teacher-private.md": "ea680bae8eb0c840909a984bcbd059892397eaeff9ab4e175e068da67e257b9b",
+        "visual.svg": "e86627a626a4be84e46c1aa1f52e0ab3f54cb3639ab14b93cfcdc8b8fed6f12b"
+      },
+      "path": "math/decimal-workbench",
+      "release_status": "HOLD",
+      "scope": {
+        "MATHEM_G4_4.N.3.6": {
+          "coverage": "full",
+          "remaining": "Independent full review, runtime QA and individual learner evidence; no mastery or coverage certified."
+        },
+        "MATHEM_G4_4.N.3.7": {
+          "coverage": "full",
+          "remaining": "Independent full review, runtime QA and individual learner evidence; no mastery or coverage certified."
+        }
+      },
+      "standard_ids": [
+        "MATHEM_G4_4.N.3.6",
+        "MATHEM_G4_4.N.3.7"
+      ],
+      "svg_elements": 118,
+      "title": "A meter of tiny shares",
+      "track": "APPLIED_MATHEMATICS"
+    },
+    {
+      "file_hashes": {
+        "independent.md": "22500098fb7ae42a627a142249d92dd9b94d427f490d1d158aaa7043c81579a5",
+        "metadata.json": "a33f51aa5b40e6b1cd65bc74b9227c7441bb325275d788709a86ebff66641cc3",
+        "student.md": "9ad32610be3f0c7a089fecaeef7f0bfe73cae609fc23b38ee638aded8cbadf47",
+        "teacher-private.md": "e5467bbac02ccdf7c4fb6388cffc148a4cccf1f8e5deec6925b15dd86ef842a5",
+        "visual.svg": "dcaf8f0527f124a112ef4d90a6e57bd3ed810842bb5873d80df53c99723da22e"
+      },
+      "path": "math/fraction-trail",
+      "release_status": "HOLD",
+      "scope": {
+        "MATHEM_G4_4.N.3.2": {
+          "coverage": "full",
+          "remaining": "Independent full review, runtime QA and individual learner evidence; no mastery or coverage certified."
+        },
+        "MATHEM_G4_4.N.3.3": {
+          "coverage": "full",
+          "remaining": "Independent full review, runtime QA and individual learner evidence; no mastery or coverage certified."
+        }
+      },
+      "standard_ids": [
+        "MATHEM_G4_4.N.3.2",
+        "MATHEM_G4_4.N.3.3"
+      ],
+      "svg_elements": 65,
+      "title": "A trail of equal distances",
+      "track": "APPLIED_MATHEMATICS"
+    },
+    {
+      "file_hashes": {
+        "independent.md": "fe3863a507ef79ef2e0e7af84ee7cbaf280cf00f5362065f27bd0d34555c4958",
+        "metadata.json": "e6ce30eb4fba279791c67a028645de31f0aad490ff618d0fb4893353d1d2da10",
+        "student.md": "eea260c4217c15412381afd5e9db0af80bca770c889e67bdf77311c27628beba",
+        "teacher-private.md": "a5ad78821edcce3f5d3d0e91355a8b64939accfca80d7fc5e874b4adf98bb7d2",
+        "visual.svg": "bbf0f23420363ad69d3a65ab7e46de2e9f95fd014ade0e8c9b6eb0e497d702b3"
+      },
+      "path": "math/joining-shares",
+      "release_status": "HOLD",
+      "scope": {
+        "MATHEM_G4_4.N.3.4": {
+          "coverage": "full",
+          "remaining": "Independent full review, runtime QA and individual learner evidence; no mastery or coverage certified."
+        },
+        "MATHEM_G4_4.N.3.5": {
+          "coverage": "full",
+          "remaining": "Independent full review, runtime QA and individual learner evidence; no mastery or coverage certified."
+        }
+      },
+      "standard_ids": [
+        "MATHEM_G4_4.N.3.4",
+        "MATHEM_G4_4.N.3.5"
+      ],
+      "svg_elements": 33,
+      "title": "The quilt that grew by another piece",
+      "track": "APPLIED_MATHEMATICS"
+    },
+    {
+      "file_hashes": {
+        "independent.md": "3e70364dde4c1be91a5bb84ebfe193d5866106de69d67f8a207f33110ca9646c",
+        "metadata.json": "515a90463ecf93368e40bb22233501b765e7ac8a0080f36969d5ae5f9420fbc5",
+        "student.md": "0051d4c707a2f245df69feb70a0bab9b498a6ff53c31d636c1ad4ab563b9cb2c",
+        "teacher-private.md": "6a74012715f67ecc69dc3c6aa140ba39c090c2fb06065760a803fb6a9fec2590",
+        "visual.svg": "1a8f8b0baa99f24a6c4f351b212175e8932f491f5dd975f67d1f2fea00540622"
+      },
+      "path": "math/mapping-the-machine",
+      "release_status": "HOLD",
+      "scope": {
+        "MATHEM_G7_PA.A.1.1": {
+          "coverage": "full",
+          "remaining": "Independent review, accessibility and runtime acceptance, delayed learner transfer evidence; no mastery certified."
+        },
+        "MATHEM_G7_PA.A.1.2": {
+          "coverage": "full",
+          "remaining": "Independent review, accessibility and runtime acceptance, delayed learner transfer evidence; no mastery certified."
+        },
+        "MATHEM_G7_PA.A.1.3": {
+          "coverage": "full",
+          "remaining": "Independent review, accessibility and runtime acceptance, delayed learner transfer evidence; no mastery certified."
+        }
+      },
+      "standard_ids": [
+        "MATHEM_G7_PA.A.1.1",
+        "MATHEM_G7_PA.A.1.2",
+        "MATHEM_G7_PA.A.1.3"
+      ],
+      "svg_elements": 79,
+      "title": "What determines what?",
+      "track": "APPLIED_MATHEMATICS"
+    },
+    {
+      "file_hashes": {
+        "independent.md": "f5a8d0d0a2b5051632b716562707ebee864029091af064f225d61b7437a2ab6c",
+        "metadata.json": "299d07d97ac0da6287dca86e0dd842218063b214e869b2394880253b46cb0ba5",
+        "student.md": "6981177f5e726620f7378c1e916f2c594b971d232af3ab0acfb1f02c82ff8232",
+        "teacher-private.md": "69faf5cbb13e57e1abd4c082a373a42e6c4dfd9782dc6423d5f67918690aca48",
+        "visual.svg": "98cccf2516b02bdc9de2624ac9136b7137db123ddb87445a51453e4f14e91a10"
+      },
+      "path": "math/measuring-with-decimals",
+      "release_status": "HOLD",
+      "scope": {
+        "MATHEM_G4_4.N.3.8": {
+          "coverage": "full",
+          "remaining": "Independent full review, runtime QA and individual learner evidence; no mastery or coverage certified."
+        },
+        "MATHEM_G4_4.N.3.9": {
+          "coverage": "full",
+          "remaining": "Independent full review, runtime QA and individual learner evidence; no mastery or coverage certified."
+        }
+      },
+      "standard_ids": [
+        "MATHEM_G4_4.N.3.8",
+        "MATHEM_G4_4.N.3.9"
+      ],
+      "svg_elements": 228,
+      "title": "Which plank reaches farther?",
+      "track": "APPLIED_MATHEMATICS"
+    },
+    {
+      "file_hashes": {
+        "independent.md": "b6d08ca5c63853df095518c089b234d56bf5b31683122aef81bec8330d8406b6",
+        "metadata.json": "4ffae6c60c45021fd68af0d1a9b8ff53a04098917fecb678523fb0b072a8932a",
+        "student.md": "5a367bc7bf2ff93f8aad95310b298f2142896c6ae2de85450289027ab1110938",
+        "teacher-private.md": "74949716e11fb7abf836a267fcc27cdff2ad2ceaf75ceafcb1963d13ba545985",
+        "visual.svg": "0a2b1d302988097a834778840779ef454d26e9e68f4610b442b8fc94b86fcff2"
+      },
+      "path": "math/rate-and-start",
+      "release_status": "HOLD",
+      "scope": {
+        "MATHEM_G7_PA.A.2.1": {
+          "coverage": "full",
+          "remaining": "Independent review, accessibility and runtime acceptance, delayed learner transfer evidence; no mastery certified."
+        },
+        "MATHEM_G7_PA.A.2.2": {
+          "coverage": "full",
+          "remaining": "Independent review, accessibility and runtime acceptance, delayed learner transfer evidence; no mastery certified."
+        },
+        "MATHEM_G7_PA.A.2.3": {
+          "coverage": "full",
+          "remaining": "Independent review, accessibility and runtime acceptance, delayed learner transfer evidence; no mastery certified."
+        },
+        "MATHEM_G7_PA.A.2.4": {
+          "coverage": "full",
+          "remaining": "Independent review, accessibility and runtime acceptance, delayed learner transfer evidence; no mastery certified."
+        },
+        "MATHEM_G7_PA.A.2.5": {
+          "coverage": "full",
+          "remaining": "Independent review, accessibility and runtime acceptance, delayed learner transfer evidence; no mastery certified."
+        }
+      },
+      "standard_ids": [
+        "MATHEM_G7_PA.A.2.1",
+        "MATHEM_G7_PA.A.2.2",
+        "MATHEM_G7_PA.A.2.3",
+        "MATHEM_G7_PA.A.2.4",
+        "MATHEM_G7_PA.A.2.5"
+      ],
+      "svg_elements": 111,
+      "title": "What changes the whole line?",
+      "track": "APPLIED_MATHEMATICS"
+    },
+    {
+      "file_hashes": {
+        "independent.md": "5354b96dfd1c8b00edb003c4db551fe4cc0c993deecad2aefffbd8335d15c300",
+        "metadata.json": "591f7c295570eacf8d9faf0d5562fcc652d4801630416dd793680713843db504",
+        "student.md": "60b4a087388d75d030c2ff3c4e96ef2006c0e0767f63b399b7d9adf07fd3adff",
+        "teacher-private.md": "cc7aba6928541945e92d01c6a8f9de19d1b28221cc48a0711bc26fd3478afac3",
+        "visual.svg": "a5133ae7b6b25545eabfa5277588f7f90ec1370da9b1dbf950c2aafccf1211f3"
+      },
+      "path": "science/finding-help",
+      "release_status": "HOLD",
+      "scope": {
+        "HEALTH_G3_4.IC.5.4": {
+          "coverage": "partial",
+          "remaining": "Explain when/how to ask for trusted help in ordinary health-related questions; review additional contexts and independent rechecks."
+        },
+        "HEALTH_G3_4.IC.5.5": {
+          "coverage": "partial",
+          "remaining": "Identify supportive communication in fictitious peer situations; demonstrate transfer and repeated evidence before mastery."
+        }
+      },
+      "standard_ids": [
+        "HEALTH_G3_4.IC.5.4",
+        "HEALTH_G3_4.IC.5.5"
+      ],
+      "svg_elements": 55,
+      "title": "A useful way to ask for help",
+      "track": "HEALTH_NATUROPATHY"
+    },
+    {
+      "file_hashes": {
+        "independent.md": "3add804a9062bbae68274489e5ecba26d7c20c0e0ec9913b6ddfba1d426deda9",
+        "metadata.json": "7a7580a261775209e97e2d0f1a97b68a4efe3824b98af6016c90012b675c01ad",
+        "student.md": "b2f2f7e9e208c96e6387db710be6ceff378491d8283f5e25f28adc45adbfb4d2",
+        "teacher-private.md": "7fc604e108227730e642aa5ad338fd4654ade714893bf774cacd638c6c9a75b1",
+        "visual.svg": "d6b20d435413cfc6afbbd3d3013f2dc0c8f7346ed13302a42c59ff66fe5de993"
+      },
+      "path": "science/kind-boundaries",
+      "release_status": "HOLD",
+      "scope": {
+        "HEALTH_G3_1.HR.5.3": {
+          "coverage": "partial",
+          "remaining": "Explain consent and bodily boundaries in varied fictional greeting contexts; independently verify transfer across contexts before full mastery."
+        },
+        "HEALTH_G3_4.IC.5.2": {
+          "coverage": "partial",
+          "remaining": "Practicing refusal under gentle simulated peer pressure; additional non-touch health-risk peer situations and repeated observed practice remain."
+        }
+      },
+      "standard_ids": [
+        "HEALTH_G3_1.HR.5.3",
+        "HEALTH_G3_4.IC.5.2"
+      ],
+      "svg_elements": 72,
+      "title": "A greeting can be kind without touch",
+      "track": "HEALTH_NATUROPATHY"
+    },
+    {
+      "file_hashes": {
+        "independent.md": "160467a744254f39cda23011644340966fff39f73e17a752c1b6c1fc0c820ba2",
+        "metadata.json": "3132901355dd70a2dc2d51d0917073833ce5bf91c27bfa312552dd8878051c9d",
+        "student.md": "7f9993695a520c502b4665c9fe3820a8b10e214c12793a91f549b0b05857a96d",
+        "teacher-private.md": "4e128e30565a17b935b2a2967ca4b92de0b0fff47679c69d790f6e961485e783",
+        "visual.svg": "6b9b1527c6987e7f4c0afa2ad2448e4a3922827a92fcb4e36cc5abc5d205275f"
+      },
+      "path": "science/moon-journal",
+      "release_status": "HOLD",
+      "scope": {
+        "SCIENC_G8_8.ESS1.1": {
+          "coverage": "partial",
+          "remaining": "Only lunar phase cycle, phase geometry and model limitations assessed. Eclipse (solar and lunar), seasons and independent integrated Earth-Sun-Moon transfer remain."
+        }
+      },
+      "standard_ids": [
+        "SCIENC_G8_8.ESS1.1"
+      ],
+      "svg_elements": 47,
+      "title": "A moon journal for the evening field",
+      "track": "HOMESTEADING"
+    },
+    {
+      "file_hashes": {
+        "independent.md": "a02e044a0d9788d462fa0046f8de96df000a54902743cac6272a0767fc8cc08d",
+        "metadata.json": "675e2a9efa09df057a060ae3a10112bd61992a97b59b62c5552fca521bcf6501",
+        "student.md": "bc6318344aed16b8751b8d3a27acf7b9bc3e5bf10931c56aaf41ad57346325d9",
+        "teacher-private.md": "05e1e4bb5bb9d7d7e4abf459def6e0acad08cf4226e016d0f08e3804bc8a5f0e",
+        "visual.svg": "76cfabc9eaba0ee07875e46b2e152b1e5b7de2c87fd8c7b53809967bdc4426ff"
+      },
+      "path": "science/paper-resource-ledger",
+      "release_status": "HOLD",
+      "scope": {
+        "SCIENC_G7_7.ESS3.3": {
+          "coverage": "partial",
+          "remaining": "Monitoring and mitigation design for one safe paper-use proxy; other environmental impacts, competing solutions, longer monitoring and broader independent evidence remain."
+        }
+      },
+      "standard_ids": [
+        "SCIENC_G7_7.ESS3.3"
+      ],
+      "svg_elements": 85,
+      "title": "Can a workshop use fewer new sheets?",
+      "track": "HOMESTEADING"
+    },
+    {
+      "file_hashes": {
+        "independent.md": "f22dc7b0de3608733190965fae4479cb1885b583fd5aef8b8d605fd1382d1be1",
+        "metadata.json": "e74fc5cc656432446436740c6005ccbcc262efa523711b233f2172f2c8a09287",
+        "student.md": "282e5c45ff5c52d1dedfaded8082bd165d26c894ea1b915e21db239b62347cbd",
+        "teacher-private.md": "0325df066bbba94c61ca8a02afe16b720ecbd74b7c28982cee122052e88df30f",
+        "visual.svg": "774002fff8f73046a3c327ed0de15d8f096b2553ddae375c3822204b5b51a701"
+      },
+      "path": "science/thermal-shield",
+      "release_status": "HOLD",
+      "scope": {
+        "SCIENC_G6_6.PS3.3": {
+          "coverage": "partial",
+          "remaining": "Independent design, build/test of a temperature-retaining device targeted; review all 3-D criteria, constraints, design tradeoffs, transfer and repeated independent evidence before full mastery."
+        }
+      },
+      "standard_ids": [
+        "SCIENC_G6_6.PS3.3"
+      ],
+      "svg_elements": 27,
+      "title": "A little cooler: designing a thermal shield",
+      "track": "CREATION_SCIENCE"
+    },
+    {
+      "file_hashes": {
+        "independent.md": "2e313453dc6ca4289f6f347ea6d7f4bc939c80685941155fdf2809d9b41c2837",
+        "metadata.json": "98e83fbab2f827ad197a0f792351a19440d7cb71dff0e639de21d3d7abf478e9",
+        "student.md": "6bddb07feff63c2c45c5b9f33f8335c2ce597cbf0182dedcf9eb3e6728fab64e",
+        "teacher-private.md": "65ad67e29eb7c5f22bf25e5de552ce7b0db78911da059da72a0b56cb12d5ff36",
+        "visual.svg": "c3c0b01f92d1af2da5df196e6292c0eaec1a2226d9af63bf897d7018bceed4e5"
+      },
+      "path": "science/waves-and-materials",
+      "release_status": "HOLD",
+      "scope": {
+        "SCIENC_G6_6.PS4.2": {
+          "coverage": "partial",
+          "remaining": "Qualitative electromagnetic and mechanical wave paths modeled; verify frequency-dependent light behavior/refraction, material structure/function and further independent model evidence before full credit."
+        }
+      },
+      "standard_ids": [
+        "SCIENC_G6_6.PS4.2"
+      ],
+      "svg_elements": 28,
+      "title": "Where does a wave go?",
+      "track": "CREATION_SCIENCE"
+    }
+  ],
+  "problems": [],
+  "status": "HOLD",
+  "verified_student_mastery_count": 0
+}
