@@ -2,6 +2,7 @@
 import StudyGroup from '@/components/classroom/StudyGroup';
 
 import Link from 'next/link';
+import { flushSync } from 'react-dom';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ActivityLab from './ActivityLab';
 import useClassroomDrafts from './useClassroomDrafts';
@@ -9,6 +10,7 @@ import SceneVisual, { LessonImage } from './SceneVisual';
 import LearningReviewPanel from './LearningReview';
 import { ActivityWork, ClassroomRequestError, ClassroomScene, ClassroomState, ClassroomDrafts, Feedback, ClassroomTurn, SceneMaterial, getSceneMaterials, getClassroomDrafts, saveClassroomPosition, reviewClassroomResponse, talkToClassroom, submitClassroomResponse } from '@/lib/classroom-client';
 import { matterMenu } from '@/lib/classroom-models';
+import notebookStyles from './VisualNotebook.module.css';
 
 function sortingChoices(response: string): Record<string, string> {
   try {
@@ -123,6 +125,8 @@ function ClassroomPlayerSession({ state, studentId, itemId, grade, initialDrafts
   const [activityDirty, setActivityDirty] = useState(() => !!bootDraft?.activity);
   const [labReset, setLabReset] = useState(0);
   const [showTranscript, setShowTranscript] = useState(false);
+  const [mode, setMode] = useState<'notebook' | 'reading' | 'guided'>('notebook');
+  const [expandedReading, setExpandedReading] = useState(false);
   const narrationToken = useRef(0);
   // Initial values are already restored synchronously above; do not reset an early edit.
   const restoredScene = useRef<string>(targetScene);
@@ -236,7 +240,7 @@ function ClassroomPlayerSession({ state, studentId, itemId, grade, initialDrafts
     restoredScene.current = scene.id;
     heading.current?.focus({ preventScroll: true });
     heading.current?.scrollIntoView?.({ block: 'start' });
-    narrationToken.current += 1; setShowTranscript(false);
+    narrationToken.current += 1; setShowTranscript(false); setExpandedReading(false);
     setFocus(null); setNarratedNode(null); setHighlightId(null); setAnnotation(null); setNarrationIndex(0); setSpeaking(false); setPaused(false); setActivityDirty(!!activeWorkDraft?.activity);
     setNarrationText('');
     setQuestion(draftSync.value(scene.id, 'question')?.text ?? ''); questionKey.current = null;
@@ -327,16 +331,28 @@ function ClassroomPlayerSession({ state, studentId, itemId, grade, initialDrafts
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Your response could not be saved.'); }
     finally { setSaving(false); }
   }
-  const teaching = <div className="space-y-4">
-    {scene.visual && scene.type !== 'quiz' && <div className={focus === 'visual' ? 'rounded-2xl ring-2 ring-[#bba978] ring-offset-4' : ''}><SceneVisual key={scene.id} visual={scene.visual} activeId={highlightId} hiddenIds={hiddenVisualIds} /></div>}
-    <p className={`whitespace-pre-line leading-8 ${scene.type === 'slide' ? 'text-lg' : ''} ${focus === 'content' ? 'rounded-xl ring-2 ring-[#bba978] ring-offset-4' : ''}`}>{scene.content}</p>
-    {scene.visual && scene.type === 'quiz' && <div className={focus === 'visual' ? 'rounded-2xl ring-2 ring-[#bba978] ring-offset-4' : ''}><SceneVisual key={scene.id} visual={scene.visual} activeId={highlightId} hiddenIds={hiddenVisualIds} /></div>}
+  // Modes only change presentation. The same scene, draft, task, source and
+  // required-attempt gates remain mounted; changing views never submits work.
+  const visualNotes = mode !== 'reading' && scene.type !== 'quiz' && !hiddenVisualIds.length && !!scene.visual?.elements.some(element => ['image','chart','table','layer_stack','number_line','fraction_area','process','timeline','concept_map','annotated_image'].includes(element.type));
+  const notebookIdeas = mode !== 'reading' && scene.type !== 'quiz' && !hiddenVisualIds.length && scene.key_points.length > 0;
+  const reading = <p className={`whitespace-pre-line leading-8 ${scene.type === 'slide' ? 'text-lg' : ''} ${focus === 'content' ? 'rounded-xl ring-2 ring-[#bba978] ring-offset-4' : ''}`}>{scene.content}</p>;
+  const figure = scene.visual && <div className={focus === 'visual' ? 'rounded-2xl ring-2 ring-[#bba978] ring-offset-4' : ''}><SceneVisual key={scene.id} visual={scene.visual} activeId={highlightId} hiddenIds={hiddenVisualIds} notebook={mode !== 'reading'} /></div>;
+  const teaching = <div data-notebook-print={scene.type !== 'quiz' && !hiddenVisualIds.length ? 'true' : undefined} className="space-y-4">
+    {mode !== 'reading' && scene.type !== 'quiz' && figure}
+    {notebookIdeas && <section aria-label="Notebook key ideas" className={notebookStyles.keyIdeas}>
+      <h3 className={notebookStyles.noteHeading}>Key ideas</h3>
+      <ul>{scene.key_points.map((point,i) => <li key={i}><span aria-hidden="true" className={notebookStyles.inkDot}/>{point}</li>)}</ul>
+    </section>}
+    {visualNotes ? <details open={expandedReading || mode === 'guided' || focus === 'content'} onToggle={event => { if (mode === 'notebook' && focus !== 'content') setExpandedReading(event.currentTarget.open); }}>
+      <summary className="min-h-11 cursor-pointer font-semibold">Read the full explanation</summary>{reading}
+    </details> : reading}
+    {(mode === 'reading' || scene.type === 'quiz') && figure}
     {annotation && <p role="status" className="rounded-xl bg-[#f2ead7] p-4">{annotation}</p>}
     {scene.worked_example && <div className="rounded-xl border border-[#d9cfbc] bg-white p-4">
       <h3 className="font-semibold">Worked example</h3>
       <p className="mt-2 whitespace-pre-line leading-7">{scene.worked_example}</p>
     </div>}
-    {scene.key_points.length > 0 && <ul className="list-disc space-y-2 pl-5">{scene.key_points.map(point => <li key={point}>{point}</li>)}</ul>}
+    {!notebookIdeas && scene.key_points.length > 0 && <ul className="list-disc space-y-2 pl-5">{scene.key_points.map((point,i) => <li key={i}>{point}</li>)}</ul>}
   </div>;
   const task = <div className={`space-y-2 leading-7 ${focus === 'task' ? 'rounded-xl ring-2 ring-[#bba978] ring-offset-4' : ''}`}>
     <p>{scene.learner_task}</p><p className="text-sm">{scene.family_roles[band]}</p>
@@ -357,15 +373,21 @@ function ClassroomPlayerSession({ state, studentId, itemId, grade, initialDrafts
   const review = feedback && saved[scene.id]?.feedback.submission_key === feedback.submission_key ? saved[scene.id]?.feedback : feedback;
   const nextDisabled = index === classroom.scenes.length - 1 || saving || asking || pageBlocked || attemptPending;
   const narrationFinished = narrationIndex >= scene.actions.length;
-  return <main className="mx-auto max-w-6xl space-y-6 text-[#183d32]">
+  return <main className={`mx-auto max-w-6xl space-y-6 text-[#183d32] ${notebookStyles.printScope}`}>
     <header className="rounded-3xl bg-[#183d32] p-7 text-[#fff9ec] md:p-10"><h1 className="text-3xl md:text-4xl">{classroom.blueprint.title}</h1><p className="mt-3 max-w-3xl text-lg">{classroom.blueprint.essential_question}</p></header>
     <StudyGroup item={itemId} />
-    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
-      <article className="min-w-0 space-y-6 rounded-3xl border border-[#d9cfbc] bg-[#fffdf7] p-6 md:p-9">
-        <div>
+    <div className="grid min-w-0 gap-6 2xl:grid-cols-[minmax(0,1fr)_18rem]">
+      <article className="min-w-0 space-y-6 rounded-3xl border border-[#d9cfbc] bg-[#fffdf7] p-3 sm:p-6 md:p-9">
+        <div data-notebook-print={scene.type !== 'quiz' && !hiddenVisualIds.length ? 'true' : undefined}>
           <p className="text-sm">{index + 1} of {classroom.scenes.length} · {{ slide: 'Explore the idea', interactive: 'Try it', quiz: 'Check your thinking', pbl: 'Investigate' }[scene.type]}</p>
           <h2 ref={heading} tabIndex={-1} className="mt-2 scroll-mt-28 text-3xl focus:outline-none">{scene.title}</h2>
         </div>
+        <div className={notebookStyles.toolbar} aria-label="Lesson view">
+          {([['notebook', 'Visual notebook'], ['reading', 'Reading'], ['guided', 'Guided teaching']] as const).map(([value,label]) =>
+            <button type="button" key={value} aria-pressed={mode === value} onClick={() => setMode(value)}>{label}</button>)}
+          {scene.type !== 'quiz' && !hiddenVisualIds.length && <button type="button" disabled={materialLoading[scene.id]} onClick={() => { flushSync(() => setExpandedReading(true)); window.print(); }}>Print notes</button>}
+        </div>
+        {mode === 'guided' && <p className="text-sm">Use Listen or Next part to follow the explanation one step at a time.</p>}
         {scene.actions.length > 0 && <div className="flex flex-wrap gap-2">
           {speechAvailable && (!speaking ? <button onClick={() => listen()} className="min-h-11 rounded-lg border border-[#bba978] px-3 py-2 text-sm">{narrationIndex === 0 ? 'Listen' : narrationFinished ? 'Listen again' : 'Continue narration'}</button> : <>
             <button className="min-h-11 rounded-lg border border-[#bba978] px-3 py-2 text-sm" onClick={() => { if (paused) window.speechSynthesis.resume(); else window.speechSynthesis.pause(); setPaused(p => !p); }}>{paused ? 'Resume narration' : 'Pause narration'}</button>
@@ -379,13 +401,13 @@ function ClassroomPlayerSession({ state, studentId, itemId, grade, initialDrafts
         {scene.type === 'interactive' && <>{task}{activity}{responseForm}</>}
         {scene.type === 'pbl' && <>{scene.steps.length > 0 && project}{task}{responseForm}</>}
         {scene.type === 'slide' && (scene.response_required ? <>{task}{responseForm}</> : <details key={scene.id} open={dirty || !!saved[scene.id]}><summary className="cursor-pointer font-semibold">Try it or add a note</summary><div className="mt-4 space-y-4">{task}{responseForm}</div></details>)}
-        {(pageMaterials.length > 0 || promisesMaterial) && <section id={`scene-materials-${scene.id}`} aria-label="Materials for this page" className="space-y-4">
+        {(pageMaterials.length > 0 || promisesMaterial) && <section data-notebook-print={scene.type !== 'quiz' && !hiddenVisualIds.length ? 'true' : undefined} id={`scene-materials-${scene.id}`} aria-label="Materials for this page" className="space-y-4">
           <h3 className="text-xl font-semibold">Materials for this page</h3>
           {materialLoading[scene.id] && <p role="status">Preparing the materials mentioned on this page…</p>}
           {materialErrors[scene.id] && <div role="alert"><p>{materialErrors[scene.id]}</p><button onClick={() => void loadMaterials(scene.id)} className="mt-2 rounded-lg border px-4 py-2">Try loading materials again</button></div>}
           {pageMaterials.map(material => <article key={material.id} className="space-y-3 rounded-2xl border border-[#d9cfbc] bg-white p-5">
             <h4 className="font-semibold">{material.title}</h4>
-            {material.kind === 'image' && !scene.visual?.elements.some(element => element.type === 'image' && element.url === material.image_url) && <LessonImage key={material.image_url} src={material.image_url} alt={material.title} />}
+            {material.kind === 'image' && !scene.visual?.elements.some(element => (element.type === 'image' || element.type === 'annotated_image') && element.url === material.image_url) && <LessonImage key={material.image_url} src={material.image_url} alt={material.title} />}
             {material.evidence_scope === 'link_metadata' && <p className="text-xs font-semibold">Source description · open the original to examine its evidence.</p>}
             {material.evidence_scope === 'image_description' && <p className="text-xs font-semibold">Image description · inspect the image and its attribution.</p>}
             {[material.creator_or_issuer, material.source_date, material.holding_institution, material.source_identifier].filter(Boolean).length > 0 && <p className="text-xs leading-5">{[material.creator_or_issuer, material.source_date, material.holding_institution, material.source_identifier].filter(Boolean).join(" · ")}</p>}

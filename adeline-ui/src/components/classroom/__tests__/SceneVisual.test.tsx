@@ -49,3 +49,25 @@ describe('visual-first native lesson figures',()=>{
     expect(screen.queryByText('This is the explanation.')).toBeNull();
   });
 });
+
+describe('illustrated authoring',()=>{
+  it('displays exact relationship labels, details and accessible focus',()=>{
+    renderVisual({id:'map',type:'concept_map',text:'Atmosphere',alt:'Two layers of air.',rows:[
+      ['contains','Troposphere','Most weather occurs here.'],['contains','Stratosphere','Contains the ozone layer.']]});
+    const button=screen.getByRole('button',{name:/Troposphere/});
+    expect(screen.getByText('Most weather occurs here.')).toBeTruthy();
+    expect(screen.getAllByText('contains')).toHaveLength(2);
+    fireEvent.click(button);
+    expect(button.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button',{name:/Stratosphere/}));
+    expect(button.getAttribute('aria-pressed')).toBe('false');
+  });
+  it('renders sourced image and all observations without claiming positional labels',()=>{
+    renderVisual({id:'plate',type:'annotated_image',text:'Field photograph',alt:'Two leaves on a stem.',url:'https://example.org/plate.png',rows:[
+      ['Leaf','Broad surface'],['Stem','Supports leaves']]});
+    expect(screen.getByRole('img',{name:'Two leaves on a stem.'})).toBeTruthy();
+    expect(screen.getByText('Observation key')).toBeTruthy();
+    expect(screen.getByText('Broad surface')).toBeTruthy();
+    expect(screen.getByText('Supports leaves')).toBeTruthy();
+  });
+});

@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import SceneVisual from '@/components/classroom/SceneVisual';
 
 export const metadata: Metadata = {
   title: 'When the River Meets the Sea | Dear Adeline sample lesson',
@@ -33,6 +34,9 @@ export default function SampleLesson() {
           <details className="rounded-2xl border border-[#b9cbb6] bg-[#ebf2e9] p-5">
             <summary className="cursor-pointer font-black">3. Reveal the explanation and a sample observation</summary>
             <p className="mt-3">Dissolved salt makes water denser. If the water is the same temperature and you pour carefully, the less-dense fresh water can sit above the salt water. Real estuaries can also mix because of tides, wind, or river flow.</p>
+            <div className="mt-4">
+              <SceneVisual visual={{reading:'At equal temperature, carefully poured fresh water can remain above denser salt water. Mixing can disrupt this boundary.', elements:[{id:'estuary-layers',type:'layer_stack',text:'Fresh and salt water',labels:['Fresh water (less dense)','Salt water (more dense)'],alt:'The sketch represents fresh water above salt water in this controlled demonstration.'}]}}/>
+            </div>
             <p className="mt-2"><strong>Sample observation:</strong> The colored salt water stayed mostly below the clear layer after a slow pour. When I stirred, the boundary disappeared.</p>
           </details>
           <section aria-labelledby="lab-family">

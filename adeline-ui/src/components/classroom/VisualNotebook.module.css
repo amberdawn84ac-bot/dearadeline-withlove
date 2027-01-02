@@ -1,0 +1,18 @@
+.toolbar { display:flex; flex-wrap:wrap; gap:.45rem; }
+.toolbar button { min-height:44px; padding:.45rem .75rem; border:1px solid #bba978; border-radius:.8rem; font-size:.875rem; background:#fffdf7; color:#183d32; }
+.toolbar button[aria-pressed="true"] { color:#fffdf7; background:#183d32; border-color:#183d32; }
+.toolbar button:focus-visible { outline:2px solid #183d32; outline-offset:3px; }
+.keyIdeas { padding:1rem; background:#f9f3e4; border:1px solid #d4c5a7; border-radius:1rem; overflow-wrap:anywhere; }
+.noteHeading { font-family:var(--font-kalam),Georgia,serif; font-size:1.3rem; font-weight:700; color:#315747; }
+.keyIdeas ul { display:grid; gap:.6rem; margin:.65rem 0 0; padding:0; list-style:none; }
+.keyIdeas li { display:flex; align-items:baseline; gap:.6rem; line-height:1.5; border-bottom:1px dashed #d4c5a7; padding:.35rem 0 .6rem; }
+.keyIdeas li:last-child { border:none; padding-bottom:0; }
+.inkDot { display:inline-block; width:.65rem; height:.65rem; border-radius:55% 38% 52% 42%; flex-shrink:0; background:#a27e32; }
+@media print {
+  :global(body):has(.printScope [data-notebook-print="true"]) { background:white!important; color:#111!important; }
+  :global(body):has(.printScope [data-notebook-print="true"]) :global(*:not(:has([data-notebook-print="true"])):not([data-notebook-print="true"]):not([data-notebook-print="true"] *)) { display:none!important; }
+  :global(body):has(.printScope [data-notebook-print="true"]) :global(:has([data-notebook-print="true"])) { display:block!important; position:static!important; height:auto!important; width:auto!important; max-width:none!important; overflow:visible!important; margin:0!important; padding:0!important; border:0!important; box-shadow:none!important; background:white!important; }
+  .printScope [data-notebook-print="true"] { margin-bottom:1rem; print-color-adjust:exact; -webkit-print-color-adjust:exact; }
+  .printScope [data-notebook-print="true"] figure { break-inside:avoid; box-shadow:none!important; }
+  .printScope [data-notebook-print="true"] a[href^="https://"]::after { content:" (" attr(href) ")"; font-size:.8em; overflow-wrap:anywhere; }
+}

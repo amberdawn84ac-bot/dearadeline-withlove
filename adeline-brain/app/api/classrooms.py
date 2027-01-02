@@ -53,6 +53,7 @@ from app.curriculum.fraction_evidence import (
     allocated_scene, fraction_delivery_context, fraction_lesson,
     FRACTION_CHECK_PORTFOLIO_TITLE, FRACTION_APPLY_PORTFOLIO_TITLE,
 )
+from app.curriculum.fraction_explanation import verified_fraction_explanation
 from app.curriculum.classroom_authoring_contract import (
     AUTHORING_SCENE_GROUPS as AUTHORING_SCENE_GROUPS,
     INTERACTION_AUTHORING_FIELDS as INTERACTION_AUTHORING_FIELDS,
@@ -273,10 +274,13 @@ def public_state(record):
     return result
 
 
-async def generate_json(policy, schema, context):
+async def generate_json(policy, schema, context, *, single_attempt=False):
     if schema is Scene:
         try:
             context = fraction_delivery_context(context)
+            explanation = verified_fraction_explanation(context)
+            if explanation is not None:
+                return validate_draft(schema, json.dumps(explanation), context)
             fixed = allocated_scene(context)
             if fixed is not None:
                 brief = context["requested_scene"]
@@ -288,7 +292,7 @@ async def generate_json(policy, schema, context):
         except ValueError as exc:
             # Preserve the same fail-closed outward error as provider validation.
             # Do not include task operands or learner-visible content in logs.
-            logger.warning("Reserved fraction scene validation failed")
+            logger.warning("Server-authored fraction scene validation failed")
             raise HTTPException(
                 502, "Adeline could not finish a valid exploration. Please try again; saved scenes are safe."
             ) from exc
@@ -428,7 +432,7 @@ async def generate_json(policy, schema, context):
                 "\nUse the scene brief and its evidence field to name exactly what the learner will make, "
                 "measure or explain. Each family role must produce distinct work suited to the band. "
                 "In explain scenes teach with a meaningful visual or a worked_example that walks through "
-                "the reasoning with concrete details. A visual may use layer_stack with 2–4 labels "
+                "the reasoning with concrete details. A visual may use layer_stack with 2–8 labels "
                 "in top-to-bottom order. A reveal action targets an existing visual element. "
                 "Let learners predict before a reveal. Practice and application projects need concrete steps. "
                 "Independent tasks must use a new case. For each source actually used, give its exact "
@@ -456,7 +460,7 @@ async def generate_json(policy, schema, context):
                 providers.append(candidate)
         if GROQ_API_KEY and _groq_retry_at <= time.time():
             providers.append(("groq", GROQ_API_KEY, GROQ_BASE_URL, GROQ_MODEL))
-        for provider, api_key, base_url, model in providers:
+        for provider, api_key, base_url, model in (providers[:1] if single_attempt else providers):
             provider_messages = list(messages)
             response_format = authoring_response_format(provider, schema, context)
             async with openai.AsyncOpenAI(
@@ -464,7 +468,7 @@ async def generate_json(policy, schema, context):
             ) as client:
                 attempt = 0
                 requests = 0
-                while requests < 3:
+                while requests < (1 if single_attempt else 3):
                     retry_at = {
                         "gemini": _provider_retry_at,
                         "openai": _fallback_retry_at,

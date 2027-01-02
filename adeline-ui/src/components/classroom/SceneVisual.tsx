@@ -87,9 +87,9 @@ function FractionArea({element}:{element: VisualElement}) {
         <div className="border-b-2 border-current">{n}</div><div>{d}</div>
       </div>
       <div>
-        <div role="img" aria-label={n+' of '+d+' equal parts shaded'} className="grid h-20 overflow-hidden rounded-lg border-2 border-[#183d32]" style={{gridTemplateColumns:'repeat('+d+', minmax(0, 1fr))'}}>
-          {Array.from({length:d},(_,i)=><span aria-hidden="true" key={i} data-shaded={i<n} className={'border-r border-[#183d32] last:border-r-0 '+(i<n?'bg-[#37654b]':'bg-[#fff9ec]')}/>)}
-        </div>
+        <svg role="img" aria-label={n+' of '+d+' equal parts shaded'} viewBox="0 0 360 76" className="w-full">
+          {Array.from({length:d},(_,i)=><rect aria-hidden="true" key={i} data-shaded={i<n} x={3+i*354/d} y="3" width={354/d} height="70" fill={i<n?'#37654b':'#fff9ec'} stroke="#183d32" strokeWidth="1.5"/>)}
+        </svg>
         <p className="mt-2 text-sm text-center">{n} of {d} equal parts of one whole</p>
       </div>
     </div>
@@ -117,22 +117,80 @@ function OrderedVisual({element}:{element: VisualElement}) {
     <p className="mt-3 text-sm leading-6">{element.alt}</p>
   </>;
 }
-export default function SceneVisual({ visual, activeId, hiddenIds = [] }: { visual: Visual; activeId?: string | null; hiddenIds?: string[] }) {
-  return <section aria-label="Visual explanation" className="space-y-4">
+function LayerSketch({element}: {element: VisualElement}) {
+  const labels = element.labels ?? [];
+  const palette = ['#dce9ee', '#c3dcd5', '#e7d7aa', '#acbca9'];
+  return <>
+    <figcaption className="mb-3 font-serif text-xl font-semibold">{element.text || 'Cross-section'}</figcaption>
+    <ol aria-label="Layers from top to bottom" className="space-y-1">
+      {labels.map((label,i) => <li key={i} className="grid grid-cols-[minmax(64px,1fr)_minmax(0,2fr)] items-center gap-3">
+        <svg viewBox="0 0 100 64" className="h-16 w-full" aria-hidden="true">
+          <path d="M3 2Q50 -2 97 2L97 62Q50 66 3 62Z" fill={palette[i % palette.length]} stroke="#36584e" strokeWidth="1.5"/>
+          <path d="M13 19Q50 9 87 19M13 39Q50 29 87 39" fill="none" stroke="#36584e" strokeOpacity=".3" strokeLinecap="round"/>
+          <circle cx="50" cy="32" r="11" fill="#fffdf7" stroke="#36584e"/>
+          <text x="50" y="36" textAnchor="middle" fontSize="11" fill="#183d32">{i+1}</text>
+        </svg>
+        <span className="min-w-0 break-words border-b border-dashed border-[#b8b59f] py-2">{label}</span>
+      </li>)}
+    </ol>
+    <p className="mt-2 text-xs">Schematic · layer thickness not to scale.</p>
+    {element.alt && <p className="mt-2 text-sm leading-6">{element.alt}</p>}
+  </>;
+}
+
+function ConceptMap({element}:{element: VisualElement}) {
+  const rows = (element.rows ?? []).filter(row => row.length === 3);
+  const [selected,setSelected] = useState<number | null>(null);
+  return <>
+    <figcaption className="mx-auto max-w-md rounded-2xl border-2 border-[#315747] bg-[#e4eee0] p-4 text-center font-serif text-2xl font-semibold break-words">{element.text}</figcaption>
+    <ul className="mt-1 grid grid-cols-1 gap-4 sm:grid-cols-2" aria-label="Relationships from the central concept">
+      {rows.map(([relation,concept,detail],i) => <li key={i} className="min-w-0">
+        <div className="flex flex-col items-center text-center">
+          <svg viewBox="0 0 60 26" aria-hidden="true" className="h-7 w-16"><path d="M30 1Q26 11 30 23m-7-7 7 7 7-7" fill="none" stroke="#a27e32" strokeLinecap="round" strokeWidth="2"/></svg>
+          <span className="break-words px-2 text-sm font-semibold text-[#725723]">{relation}</span>
+        </div>
+        <button type="button" aria-pressed={selected===i} onClick={()=>setSelected(selected===i?null:i)}
+          className={`mt-2 w-full min-w-0 rounded-xl border p-3 text-left focus-visible:ring-2 focus-visible:ring-[#315747] ${selected===i?'border-[#315747] bg-[#e4eee0] ring-2 ring-[#315747]':'border-[#d9cfbc] bg-[#fff9ec]'}`}>
+          <span className="block break-words font-serif text-lg font-semibold">{concept}</span>
+          <span className="mt-1 block break-words text-sm leading-6">{detail}</span>
+        </button>
+        <span className="sr-only">{element.text} {relation} {concept}</span>
+      </li>)}
+    </ul>
+    <p className="mt-4 text-sm leading-6">{element.alt}</p>
+  </>;
+}
+
+function AnnotatedImage({element}:{element: VisualElement}) {
+  const rows = (element.rows??[]).filter(row=>row.length===2);
+  return <>
+    <figcaption className="mb-3 font-serif text-xl font-semibold">{element.text}</figcaption>
+    <LessonImage key={element.url} src={element.url} alt={element.alt || 'Sourced lesson illustration'}/>
+    <h4 className="mt-4 font-semibold">Observation key</h4>
+    <p className="mt-1 text-sm leading-6">Study prompts: compare these with the original source. The image has not been independently checked for each label.</p>
+    <dl className="mt-2 grid gap-2 sm:grid-cols-2">
+      {rows.map(([feature,observation],i)=><div key={i} className="min-w-0 rounded-xl border border-[#d9cfbc] bg-[#f9f3e4] p-3">
+        <dt className="break-words font-semibold">{feature}</dt><dd className="mt-1 break-words text-sm leading-6">{observation}</dd>
+      </div>)}
+    </dl>
+  </>;
+}
+
+export default function SceneVisual({ visual, activeId, hiddenIds = [], notebook = true }: { visual: Visual; activeId?: string | null; hiddenIds?: string[]; notebook?: boolean }) {
+  return <section aria-label="Visual explanation" className={notebook ? 'space-y-4 rounded-2xl border border-[#d4c5a7] bg-[#f9f3e4] p-3 sm:p-5' : 'space-y-4'}>
     <div className="grid min-w-0 gap-4">
       {visual.elements.filter(element => !hiddenIds.includes(element.id)).map(element => {
         const marked = activeId === element.id;
-        const frame = `min-w-0 rounded-2xl border border-[#d9cfbc] bg-white p-4 ${marked ? 'ring-2 ring-[#bba978] ring-offset-2' : ''}`;
+        const frame = `min-w-0 rounded-2xl border border-[#d9cfbc] p-4 ${notebook ? 'bg-[#fffdf7] shadow-sm' : 'bg-white'} ${marked ? 'ring-2 ring-[#bba978] ring-offset-2' : ''}`;
         const figure=(content:ReactNode)=><figure key={element.id} id={`visual-${element.id}`} className={frame}>{content}</figure>;
+        if (element.type === 'concept_map') return figure(<ConceptMap element={element}/>);
+        if (element.type === 'annotated_image') return figure(<AnnotatedImage element={element}/>);
         if (element.type === 'number_line') return figure(<NumberLine element={element}/>);
         if (element.type === 'fraction_area') return figure(<FractionArea element={element}/>);
         if (element.type === 'process' || element.type === 'timeline') return figure(<OrderedVisual element={element}/>);
         if (element.type === 'chart' && element.labels && element.values) return figure(<SignedChart element={element}/>);
         if (element.type === 'layer_stack' && element.labels) {
-          return figure(<><figcaption className="mb-3 font-serif text-xl font-semibold">{element.text || 'Cross-section'}</figcaption>
-            <ol className="overflow-hidden rounded-xl border border-[#50757a]" aria-label="Layers from top to bottom">
-              {element.labels.map((label, index) => <li key={index} className={`min-h-14 border-b border-[#50757a] p-3 last:border-0 ${index % 2 ? 'bg-[#215e70] text-white' : 'bg-[#d3edf1] text-[#183d32]'}`}>{label}</li>)}
-            </ol></>);
+          return figure(<LayerSketch element={element}/>);
         }
         if (element.type === 'table' && element.headers && element.rows) {
           return <div key={element.id} id={`visual-${element.id}`} className={`${frame} overflow-x-auto`} tabIndex={0} role="region" aria-label={element.text || 'Data table'}>

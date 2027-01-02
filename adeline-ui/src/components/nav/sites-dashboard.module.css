@@ -137,7 +137,7 @@
 .card h3 { margin:6px 0; color:var(--forest); font-size:18px; }
 .card p { margin:0; color:#6b746d; font-size:13px; line-height:1.5; }
 .loading { padding:40px; text-align:center; color:#6b746d; }
-@media(max-width:900px){
+@media(max-width:1100px){
   .header { padding:0 18px; }
   .headerLabel { display:none; }
   .body { width:min(100% - 24px,900px); margin-top:20px; grid-template-columns:minmax(0,1fr); }

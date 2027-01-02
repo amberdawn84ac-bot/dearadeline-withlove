@@ -1,9 +1,10 @@
 """Provider response schemas and pedagogical validation, independent of route persistence."""
 import json
+from typing import get_args
 
 from app.curriculum.classroom import (
     Blueprint, Scene, CLASSROOM_AUTHORING_REVISION, RUBRIC_CONTRACT_REVISION,
-    TARGET_BINDING_REVISION, VISUAL_CONTRACT_REVISION,
+    TARGET_BINDING_REVISION, VISUAL_CONTRACT_REVISION, TeachingRepresentation,
 )
 from app.curriculum.classroom_quality import (
     validate_teaching_plan, validate_teaching_scene, portfolio_requested,
@@ -78,14 +79,19 @@ def validate_draft(schema, content, context):
         if any(action.role_id not in roles for action in draft.actions):
             raise ValueError("Use only role_id values from the supplied roster.")
         if context.get("authoring_revision") == CLASSROOM_AUTHORING_REVISION:
+            teaching_brief = brief
+            if (context.get("visual_contract") == VISUAL_CONTRACT_REVISION
+                    and fraction_lesson(context) and brief.get("purpose") == "explain"):
+                # Preserve the objective even if the scene brief is generic.
+                teaching_brief = {**brief, "objective": f"{brief.get('objective', '')} Explain equivalent fractions."}
             validate_teaching_scene(
                 draft,
-                brief,
+                teaching_brief,
                 context["previous_scenes"],
                 context["supplied_resources"],
                 # v5 remains strict for already-started drafts; v6 adds
                 # reserved independent data without rewriting either version's saved scenes.
-                strict_fraction_contract=context.get("visual_contract") in {"visual-first-v5", VISUAL_CONTRACT_REVISION},
+                strict_fraction_contract=context.get("visual_contract") in {"visual-first-v5", "visual-first-v6", VISUAL_CONTRACT_REVISION},
             )
             validate_fraction_scene(draft, context)
         if context.get("quality_repair_fields"):
@@ -107,10 +113,18 @@ def validate_draft(schema, content, context):
                 draft, context["runtime_capabilities"],
                 require_rubrics=context.get("rubric_contract") == RUBRIC_CONTRACT_REVISION,
                 require_portfolio=portfolio_requested(context),
-                require_visual_plan=context.get("visual_contract") in {"visual-first-v4", "visual-first-v5", VISUAL_CONTRACT_REVISION},
-                strict_fraction_contract=context.get("visual_contract") in {"visual-first-v5", VISUAL_CONTRACT_REVISION},
+                require_visual_plan=context.get("visual_contract") in {"visual-first-v4", "visual-first-v5", "visual-first-v6", VISUAL_CONTRACT_REVISION},
+                strict_fraction_contract=context.get("visual_contract") in {"visual-first-v5", "visual-first-v6", VISUAL_CONTRACT_REVISION},
                 track=context["track"],
+                require_all_track_visual=context.get("visual_contract") == VISUAL_CONTRACT_REVISION,
             )
+            if context.get("visual_contract") == VISUAL_CONTRACT_REVISION:
+                has_image = any(source.get("image_url") for source in context.get("supplied_resources", []))
+                for brief in draft.scenes:
+                    if brief.visual_kind in {"image", "annotated_image"} and not has_image:
+                        raise ValueError(f"{brief.id}: no supplied image; plan a supported native representation.")
+                    if brief.visual_kind in {"concept_map", "annotated_image"} and independent_evidence_scene(brief.model_dump()):
+                        raise ValueError(f"{brief.id}: independent evidence cannot plan a completed concept map or annotated image.")
             validate_fraction_plan(draft, context)
     if schema is Blueprint and context.get("skill_binding_contract") == TARGET_BINDING_REVISION:
         validate_review_target_bindings(draft, context.get("curriculum_targets", []))
@@ -165,12 +179,15 @@ def scene_delivery_rules(context):
         "the other two must be null. Every interaction needs prediction_prompt and "
         "observation_prompt, including diagrams, sequence and matching. "
     )
+    if context.get("visual_contract") == VISUAL_CONTRACT_REVISION and brief.get("visual_kind"):
+        rules += (f"Deliver the exact planned visual_kind={brief['visual_kind']!r}; "
+                  "do not substitute another visual representation. ")
     images = [source.get("image_url") for source in context.get("supplied_resources", [])
               if isinstance(source.get("image_url"), str) and source["image_url"].startswith("https://")]
     if images:
-        rules += "An image must use one exact supplied image_url and cite its supplied source_id. "
+        rules += "An image or annotated_image must use one exact supplied image_url and cite its supplied source_id. "
     else:
-        rules += "No source image is supplied. Never use type=image or invent an image URL; use a native table, chart, layer stack, or worked example instead. "
+        rules += "No source image is supplied. Never use type=image or annotated_image or invent an image URL; use a native concept map, table, chart, layer stack, or worked example instead. "
     rules += ("A source with evidence_scope=link_metadata supplies a link and description, not the original text. "
               "Cite only what its actual supplied metadata establishes. Do not invent exact quotations, "
               "statistics or dates; if the task needs the original, direct the learner to inspect it and "
@@ -325,6 +342,25 @@ def authoring_contract(schema, context):
             variant["properties"]["type"] = {"type": "string", "enum": types}
             variant["properties"]["purpose"] = {"type": "string", "enum": list(purposes)}
             variant["properties"]["mechanism"] = mechanism
+            if context.get("visual_contract") == VISUAL_CONTRACT_REVISION:
+                choices = list(get_args(TeachingRepresentation))
+                if not any(source.get("image_url") for source in context.get("supplied_resources", [])):
+                    choices = [kind for kind in choices if kind not in {"image", "annotated_image"}]
+                if set(purposes).issubset({"independent_attempt", "independent_check"}):
+                    choices = [kind for kind in choices if kind not in {"concept_map", "annotated_image"}]
+                variant["properties"]["visual_kind"] = {"anyOf": [
+                    {"type": "string", "enum": choices}, {"type": "null"},
+                ]}
+                if name in {"ExplanationSceneBrief", "ExplanationInteractiveSceneBrief"} and fraction_lesson(context):
+                    # The primary explanation is quantitative. Keep supplemental
+                    # maps available on other scenes; don't promise an incompatible
+                    # representation in this specific math lesson.
+                    if types == ["interactive"]:
+                        variant["properties"]["visual_kind"] = {"type": "string", "enum": ["native_activity"]}
+                        variant["properties"]["mechanism"] = {"type": "string", "enum": ["fraction_compare"]}
+                    else:
+                        variant["properties"]["type"] = {"type": "string", "enum": ["slide"]}
+                        variant["properties"]["visual_kind"] = {"type": "string", "enum": ["fraction_area"]}
             if binding:
                 targets = variant["properties"]["review_targets"]
                 if not set(purposes).intersection({"independent_attempt","practice","independent_check","apply"}):
@@ -494,14 +530,28 @@ def authoring_contract(schema, context):
             native["properties"]["type"] = {
                 "type": "string",
                 "enum": ["text", "shape", "line", "table", "formula", "chart", "layer_stack",
-                         "number_line", "fraction_area", "process", "timeline"],
+                         "number_line", "fraction_area", "process", "timeline", "concept_map"],
             }
+            if independent_evidence_scene(brief):
+                native["properties"]["type"]["enum"].remove("concept_map")
             native["properties"]["url"] = {"type": "null"}
+            fraction_strips = (
+                context.get("visual_contract") == VISUAL_CONTRACT_REVISION
+                and fraction_lesson(context) and brief.get("purpose") == "explain"
+                and brief.get("visual_kind") == "fraction_area"
+            )
+            if fraction_strips:
+                native["properties"]["type"] = {"type": "string", "enum": ["fraction_area"]}
+                native["properties"]["values"]["minItems"] = 2
+                native["properties"]["values"]["maxItems"] = 2
+                for unused in ("labels", "headers", "rows"):
+                    native["properties"][unused]["maxItems"] = 0
+                definitions["Visual"]["properties"]["elements"]["minItems"] = 2
             definitions["VisualElement"] = native
-            if image_urls:
+            if image_urls and not fraction_strips:
                 image = deepcopy(original)
                 image["title"] = "SourcedVisualElement"
-                image["properties"]["type"] = {"type": "string", "enum": ["image"]}
+                image["properties"]["type"] = {"type": "string", "enum": ["image"] if independent_evidence_scene(brief) else ["image", "annotated_image"]}
                 image["properties"]["url"] = {"type": "string", "enum": image_urls}
                 image["properties"]["alt"]["minLength"] = 1
                 definitions["SourcedVisualElement"] = image
@@ -512,7 +562,7 @@ def authoring_contract(schema, context):
                     ],
                 }
             if brief.get("visual_kind") in {
-                "image", "chart", "table", "layer_stack", "number_line", "fraction_area", "process", "timeline"
+                "image", "chart", "table", "layer_stack", "number_line", "fraction_area", "process", "timeline", "concept_map", "annotated_image"
             }:
                 properties["visual"] = {"$ref": "#/$defs/Visual"}
             if brief.get("purpose") == "explain":

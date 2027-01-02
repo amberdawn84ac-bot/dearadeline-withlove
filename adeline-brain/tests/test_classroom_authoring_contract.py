@@ -292,7 +292,7 @@ def test_authoring_supplied_images_can_only_use_exact_vetted_urls():
         {"$ref": "#/$defs/VisualElement"}, {"$ref": "#/$defs/SourcedVisualElement"},
     ]
     image = definitions["SourcedVisualElement"]["properties"]
-    assert image["type"]["enum"] == ["image"]
+    assert image["type"]["enum"] == ["image", "annotated_image"]
     assert image["url"]["enum"] == [img]
     assert image["alt"]["minLength"] == 1
     native = definitions["VisualElement"]["properties"]
@@ -618,3 +618,84 @@ def test_portfolio_required_request_has_distinct_cache_identity():
     regular = api.ClassroomRequest(topic="Water sampling", track="CREATION_SCIENCE", level="8")
     required = regular.model_copy(update={"portfolio_required": True})
     assert api.classroom_slug(regular, "student") != api.classroom_slug(required, "student")
+
+
+@pytest.mark.parametrize("track,center,rows", [
+    ("CREATION_SCIENCE", "Atmosphere", [["contains", "Troposphere", "Most weather occurs here."], ["contains", "Stratosphere", "Contains the ozone layer."]]),
+    ("HEALTH_NATUROPATHY", "Circulation", [["transports", "Oxygen", "Blood carries oxygen to tissues."], ["returns", "Carbon dioxide", "Blood carries carbon dioxide toward lungs."]]),
+    ("HOMESTEADING", "Garden water", [["enters", "Soil", "Water infiltrates soil."], ["leaves through", "Evaporation", "Liquid becomes vapor."]]),
+    ("GOVERNMENT_ECONOMICS", "Fixed budget", [["requires", "Choice", "Resources are limited."], ["creates", "Opportunity cost", "A declined alternative has value."]]),
+    ("JUSTICE_CHANGEMAKING", "Evidence assessment", [["examines", "Source", "Who made the statement?"], ["distinguishes", "Inference", "An interpretation is not an observation."]]),
+    ("DISCIPLESHIP", "Reading a passage", [["examines", "Text", "Read the supplied passage."], ["considers", "Application", "Distinguish application from quotation."]]),
+    ("TRUTH_HISTORY", "Historical inquiry", [["compares", "Accounts", "Check who wrote each account."], ["orders", "Events", "Distinguish chronology from cause."]]),
+    ("ENGLISH_LITERATURE", "Argument", [["states", "Claim", "A proposition to examine."], ["uses", "Evidence", "Support the proposition."]]),
+    ("APPLIED_MATHEMATICS", "Rectangle area", [["uses", "Length and width", "Multiply perpendicular side lengths."], ["expressed in", "Square units", "Area counts unit squares."]]),
+    ("CREATIVE_ECONOMY", "Prototype", [["responds to", "User need", "Identify a problem to solve."], ["tested by", "Feedback", "Compare outcomes with criteria."]]),
+])
+def test_v7_all_ten_tracks_require_visual_and_accept_labelled_maps(track, center, rows):
+    from app.curriculum.classroom import VisualElement
+    from app.curriculum.runtime_capabilities import REPRESENTATION_RECIPES
+    ctx = {**context(), "track": track}
+    plan = valid_plan()
+    plan["integrated_tracks"] = [track]
+    brief = next(b for b in plan["scenes"] if b["purpose"] == "explain")
+    brief.update(visual_kind="concept_map", visual_reason=f"Show how {center} relates to two named concepts.")
+    assert api.validate_draft(Blueprint, json.dumps(plan), ctx)
+    assert "concept_map" in REPRESENTATION_RECIPES[track]["representations"]
+    assert REPRESENTATION_RECIPES[track]["illustration"]
+    visual = VisualElement(id="map", type="concept_map", text=center, alt=f"Two relationships from {center}.", rows=rows)
+    assert visual.rows == rows
+    brief["visual_kind"] = "worked_example"
+    with pytest.raises(ValueError, match="actual visual explanation"):
+        api.validate_draft(Blueprint, json.dumps(plan), ctx)
+    if track not in {"APPLIED_MATHEMATICS", "CREATION_SCIENCE"}:
+        assert api.validate_draft(Blueprint, json.dumps(plan), {**ctx, "visual_contract": "visual-first-v6"})
+
+
+def test_v7_plan_rejects_unavailable_images_and_completed_independent_maps():
+    plan = valid_plan()
+    explanation = next(b for b in plan["scenes"] if b["purpose"] == "explain")
+    explanation["visual_kind"] = "annotated_image"
+    with pytest.raises(ValueError, match="no supplied image"):
+        api.validate_draft(Blueprint, json.dumps(plan), context())
+    with_image = {**context(), "supplied_resources": [{"id": "plate", "image_url": "https://example.org/plate.png"}]}
+    assert api.validate_draft(Blueprint, json.dumps(plan), with_image)
+    for ctx, allowed in [(context(), False), (with_image, True)]:
+        schema = api.authoring_contract(Blueprint, ctx)
+        visual = schema["$defs"]["ExplanationSceneBrief"]["properties"]["visual_kind"]["anyOf"][0]["enum"]
+        assert ("annotated_image" in visual) is allowed
+        independent = schema["$defs"]["IndependentCheckSceneBrief"]["properties"]["visual_kind"]["anyOf"][0]["enum"]
+        assert "concept_map" not in independent and "annotated_image" not in independent
+    check = next(b for b in plan["scenes"] if b["purpose"] == "independent_check")
+    check["visual_kind"] = "concept_map"
+    with pytest.raises(ValueError, match="independent evidence"):
+        api.validate_draft(Blueprint, json.dumps(plan), with_image)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["invalid_draft", "unsupported_schema"])
+async def test_single_attempt_calibration_never_retries_or_falls_back(monkeypatch, failure):
+    from fastapi import HTTPException
+    for name, value in {
+        "GEMINI_API_KEY": "test", "GOOGLE_API_KEY": "", "OPENAI_API_KEY": "fallback",
+        "GROQ_API_KEY": "", "_provider_retry_at": 0, "_fallback_retry_at": 0,
+        "_groq_retry_at": 0,
+    }.items():
+        monkeypatch.setattr(api, name, value)
+    bad = valid_plan()
+    bad["scenes"][0]["evidence"] = None
+    error = openai.BadRequestError(
+        "response_format schema unsupported",
+        response=httpx.Response(400, request=httpx.Request("POST", "https://provider.test")),
+        body={"error": {"message": "schema unsupported"}},
+    )
+    client = MagicMock()
+    client.chat.completions.create = AsyncMock(side_effect=[error if failure == "unsupported_schema" else response(bad)])
+    manager = MagicMock()
+    manager.__aenter__ = AsyncMock(return_value=client)
+    manager.__aexit__ = AsyncMock(return_value=False)
+    with patch("openai.AsyncOpenAI", return_value=manager) as provider:
+        with pytest.raises(HTTPException):
+            await api.generate_json("Teach the topic.", Blueprint, context(), single_attempt=True)
+        assert provider.call_count == 1
+    assert client.chat.completions.create.await_count == 1

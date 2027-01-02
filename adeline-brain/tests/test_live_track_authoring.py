@@ -58,7 +58,7 @@ async def test_live_track_plans_and_teaches(track, topic, objective, grade):
         "rubric_contract": RUBRIC_CONTRACT_REVISION,
         "visual_contract": VISUAL_CONTRACT_REVISION,
     }
-    bp = await api.generate_json(PLAN_POLICY, Blueprint, context)
+    bp = await api.generate_json(PLAN_POLICY, Blueprint, context, single_attempt=True)
     # Run only the first explanation and the explicitly bound independent check.
     # The full sequence, paid fallback behavior and learning outcomes require
     # separate acceptance; avoid bulk generation merely to claim a pass.
@@ -68,7 +68,7 @@ async def test_live_track_plans_and_teaches(track, topic, objective, grade):
     for brief in (explanation, check):
         scene_context = {**context, "blueprint": bp.model_dump(), "requested_scene": brief.model_dump(),
                          "request": request.model_dump(mode="json"), "previous_scenes": previous}
-        rendered = await api.generate_json(SCENE_POLICY, Scene, scene_context)
+        rendered = await api.generate_json(SCENE_POLICY, Scene, scene_context, single_attempt=True)
         assert rendered.id == brief.id and rendered.type == brief.type
         previous.append(rendered.model_dump())
     print("LIVE_TRACK_AUTHORING", track, json.dumps({
@@ -118,7 +118,7 @@ async def test_live_cherokee_source_comparison():
         "visual_contract": VISUAL_CONTRACT_REVISION,
         "truth_policy_revision": TRUTH_POLICY_REVISION,
     }
-    bp = await api.generate_json(PLAN_POLICY, Blueprint, context)
+    bp = await api.generate_json(PLAN_POLICY, Blueprint, context, single_attempt=True)
     explanation = next(b for b in bp.scenes if b.purpose == "explain")
     practice = next(b for b in bp.scenes if b.purpose == "practice")
     check = next(b for b in bp.scenes if b.purpose in {"independent_check", "apply"}
@@ -131,7 +131,7 @@ async def test_live_cherokee_source_comparison():
             **context, "blueprint": bp.model_dump(), "requested_scene": brief.model_dump(),
             "request": request.model_dump(mode="json"), "previous_scenes": previous,
         }
-        rendered = await api.generate_json(SCENE_POLICY, Scene, scene_context)
+        rendered = await api.generate_json(SCENE_POLICY, Scene, scene_context, single_attempt=True)
         assert rendered.id == brief.id and rendered.type == brief.type
         previous.append(rendered.model_dump())
         if brief.id == practice.id:
