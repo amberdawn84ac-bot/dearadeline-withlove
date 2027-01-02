@@ -49,6 +49,7 @@ from app.curriculum.classroom_quality import (
 from app.curriculum.classroom_review import (
     ClassroomQualityPending, QualityReview, review_and_repair, scene_evidence_catalog,
 )
+from app.curriculum.fraction_evidence import fraction_delivery_context, fraction_lesson
 from app.curriculum.classroom_authoring_contract import (
     AUTHORING_SCENE_GROUPS as AUTHORING_SCENE_GROUPS,
     INTERACTION_AUTHORING_FIELDS as INTERACTION_AUTHORING_FIELDS,
@@ -274,6 +275,9 @@ async def generate_json(policy, schema, context):
 
     from app.services.classroom_assessment import Review, RubricReview, learner_evidence_catalog
 
+    if schema is Scene:
+        context = fraction_delivery_context(context)
+
     global _provider_retry_at, _fallback_retry_at, _groq_retry_at
     key = GEMINI_API_KEY or GOOGLE_API_KEY
     if not key and not OPENAI_API_KEY and not GROQ_API_KEY:
@@ -295,6 +299,17 @@ async def generate_json(policy, schema, context):
             ADELINE_CLASSROOM_PERSONA + "\n" + policy + "\n" + authoring_truth_policy(context) + "\nTEN TRACKS: "
             + ", ".join(t.value for t in Track)
             + "\nIntegrate only tracks with a substantive connection; never force all ten into one lesson."
+        )
+    if schema is Blueprint and fraction_lesson(context):
+        instructions += (
+            "\nFor independent_attempt and independent_check choose a written PBL scene with "
+            "mechanism, visual_kind and visual_reason null. Plan each as a task comparing two "
+            "given pairs of fractions of equal-sized wholes and explaining both decisions. "
+            "The server reserves concrete fresh inputs and neutral directions, so do not specify "
+            "any actual fractional operands in these brief titles, objectives, descriptions, "
+            "evidence or portfolio titles. The same rule applies to a subsequent equivalent-"
+            "fraction evidence-producing application. Visuals and worked examples belong in "
+            "ordinary explanation or practice, not the reserved independent stages."
         )
     # A map/outline has no source-binding fields; it plans inquiry, not citations.
     # The blueprint plans the source activity, and only the practice scene is
@@ -1759,3 +1774,4 @@ async def assess_response(
         raise HTTPException(
             503, "Your work is saved. Review is unavailable; retry the review later."
         ) from exc
+

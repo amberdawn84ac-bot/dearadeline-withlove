@@ -14,7 +14,7 @@ from app.schemas.api_models import Track
 CLASSROOM_VERSION = "openmaic-classroom-v1"
 CLASSROOM_AUTHORING_REVISION = "rich-lessons-v2"
 RUBRIC_CONTRACT_REVISION = "autonomous-rubrics-v1"
-VISUAL_CONTRACT_REVISION = "visual-first-v5"
+VISUAL_CONTRACT_REVISION = "visual-first-v6"
 TARGET_BINDING_REVISION = "scene-target-bindings-v1"
 
 TeachingRepresentation = Literal[
@@ -777,4 +777,5 @@ modeled side by side must make equal-sized wholes and equal subdivisions
 explicit (unless intentionally investigating different whole sizes); distinguish
 equivalent numbers from equal physical amounts.
 """
+
 

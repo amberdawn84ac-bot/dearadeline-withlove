@@ -9,6 +9,10 @@ from app.curriculum.classroom_quality import (
     validate_teaching_plan, validate_teaching_scene, portfolio_requested,
     validate_review_target_bindings, independent_evidence_scene,
 )
+from app.curriculum.fraction_evidence import (
+    constrain_fraction_scene_schema, fraction_delivery_rules, fraction_lesson,
+    validate_fraction_plan, validate_fraction_scene,
+)
 from app.curriculum.classroom_review import (
     QualityReview, checked_review_ids, resolve_quality_review, scene_evidence_catalog,
     validate_review_decisions, validate_repair_changes,
@@ -78,10 +82,11 @@ def validate_draft(schema, content, context):
                 brief,
                 context["previous_scenes"],
                 context["supplied_resources"],
-                # Existing in-progress authoring keeps its prior visual revision;
-                # only fresh v5 drafts get the expanded fraction rules.
-                strict_fraction_contract=context.get("visual_contract") == VISUAL_CONTRACT_REVISION,
+                # v5 remains strict for already-started drafts; v6 adds
+                # reserved independent data without rewriting either version's saved scenes.
+                strict_fraction_contract=context.get("visual_contract") in {"visual-first-v5", VISUAL_CONTRACT_REVISION},
             )
+            validate_fraction_scene(draft, context)
         if context.get("quality_repair_fields"):
             validate_repair_changes(
                 context["scene_being_revised"], draft.model_dump(),
@@ -101,10 +106,11 @@ def validate_draft(schema, content, context):
                 draft, context["runtime_capabilities"],
                 require_rubrics=context.get("rubric_contract") == RUBRIC_CONTRACT_REVISION,
                 require_portfolio=portfolio_requested(context),
-                require_visual_plan=context.get("visual_contract") in {"visual-first-v4", VISUAL_CONTRACT_REVISION},
-                strict_fraction_contract=context.get("visual_contract") == VISUAL_CONTRACT_REVISION,
+                require_visual_plan=context.get("visual_contract") in {"visual-first-v4", "visual-first-v5", VISUAL_CONTRACT_REVISION},
+                strict_fraction_contract=context.get("visual_contract") in {"visual-first-v5", VISUAL_CONTRACT_REVISION},
                 track=context["track"],
             )
+            validate_fraction_plan(draft, context)
     if schema is Blueprint and context.get("skill_binding_contract") == TARGET_BINDING_REVISION:
         validate_review_target_bindings(draft, context.get("curriculum_targets", []))
     if schema is QualityReview:
@@ -215,7 +221,7 @@ def scene_delivery_rules(context):
             '"pairs":[{"id":"p1","prompt":"First concrete prompt","match_id":"c1","reason":"Explain the first match."},'
             '{"id":"p2","prompt":"Second concrete prompt","match_id":"c2","reason":"Explain the second match."}]}.'
         )
-    return rules
+    return rules + fraction_delivery_rules(context)
 
 
 def authoring_contract(schema, context):
@@ -334,10 +340,15 @@ def authoring_contract(schema, context):
         for name, multiple, purposes in AUTHORING_SCENE_GROUPS:
             prefix = "".join(part.title() for part in name.split("_"))
             independent = name in {"initial_attempt", "independent_check"}
-            regular_types = ["quiz", "pbl"] if independent else ["slide", "quiz", "pbl"]
+            reserved = independent and fraction_lesson(context)
+            regular_types = (["pbl"] if reserved else ["quiz", "pbl"]) if independent else ["slide", "quiz", "pbl"]
             regular = scene_variant(
                 prefix + "SceneBrief", regular_types, purposes, {"type": "null"},
             )
+            if reserved:
+                fields = definitions[prefix + "SceneBrief"]["properties"]
+                fields["visual_kind"] = {"type": "null"}
+                fields["visual_reason"] = {"type": "null"}
             shape = regular if independent else {
                 "anyOf": [
                     regular,
@@ -512,6 +523,8 @@ def authoring_contract(schema, context):
                 "enum": [role["id"] for role in roster],
             }
 
+        constrain_fraction_scene_schema(contract, context)
+
     def strict(node):
         if isinstance(node, list):
             return [strict(item) for item in node]
@@ -546,4 +559,5 @@ def authoring_response_format(provider, schema, context):
             "schema": authoring_contract(schema, context),
         },
     }
+
 
