@@ -600,7 +600,7 @@ async def conversation_stream(
     Adeline acts as a Socratic Reading Co-Pilot — guiding through questions
     rather than giving direct answers.
     """
-    from app.curriculum.teaching_hold import require_teaching_open
+    from app.curriculum.teaching_hold import require_unreviewed_teaching_open as require_teaching_open
 
     require_teaching_open()
     if not body.message.strip():

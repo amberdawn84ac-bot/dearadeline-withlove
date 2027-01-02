@@ -3,6 +3,12 @@ import os
 import sys
 from unittest.mock import MagicMock, AsyncMock
 
+# Historical synthetic integration fixtures predate reviewed canonical imports.
+# These explicitly exercise only the test compatibility path; production and
+# development ignore this override. Exact-review regression tests set true.
+os.environ.setdefault("ADELINE_ENV", "test")
+os.environ.setdefault("CURRICULUM_EXACT_REVIEW_REQUIRED", "false")
+
 # Use in-memory storage for the slowapi rate limiter (limits library supports memory://).
 # Must be set before app.main is imported (which reads REDIS_URL at module level to
 # initialize the Limiter). We mock app.connections.redis_client separately so redis-py

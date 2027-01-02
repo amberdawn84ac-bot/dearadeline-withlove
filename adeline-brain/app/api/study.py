@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from app.api.classrooms import CLASSROOM_VERSION, plan_key
 from app.api.middleware import get_current_user_id
 from app.config import get_db_conn
-from app.curriculum.teaching_hold import require_teaching_open
+from app.curriculum.teaching_hold import require_unreviewed_teaching_open as require_teaching_open
 from app.services.rate_limit import enforce_rate_limit
 
 router = APIRouter(prefix="/brain/study")

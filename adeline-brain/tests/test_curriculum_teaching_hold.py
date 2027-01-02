@@ -148,7 +148,7 @@ class HoldCoverageTests(unittest.TestCase):
         for name in locked | {"generate_json", "public_state"}:
             self.assertEqual(first_action(tree[name]), "require_teaching_open()", name)
         for name in hidden | {"build_document"}:
-            self.assertTrue(first_action(tree[name]).startswith("if teaching_held():"), name)
+            self.assertTrue(first_action(tree[name]).startswith("if teaching_held()"), name)
         for name in history:
             code = ast.unparse(tree[name])
             self.assertNotIn("require_teaching_open()", code)

@@ -32,6 +32,7 @@ from app.curriculum.canonical_author import (
 )
 from app.curriculum.family_style import finalize_family_lesson, is_current_family_canonical
 from app.connections.canonical_store import canonical_store, canonical_slug, content_revision_of
+from app.curriculum.teaching_hold import require_unreviewed_teaching_open as require_teaching_open
 from app.connections.student_experience_store import student_experience_store
 from app.agents.adapter import adapt_canonical_for_student
 from app.services.resource_router import resource_router, ResourceQuery, resource_block_from_packet
@@ -615,6 +616,7 @@ async def _author(
 
 
 async def _stream(request: LessonRequest):
+    require_teaching_open()
     stream_started = time.perf_counter()
     request = _request_for_catalog_seed(request)
     slug = shared_family_canonical_slug(request)
@@ -625,29 +627,28 @@ async def _stream(request: LessonRequest):
         request.student_id, plan_item_id, slug,
         max_failures=EXPERIENCE_FAILURE_ESCALATION_THRESHOLD,
     )
-    if claim.state == "ready" and claim.record and _ready_draft_should_rebuild(claim.record, slug):
-        # A short-name authoring (e.g. queue topic "Poison Squad") missed the
-        # approved catalog unit, or saved a shell with the Harvey Wiley brief
-        # pasted in as the lesson. Rebuild; do not keep the mashup.
-        await student_experience_store.invalidate_ready(
-            request.student_id, plan_item_id,
-            "Replaced a short-name or empty draft with the approved catalog unit.",
-        )
-        claim = await student_experience_store.claim(
-            request.student_id, plan_item_id, slug,
-            max_failures=EXPERIENCE_FAILURE_ESCALATION_THRESHOLD,
-        )
     if claim.state == "ready" and claim.record:
+        # Publication and revision must be checked BEFORE invalidating or
+        # reauthoring a saved experience. During an outage, preserve the row
+        # without emitting its content or performing a write.
         current_canonical = await canonical_store.get(slug)
         expected_revision = content_revision_of(current_canonical)
         saved_revision = (claim.record.get("metadata") or {}).get("canonical_revision") or ""
-        if expected_revision and saved_revision != expected_revision:
-            await student_experience_store.invalidate_ready(request.student_id, plan_item_id, "canonical_revision_changed")
-            claim = await student_experience_store.claim(request.student_id, plan_item_id, slug)
-    if claim.state == "ready" and claim.record:
-        async for event in _emit_persisted(request, claim.record):
-            yield event
-        return
+        wrong_revision = bool(expected_revision and saved_revision != expected_revision)
+        if _ready_draft_should_rebuild(claim.record, slug) or wrong_revision:
+            reason = "canonical_revision_changed" if wrong_revision else "Replaced a short-name or empty draft with the approved catalog unit."
+            await student_experience_store.invalidate_ready(request.student_id, plan_item_id, reason)
+            claim = await student_experience_store.claim(
+                request.student_id, plan_item_id, slug,
+                max_failures=EXPERIENCE_FAILURE_ESCALATION_THRESHOLD,
+            )
+        if claim.state == "ready" and claim.record:
+            if wrong_revision and (claim.record.get("metadata") or {}).get("canonical_revision") != expected_revision:
+                yield _sse({"type": "error", "message": "The available lesson revision has changed. Please reopen it."})
+                return
+            async for event in _emit_persisted(request, claim.record):
+                yield event
+            return
     if not claim.claimed:
         # claim() refused this row. Either another request owns a fresh
         # generation, or the row has already failed too many times and must not
@@ -669,6 +670,12 @@ async def _stream(request: LessonRequest):
                 yield _sse({"type": "status", "message": "The shared experience is still being prepared safely…"})
             record = await student_experience_store.get(request.student_id, plan_item_id)
             if record and record["status"] == "ready":
+                # A concurrent worker's finish is not publication approval.
+                current_canonical = await canonical_store.get(slug)
+                expected_revision = content_revision_of(current_canonical)
+                if expected_revision and (record.get("metadata") or {}).get("canonical_revision") != expected_revision:
+                    yield _sse({"type": "error", "message": "The available lesson revision has changed. Please reopen it."})
+                    return
                 async for event in _emit_persisted(request, record):
                     yield event
                 return
@@ -874,6 +881,7 @@ async def _emit_persisted(request: LessonRequest, record: dict):
 @router.post("/build")
 async def build_experience(request: LessonRequest, authorization: str | None = Header(default=None)):
     await verify_student_access(request.student_id, authorization)
+    require_teaching_open()
     if request.sequence_policy == "HARD" and request.sequence_state != "READY":
         raise HTTPException(
             status_code=409,
@@ -895,9 +903,17 @@ async def read_experience(
 ):
     """Return the durable learner experience without entering the author path."""
     await verify_student_access(student_id, authorization)
+    require_teaching_open()
     response.headers["Cache-Control"] = "private, no-store, max-age=0"
     response.headers["Pragma"] = "no-cache"
+    # Classroom records use a different public projection and must never
+    # be returned as raw learner-experience JSON, if this retired router is
+    # mounted again in a future release.
+    if plan_item_id.startswith("openmaic-classroom-v1:"):
+        raise HTTPException(status_code=404, detail="Experience not found")
     record = await student_experience_store.get(student_id, plan_item_id)
+    if record and (record.get("metadata") or {}).get("format_version") == "openmaic-classroom-v1":
+        raise HTTPException(status_code=404, detail="Experience not found")
     if not record:
         raise HTTPException(status_code=404, detail="Experience has not been created")
     return record
@@ -907,6 +923,7 @@ async def read_experience(
 async def printable_experience(request: LessonRequest, authorization: str | None = Header(default=None)):
     """Render the same adapted canonical as a learner-facing printable dossier."""
     await verify_student_access(request.student_id, authorization)
+    require_teaching_open()
     slug = shared_family_canonical_slug(request)
     plan_item_id = request.plan_item_id or f"canonical:{slug}"
     persisted = await student_experience_store.get(request.student_id, plan_item_id)

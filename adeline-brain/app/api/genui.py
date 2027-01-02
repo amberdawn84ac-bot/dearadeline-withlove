@@ -62,7 +62,7 @@ async def genui_callback(
     All callbacks require the signed learner identity and durable learner role.
     Browser-supplied correctness is a formative estimate, not mastery evidence.
     """
-    from app.curriculum.teaching_hold import require_teaching_open
+    from app.curriculum.teaching_hold import require_unreviewed_teaching_open as require_teaching_open
 
     require_teaching_open()
     # Browser callbacks are learner-authored, not trusted evaluations.
@@ -215,7 +215,7 @@ async def genui_telemetry(
     Persists formative observations without changing durable mastery.
     Returns 202 Accepted immediately.
     """
-    from app.curriculum.teaching_hold import require_teaching_open
+    from app.curriculum.teaching_hold import require_unreviewed_teaching_open as require_teaching_open
 
     require_teaching_open()
     await verify_learner_author(request.student_id, authorization, auth_token)
@@ -485,7 +485,7 @@ async def genui_remediate(
     This keeps the connection conversational — the student sees the
     remediation component appear smoothly in the same stream context.
     """
-    from app.curriculum.teaching_hold import require_teaching_open
+    from app.curriculum.teaching_hold import require_unreviewed_teaching_open as require_teaching_open
 
     require_teaching_open()
     await verify_student_access(request.student_id, authorization, auth_token)

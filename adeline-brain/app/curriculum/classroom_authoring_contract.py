@@ -1,13 +1,17 @@
 """Provider response schemas and pedagogical validation, independent of route persistence."""
 import json
 
+from app.curriculum.adeline_teaching_standard import (
+    uses_teaching_standard, validate_standard_plan, validate_standard_scene,
+)
+
 from app.curriculum.classroom import (
     Blueprint, Scene, CLASSROOM_AUTHORING_REVISION, RUBRIC_CONTRACT_REVISION,
     TARGET_BINDING_REVISION, VISUAL_CONTRACT_REVISION,
 )
 from app.curriculum.classroom_quality import (
     validate_teaching_plan, validate_teaching_scene, portfolio_requested,
-    validate_review_target_bindings, independent_evidence_scene,
+    validate_review_target_bindings, independent_evidence_scene, VISUAL_KINDS, VISUAL_MODELS,
 )
 from app.curriculum.fraction_evidence import (
     constrain_fraction_scene_schema, fraction_delivery_rules, fraction_lesson,
@@ -88,6 +92,8 @@ def validate_draft(schema, content, context):
                 strict_fraction_contract=context.get("visual_contract") in {"visual-first-v5", VISUAL_CONTRACT_REVISION},
             )
             validate_fraction_scene(draft, context)
+            if uses_teaching_standard(context):
+                validate_standard_scene(draft, brief, visual_kinds=VISUAL_KINDS)
         if context.get("quality_repair_fields"):
             validate_repair_changes(
                 context["scene_being_revised"], draft.model_dump(),
@@ -112,6 +118,8 @@ def validate_draft(schema, content, context):
                 track=context["track"],
             )
             validate_fraction_plan(draft, context)
+            if uses_teaching_standard(context):
+                validate_standard_plan(draft, visual_kinds=VISUAL_KINDS, visual_models=VISUAL_MODELS)
     if schema is Blueprint and context.get("skill_binding_contract") == TARGET_BINDING_REVISION:
         validate_review_target_bindings(draft, context.get("curriculum_targets", []))
     if schema is QualityReview:

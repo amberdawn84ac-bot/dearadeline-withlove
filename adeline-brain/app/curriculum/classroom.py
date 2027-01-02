@@ -463,6 +463,28 @@ class Classroom(BaseModel):
         return self
 
 
+def public_blueprint(blueprint: Blueprint, *, include_scene_outline: bool = False) -> dict:
+    """Allowlisted learner outline; never serialize teacher-only rubrics or briefs.
+
+    Student-visible success criteria in the individual scenes remain available.
+    Private rubric evidence, concrete scoring examples, and planned solutions
+    stay in the validated durable blueprint used by the assessment service.
+    """
+    data = blueprint.model_dump(include={
+        "title", "understanding", "essential_question", "demonstration",
+        "integrated_tracks", "next_revisit", "roster",
+    })
+    if include_scene_outline:
+        data["scenes"] = [
+            brief.model_dump(include={
+                "id", "title", "type", "objective", "purpose", "review_targets",
+                "portfolio_title",
+            })
+            for brief in blueprint.scenes
+        ]
+    return data
+
+
 def public_classroom(classroom: Classroom, source_context=(), *, require_attempts=False, topic=""):
     from app.curriculum.interactive_models import redact_interaction
     from app.curriculum.scene_materials import attached_sources, available_sources, learner_source
@@ -488,9 +510,7 @@ def public_classroom(classroom: Classroom, source_context=(), *, require_attempt
             scene["question"].pop("explanation")
         if scene.get("interaction"):
             redact_interaction(scene["interaction"])
-    data["blueprint"].pop("scenes")
-    data["blueprint"].pop("teaching_design", None)
-    data["blueprint"].pop("class_quality_rubric", None)
+    data["blueprint"] = public_blueprint(classroom.blueprint)
     return data
 
 

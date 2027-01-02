@@ -157,8 +157,9 @@ async def test_ready_experience_refuses_unverified_publication_during_outage():
                     "content": "Saved synthetic payload"}],
         "metadata": {"required_standard_codes": ["ORIGINAL.STANDARD"]},
     }
-    author, resource_search = AsyncMock(), AsyncMock()
+    author, resource_search, invalidate = AsyncMock(), AsyncMock(), AsyncMock()
     with (
+        patch("app.api.experience_builder.student_experience_store.invalidate_ready", new=invalidate),
         patch("app.api.experience_builder.student_experience_store.claim",
               new=AsyncMock(return_value=GenerationClaim("ready", False, record))),
         patch("app.api.experience_builder.canonical_store.get",
@@ -171,6 +172,7 @@ async def test_ready_experience_refuses_unverified_publication_during_outage():
             async for frame in _stream(_request()):
                 frames.append(frame)
     assert not any("Saved synthetic payload" in frame for frame in frames)
+    invalidate.assert_not_awaited()
     author.assert_not_awaited()
     resource_search.assert_not_awaited()
 

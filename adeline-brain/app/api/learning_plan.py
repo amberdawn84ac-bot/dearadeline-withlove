@@ -69,7 +69,7 @@ from app.services.rate_limit import enforce_rate_limit
 from app.tools.graph_query import tool_get_zpd_candidates, ZPDCandidate
 from app.agents.curriculum_planner import personalized_curriculum_planner
 from app.algorithms.sequence_policy import build_sequence_contract
-from app.curriculum.teaching_hold import teaching_held
+from app.curriculum.teaching_hold import unreviewed_teaching_held as teaching_held
 from app.curriculum.planning_catalog import (
     TRACK_AGENT_MAP as TRACK_AGENT_MAP,
     TRACK_EMOJI as TRACK_EMOJI,

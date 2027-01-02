@@ -633,3 +633,6 @@ DO $$ BEGIN
     REVOKE EXECUTE ON FUNCTION public.redeem_invite_code(TEXT, TEXT) FROM anon, authenticated;
   END IF;
 END $$;
+
+-- 20270102_exact_curriculum_review: no historical row is auto-approved.
+ALTER TABLE "CanonicalLesson" ADD COLUMN IF NOT EXISTS "approvedReviewDigest" TEXT;

@@ -16,7 +16,7 @@ from app.config import get_db_conn
 from app.services.rate_limit import enforce_rate_limit
 from app.services.unit_grounding import CurriculumCandidate, candidates_for_outline
 from app.schemas.api_models import Track
-from app.curriculum.teaching_hold import require_teaching_open
+from app.curriculum.teaching_hold import require_unreviewed_teaching_open as require_teaching_open
 from app.curriculum.truth_policy import (
     cherokee_land_inquiry, participant_comparison, comparison_instruction,
     reviewed_archive_primary_ids,

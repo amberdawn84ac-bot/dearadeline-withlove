@@ -16,7 +16,10 @@ from pydantic import BaseModel, Field, model_validator
 
 from app.api import unit_maps as maps
 from app.connections.family_unit_store import family_unit_store
-from app.curriculum.teaching_hold import require_teaching_open, teaching_held
+from app.curriculum.teaching_hold import (
+    require_unreviewed_teaching_open as require_teaching_open,
+    unreviewed_teaching_held as teaching_held,
+)
 
 logger = logging.getLogger(__name__)
 

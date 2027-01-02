@@ -246,6 +246,13 @@ def review_target_ids(doc, scene_id):
 
 async def assess_saved_work(student_id, item_id, submission_key, generate):
     from app.api.classrooms import document_from, plan_key
+    from app.curriculum.exact_classroom_review import require_reviewed_classroom
+    from app.curriculum.teaching_hold import exact_review_required, require_teaching_open
+
+    require_teaching_open()
+    review_conn = None
+    review_tx = None
+    review_started = False
 
     conn = await get_db_conn()
     lock = int.from_bytes(
@@ -261,6 +268,14 @@ async def assess_saved_work(student_id, item_id, submission_key, generate):
             plan_key(item_id),
         )
         doc = document_from({"metadata": decoded(row["metadata"])}) if row else None
+        if exact_review_required():
+            # Keep a separate read-only transaction's publication row lock
+            # until every independent evidence evaluation has finished.
+            review_conn = await get_db_conn()
+            review_tx = review_conn.transaction()
+            await review_tx.start()
+            review_started = True
+            await require_reviewed_classroom(doc, conn=review_conn)
         attempt = await conn.fetchrow(
             'SELECT * FROM "EvidenceAttempt" WHERE "studentId"=$1 AND "submissionKey"=$2',
             student_id,
@@ -366,7 +381,17 @@ async def assess_saved_work(student_id, item_id, submission_key, generate):
             json.dumps(result),
         )
     finally:
-        await conn.execute("SELECT pg_advisory_unlock($1)", lock)
-        await conn.close()
+        try:
+            if review_started:
+                await review_tx.rollback()
+        finally:
+            try:
+                if review_conn is not None:
+                    await review_conn.close()
+            finally:
+                try:
+                    await conn.execute("SELECT pg_advisory_unlock($1)", lock)
+                finally:
+                    await conn.close()
     await refresh_learning_projection(student_id)
     return result
