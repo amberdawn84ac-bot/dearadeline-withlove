@@ -1,0 +1,87 @@
+{
+  "schema_version": "draft-source-locator-register-1",
+  "publication_status": "HOLD",
+  "source_index": "https://oklahoma.gov/education/services/standards-learning/oklahoma-academic-standards.html",
+  "source_versions_and_fingerprints": {
+    "computer_science": {
+      "filename": "2023-OAS-Computer-Science-Standards.pdf",
+      "version": "2023",
+      "case_id": "6ed690fa-d30a-4f89-82fb-83d2fa840326",
+      "title": "Oklahoma Academic Standards for Computer Science",
+      "pdf_url": "https://oklahoma.gov/content/dam/ok/en/osde/documents/services/literacy-policy-and-programs/oklahoma-academic-standards/2023-OAS-Computer-Science-Standards.pdf",
+      "pdf_sha256": "3db38166d7b4c7d6fdcac380e1151c948c0ac8a69e35ba795fe271109f7a3d71",
+      "case_url": "https://ok-satchel.commongoodlt.com/ims/case/v1p0/CFPackages/6ed690fa-d30a-4f89-82fb-83d2fa840326",
+      "case_sha256": "3e27d01fe4d3835785c217674d32668c507eaca38fb2b8979342777e70bb7ea8"
+    },
+    "financial_literacy": {
+      "filename": "2024-OAS-Personal-Financial-literacy-Standards.pdf",
+      "version": "2024",
+      "title": "Oklahoma Academic Standards for Personal Financial Literacy",
+      "pdf_url": "https://oklahoma.gov/content/dam/ok/en/osde/documents/services/literacy-policy-and-programs/oklahoma-academic-standards/2024-OAS-Personal-Financial-literacy-Standards.pdf",
+      "pdf_sha256": "833530524328d402e37a0fdf7766b48071a8622a38c1f59951524897f019e231"
+    },
+    "information_literacy": {
+      "filename": "2024-OAS-Information-Literacy-Standards.pdf",
+      "version": "2024",
+      "title": "Oklahoma Academic Standards for Information Literacy",
+      "pdf_url": "https://oklahoma.gov/content/dam/ok/en/osde/documents/services/literacy-policy-and-programs/oklahoma-academic-standards/2024-OAS-Information-Literacy-Standards.pdf",
+      "pdf_sha256": "0a869a433e232503ac4a610774aaf9b50b42440fd83632bd28bec81527e95574"
+    },
+    "education_technology": {
+      "filename": "2016-ISTE-Education-Technology-Standards.pdf",
+      "version": "2016",
+      "title": "ISTE Standards for Students (OSDE linked PDF)",
+      "pdf_url": "https://oklahoma.gov/content/dam/ok/en/osde/documents/services/literacy-policy-and-programs/oklahoma-academic-standards/2016-ISTE-Education-Technology-Standards.pdf",
+      "pdf_sha256": "85b32763682b236d44b5b7677b3785817033133c82574f88aa7139d7243caa2d"
+    }
+  },
+  "source_scope_counts": {
+    "computer_science": {
+      "HEADING": 242,
+      "TERMINAL": 244
+    },
+    "financial_literacy": {
+      "HEADING": 14,
+      "PARENT_WITH_EXPLICIT_SUBCLAUSES": 20,
+      "TERMINAL": 78
+    },
+    "information_literacy": {
+      "HEADING": 5,
+      "TERMINAL": 100
+    },
+    "education_technology": {
+      "HEADING": 7,
+      "TERMINAL": 28
+    }
+  },
+  "core_terminal_count": 423,
+  "specialization_terminal_count": 27,
+  "overlap": {
+    "baseline_commit": "ba80941e1e8f43a2dd46404860a61cd6e719bf35",
+    "seed_subject_counts": {
+      "Social Studies": 1620,
+      "Health": 172,
+      "Science": 660,
+      "Visual Arts & Entrepreneurship": 35,
+      "Biblical Worldview & Ethics": 35,
+      "Mathematics": 722,
+      "English Language Arts": 885
+    },
+    "exact_framework_subject_rows": {
+      "Computer Science": 0,
+      "Personal Financial Literacy": 0,
+      "Information Literacy": 0,
+      "Education Technology": 0
+    },
+    "semantic_overlap": "PENDING_SEPARATE_OBJECTIVE_CROSSWALK; never dedupe by code alone"
+  },
+  "limitations": [
+    "No source statement text is distributed; refer to signed source hash and exact PDF locator or CASE ID.",
+    "Existing application IDs untouched. Do not import this planning register as a runtime seed.",
+    "No teaching, mastery, assessment, prerequisite, or exact grade assignment approved.",
+    "IL printed page is physical PDF page minus one. Other PDFs use physical pages.",
+    "ISTE 2016 PDF is OSDE linked edition; do not substitute later CASE text/identifiers.",
+    "PFL letter locators derived from printed objective code plus letter; all parent objective scope must still be directly evidenced.",
+    "CS 7 ungraded crosscutting practices described on PDF page 4 are not extra terminal objectives; apply during lesson design."
+  ]
+}
