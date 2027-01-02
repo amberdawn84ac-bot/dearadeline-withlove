@@ -1,0 +1,208 @@
+{
+  "science": {
+    "pdf_url": "https://oklahoma.gov/content/dam/ok/en/osde/documents/services/literacy-policy-and-programs/oklahoma-academic-standards/2020-OAS-Science-Standards.pdf",
+    "sha256": "99590180611887b3549af3442d0f936ce0a9f127db7db0a02092d68297b3915b",
+    "pages": 175,
+    "case_package": "https://ok-satchel.commongoodlt.com/ims/case/v1p0/CFPackages/ccd9c4c1-5979-4e28-9bb6-8fa4d834f9e0",
+    "case_sha256": "a5ebca56bf7a94f6585471ddb72207172792d430606ae1503a24656a45d4ed89",
+    "case_document_title": "Oklahoma Academic Standards for Science (2020)",
+    "case_status": "Adopted",
+    "case_objectives": 232,
+    "pdf_distinct_codes": 232,
+    "pdf_only_codes": [],
+    "case_only_codes": [],
+    "scope_counts": {
+      "1": 10,
+      "2": 11,
+      "3": 15,
+      "4": 14,
+      "5": 14,
+      "6": 16,
+      "7": 19,
+      "8": 20,
+      "B": 22,
+      "CH": 13,
+      "EN": 16,
+      "ES": 16,
+      "K": 9,
+      "PH": 16,
+      "PK": 6,
+      "PS": 15
+    },
+    "source_locator_status": {
+      "CODE_AND_TEXT_LOCATED": 226,
+      "CODE_LOCATED_TEXT_REVIEW": 6
+    },
+    "raw_code_overlap_rows": 232,
+    "same_raw_code_normalized_statement_rows": 180
+  },
+  "social": {
+    "pdf_url": "https://oklahoma.gov/content/dam/ok/en/osde/documents/services/literacy-policy-and-programs/oklahoma-academic-standards/2019-OAS-Social-Studies-Standards.pdf",
+    "sha256": "125772aecf229bebdfc538eb0847c106978498494b9f81d86395da8005541db1",
+    "pages": 86,
+    "case_package": "https://ok-satchel.commongoodlt.com/ims/case/v1p0/CFPackages/dd27a125-2d86-417d-9ade-0e15e621719b",
+    "case_sha256": "e4fd28019b271af95b518f28f6f039c357b5849ad32899e8afd4b2e180e6dc54",
+    "case_document_title": "Oklahoma Academic Standards for Social Studies (2019)",
+    "case_status": "Adopted",
+    "case_objectives": 532,
+    "pdf_distinct_codes": 534,
+    "pdf_only_codes": [
+      "USG.3.10",
+      "USG.3.11"
+    ],
+    "case_only_codes": [],
+    "scope_counts": {
+      "1": 17,
+      "2": 19,
+      "3": 23,
+      "4": 13,
+      "5": 33,
+      "6": 30,
+      "7": 34,
+      "8": 63,
+      "E": 41,
+      "K": 19,
+      "OKH": 39,
+      "PK": 16,
+      "PS": 30,
+      "S": 30,
+      "USG": 31,
+      "USH": 29,
+      "WG": 30,
+      "WH": 37
+    },
+    "source_locator_status": {
+      "CODE_LOCATED_TEXT_REVIEW": 120,
+      "CODE_AND_TEXT_LOCATED": 412,
+      "PDF_ONLY_CASE_MISSING": 2
+    },
+    "raw_code_overlap_rows": 55,
+    "same_raw_code_normalized_statement_rows": 3
+  },
+  "finance": {
+    "pdf_url": "https://oklahoma.gov/content/dam/ok/en/osde/documents/services/standards-learning/mathematics/Math-of-Finance-Competencies.pdf",
+    "sha256": "853971766963af5633d4e71f1c89ff2efc316cef8187fc6406dbb136c48aa457",
+    "pages": 8,
+    "locator_count": 35,
+    "classification_counts": {
+      "PARENT_WITH_SUBTARGETS_REVIEW": 1,
+      "TERMINAL_CANDIDATE": 34
+    }
+  },
+  "algebra": {
+    "pdf_url": "https://oklahoma.gov/content/dam/ok/en/osde/documents/services/standards-learning/mathematics/Intermediate-Algebra-Competencies.pdf",
+    "sha256": "74766f39e293d9ba0ac066c6d84b862eb2dbecf07717a1757cdbd79a81a8e1b5",
+    "pages": 5,
+    "locator_count": 38,
+    "classification_counts": {
+      "TERMINAL_CANDIDATE": 38
+    }
+  },
+  "speaking": {
+    "pdf_url": "https://oklahoma.gov/content/dam/ok/en/osde/documents/services/standards-learning/oklahoma-academic-standards/public-speaking-competencies/Oklahoma%20Public%20Speaking%20Competencies.pdf",
+    "sha256": "6868d32b70ef09b436d4881df50b5fd69870ba680221c5a2b9826b59cc2695cb",
+    "pages": 4,
+    "locator_count": 24,
+    "classification_counts": {
+      "TERMINAL_CANDIDATE": 24
+    }
+  },
+  "creative": {
+    "pdf_url": "https://oklahoma.gov/content/dam/ok/en/osde/documents/services/standards-learning/oklahoma-academic-standards/creative-writing-competencies/Creative%20Writing%20Competencies%20OSDE%202025.pdf",
+    "sha256": "c6639819cb34600d62ca585d0c9202e40a570ecec0f69b84ac0e3440af2e2300",
+    "pages": 4,
+    "locator_count": 17,
+    "classification_counts": {
+      "NUMBERED_TARGET_WITH_SUBPARTS_REVIEW": 17
+    }
+  },
+  "myth": {
+    "pdf_url": "https://oklahoma.gov/content/dam/ok/en/osde/documents/services/standards-learning/oklahoma-academic-standards/Mythology%20Competencies%20OSDE%202026.pdf",
+    "sha256": "991665ae2c2711b44a67e5fb26448230a957e46cb80fcd13c75097933c547ffd",
+    "pages": 2,
+    "locator_count": 9,
+    "classification_counts": {
+      "NUMBERED_TARGET_WITH_SUBPARTS_REVIEW": 9
+    }
+  },
+  "ai": {
+    "pdf_url": "https://oklahoma.gov/content/dam/ok/en/osde/documents/services/standards-learning/computer-science/Emerging%20Tech%20and%20AI%20Competencies%20for%20CS%20Students.pdf",
+    "sha256": "6fd92cb79362aecf9549a7e15fc285fa78487537c531a6e6266e4976a9bed8ad",
+    "pages": 4,
+    "locator_count": 35,
+    "classification_counts": {
+      "TERMINAL_CANDIDATE": 35
+    }
+  },
+  "assessment": {
+    "pdf_url": "https://oklahoma.gov/content/dam/ok/en/osde/documents/services/assessments/assessment-webinar-recordings/26-27-assessment-updates/October%202026%20Assessment%20Updates.pdf",
+    "sha256": "d5636c05866fbdf9a18ad9e4a5195263f827c8ab80b643311a69666f3a450884",
+    "pages": 37
+  },
+  "science_2026_case": {
+    "case_package": "https://ok-satchel.commongoodlt.com/ims/case/v1p0/CFPackages/f06e484d-0b6e-4138-8126-07b83f5064a0",
+    "case_sha256": "e75952747cb9409c2ba0062f01a447815beb74adfbac4ea6e245d0b20dc65999",
+    "case_status": "Pending Implementation",
+    "coded_pe_rows": 262,
+    "shared_raw_codes": 232,
+    "only_2020": [],
+    "only_2026": [
+      "AR.ETS1.1",
+      "AR.ETS1.2",
+      "AR.ETS1.3",
+      "AR.PS1.3",
+      "AR.PS2.1",
+      "AR.PS2.2",
+      "AR.PS2.3",
+      "AR.PS2.6",
+      "AR.PS3.1",
+      "AR.PS3.3",
+      "AR.PS3.5",
+      "AR.PS4.1",
+      "AR.PS4.3",
+      "AR.PS4.5",
+      "EN.LS4.6",
+      "G35.ETS1.1",
+      "G35.ETS1.2",
+      "G35.ETS1.3",
+      "HS.ETS1.1",
+      "HS.ETS1.2",
+      "HS.ETS1.3",
+      "HS.ETS1.4",
+      "K2.ETS1.1",
+      "K2.ETS1.2",
+      "K2.ETS1.3",
+      "MS.ETS1.1",
+      "MS.ETS1.2",
+      "MS.ETS1.3",
+      "MS.ETS1.4",
+      "PS.PS4.5"
+    ],
+    "warning": "Raw code comparison only. Reconcile dimension, practices, clarifications and assessment boundaries individually."
+  },
+  "math_2022_case": {
+    "case_package": "https://ok-satchel.commongoodlt.com/ims/case/v1p0/CFPackages/18f39bc2-ca90-11ed-998f-0242ac160003",
+    "case_sha256": "77431925db5720fe2ad744ccad392478a37a6a7fdf0d413d24b3ad519d151707",
+    "case_objectives": 502,
+    "raw_code_overlap_rows": 502,
+    "same_raw_code_normalized_statement_rows": 454,
+    "scope_counts": {
+      "PK": 16,
+      "K": 27,
+      "1": 32,
+      "2": 36,
+      "3": 38,
+      "4": 41,
+      "5": 29,
+      "6": 38,
+      "7": 34,
+      "PA": 29,
+      "A1": 33,
+      "G": 23,
+      "A2": 42,
+      "PC": 36,
+      "S": 48
+    }
+  },
+  "baseline_seed_sha256": "d3a37df0e5422378a2f0516a0ba1400b4f602413475acf7d46cdede02c5fdf3f"
+}
