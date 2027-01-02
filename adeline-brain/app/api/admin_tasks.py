@@ -8,10 +8,14 @@ import sys
 from pathlib import Path
 from typing import Dict, Any, Optional
 
-from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks
+from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks, Header, Response
 from pydantic import BaseModel
 
 from app.schemas.api_models import UserRole
+from app.services.publication_review import (
+    ReviewApproval, ReviewConflict, ReviewForbidden, ReviewIncomplete, ReviewMissing,
+    approve_exact, review_detail,
+)
 from app.api.middleware import require_role, get_current_user_id
 
 logger = logging.getLogger(__name__)
@@ -453,28 +457,62 @@ async def list_pending_canonicals(
     return await canonical_store.list_pending()
 
 
+@router.get(
+    "/canonicals/{slug}/review",
+    dependencies=[Depends(require_role(UserRole.ADMIN))],
+)
+async def get_canonical_review(
+    slug: str, response: Response, user_id: str = Depends(get_current_user_id),
+) -> dict:
+    """Private reviewer inspection of the exact persisted payload and digest."""
+    from app.config import get_db_conn
+    response.headers["Cache-Control"] = "private, no-store"
+    conn = await get_db_conn()
+    try:
+        return await review_detail(conn, slug, user_id)
+    except ReviewMissing as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ReviewForbidden as exc:
+        raise HTTPException(403, str(exc)) from exc
+    finally:
+        await conn.close()
+
+
 @router.post(
     "/canonicals/{slug}/approve",
     dependencies=[Depends(require_role(UserRole.ADMIN))],
 )
 async def approve_canonical(
-    slug: str,
+    slug: str, body: ReviewApproval, response: Response,
+    authorization: str | None = Header(default=None),
     user_id: str = Depends(get_current_user_id),
 ) -> dict:
+    """Approve exactly the inspected revision, never a slug alone.
+
+    Require explicit bearer authorization for this sensitive write rather
+    than allowing an ambient cookie-only cross-site request.
     """
-    Approve a pending canonical lesson, making it live for all students.
-    Clears pendingApproval flag in DB and publishes to Redis cache.
-    """
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(401, "Explicit administrator bearer authorization required")
+    from app.config import get_db_conn
     from app.connections.canonical_store import canonical_store
-    approved = await canonical_store.approve(slug, approved_by=user_id)
-    if not approved:
-        from fastapi import HTTPException
-        raise HTTPException(
-            status_code=404,
-            detail=f"No pending canonical found for slug '{slug}'",
-        )
-    logger.info(f"[Admin] Canonical approved — {slug} by {user_id}")
-    return {"approved": True, "slug": slug, "approved_by": user_id}
+    response.headers["Cache-Control"] = "private, no-store"
+    conn = await get_db_conn()
+    try:
+        result = await approve_exact(conn, slug=slug, reviewer_id=user_id, approval=body)
+    except ReviewMissing as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ReviewForbidden as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except ReviewConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ReviewIncomplete as exc:
+        raise HTTPException(422, str(exc)) from exc
+    finally:
+        await conn.close()
+    await canonical_store.invalidate(slug)
+    logger.info("[Admin] Canonical reviewed revision approved — %s review=%s", slug, result["review_id"])
+    return result
 
 
 @router.post(
@@ -490,8 +528,8 @@ async def archive_canonical(
     """
     Archive (soft-delete) a canonical lesson by topic + track.
 
-    Marks pendingApproval=TRUE in DB so the next request regenerates it fresh,
-    and evicts the Redis cache entry. Use this to fix bad cached lessons without
+    Marks pendingApproval=TRUE in DB and evicts the Redis cache entry.
+    A new revision must be independently approved before teaching. Use this to fix bad cached lessons without
     losing xAPI foreign key references.
 
     Query params:
@@ -509,5 +547,5 @@ async def archive_canonical(
         "topic": topic,
         "track": track,
         "reason": reason,
-        "note": "Lesson will regenerate fresh on next student request." if archived else "Slug not found in DB; Redis evicted anyway.",
+        "note": "Lesson withheld until a reviewed revision is approved." if archived else "Slug not found in DB; Redis evicted anyway.",
     }

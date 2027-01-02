@@ -5,11 +5,11 @@ Two-layer storage:
   1. Redis (fast, in-memory) — checked first, written on DB miss
   2. PostgreSQL CanonicalLesson table — source of truth, survives Redis eviction
 
-Lookup: validate Redis revision against Postgres metadata, then use cached content.
-A revision mismatch reloads durable content; database failure withholds cached teaching.
-Write:  DB first → then Redis. Pending canonicals skip Redis until approved.
+Reviewed teaching reads from PostgreSQL's exact active review predicate.
+Redis remains a cache only; never use it to establish authorization or replace
+verified payload bytes. Writes always persist pending, even for callers using
+the former pending=False signature.
 """
-import asyncio
 import hashlib
 import json
 import logging
@@ -68,12 +68,7 @@ class CanonicalApprovalUnavailable(RuntimeError):
 
 class CanonicalStore:
     async def ready_slugs(self, slugs: list[str] | tuple[str, ...]) -> set[str]:
-        """Return approved canonicals the planner is allowed to open.
-
-        Database rows win. A repository canonical that already passes the current
-        family contract counts as ready when the database has no row yet, so a
-        household is not sent into a second authoring pass for that topic.
-        """
+        """Only exact, currently reviewed revisions are eligible for planning."""
         if teaching_held():
             return set()
         requested = list(dict.fromkeys(slug for slug in slugs if slug))
@@ -81,35 +76,21 @@ class CanonicalStore:
             return set()
         from app.config import get_db_conn
 
-        ready: set[str] = set()
         try:
             conn = await get_db_conn()
             try:
                 rows = await conn.fetch(
-                    'SELECT "topicSlug" FROM "CanonicalLesson" '
-                    'WHERE "topicSlug" = ANY($1::text[]) '
-                    'AND ("pendingApproval" IS FALSE OR "pendingApproval" IS NULL) '
-                    'AND "blocksJson" IS NOT NULL',
+                    'SELECT c."topicSlug" FROM "CanonicalLesson" c '
+                    'WHERE c."topicSlug" = ANY($1::text[]) '
+                    'AND canonical_review_is_active(c)',
                     requested,
                 )
-                ready = {str(row["topicSlug"]) for row in rows}
+                return {str(row["topicSlug"]) for row in rows}
             finally:
                 await conn.close()
         except Exception as exc:
-            logger.warning("[CanonicalStore] Ready-slug lookup failed; withholding teaching: %s", type(exc).__name__)
+            logger.warning("Canonical publication lookup unavailable: %s", type(exc).__name__)
             return set()
-
-        missing = [slug for slug in requested if slug not in ready]
-        if missing:
-            from app.curriculum.builtin_canonicals import builtin_canonical
-            from app.curriculum.family_style import is_current_family_canonical
-
-            for slug in missing:
-                record = builtin_canonical(slug)
-                blocks = (record or {}).get("blocks") or []
-                if record and not record.get("pending_approval") and is_current_family_canonical(blocks):
-                    ready.add(slug)
-        return ready
 
     async def _redis_get(self, slug: str) -> Optional[str]:
         try:
@@ -141,9 +122,8 @@ class CanonicalStore:
                 'SELECT id, topic, track, title, "blocksJson", "oasStandards", '
                 '"researcherActivated", "agentName", "contentRevision", "contractVersion", "stagesJson", "skillOpportunitiesJson", "sharedFactsJson", "sharedSourcesJson", "realWorldContractJson", '
                 'COALESCE("pendingApproval", FALSE) AS "pendingApproval", "needsReviewReason" '
-                'FROM "CanonicalLesson" '
-                'WHERE "topicSlug" = $1 '
-                'AND ("pendingApproval" IS FALSE OR "pendingApproval" IS NULL)',
+                'FROM "CanonicalLesson" c '
+                'WHERE c."topicSlug" = $1 AND canonical_review_is_active(c)',
                 slug,
             )
             if not row:
@@ -216,53 +196,19 @@ class CanonicalStore:
             await conn.close()
 
     async def get(self, slug: str) -> Optional[dict]:
-        """Redis, then Postgres, then a repository canonical.
+        """Authoritative exact-review read. Never serve a cache/builtin fallback.
 
-        A hand-authored repository lesson replaces either cache when its
-        content revision has moved. Otherwise a stored approved copy wins.
+        A database error is not a cache miss and must not trigger generation.
+        Learner-facing callers must also treat a true miss as pending review,
+        not as permission to generate a live lesson.
         """
         if teaching_held():
             raise CanonicalApprovalUnavailable("Teaching is held for review.")
-        raw = await self._redis_get(slug)
-        record = None
-        if raw:
-            try:
-                record = json.loads(raw)
-                logger.info(f"[CanonicalStore] Redis HIT — {slug}")
-            except (TypeError, ValueError):
-                record = None
-
         try:
-            if record is not None:
-                revision = await self._db_revision(slug)
-                if revision is None or revision['pendingApproval']:
-                    record = None
-                elif str(revision['contentRevision'] or '') != content_revision_of(record):
-                    record = await self._db_get(slug)
-            else:
-                record = await self._db_get(slug)
+            return await self._db_get(slug)
         except Exception as exc:
-            # A DB outage is not a cache miss. A stale cache can contain a
-            # retired revision; treating it as approved or missing is unsafe
-            # (a caller may regenerate a missing lesson at metered cost).
-            logger.warning("[CanonicalStore] Approval lookup unavailable: %s", type(exc).__name__)
+            logger.warning("Approval lookup unavailable: %s", type(exc).__name__)
             raise CanonicalApprovalUnavailable("Cannot verify canonical publication status.") from exc
-
-        from app.curriculum.builtin_canonicals import builtin_canonical
-        repository = builtin_canonical(slug)
-        if repository_copy_supersedes(record, repository):
-            logger.info("[CanonicalStore] Repository revision overrides cached canonical — %s", slug)
-            await self._redis_set(slug, json.dumps(repository))
-            return repository
-
-        if record:
-            await self._redis_set(slug, json.dumps(record))
-            return record
-
-        if repository:
-            logger.info(f"[CanonicalStore] BUILTIN HIT — {slug}")
-            await self._redis_set(slug, json.dumps(repository))
-        return repository
 
     async def _redis_delete(self, slug: str) -> None:
         try:
@@ -270,23 +216,22 @@ class CanonicalStore:
         except Exception as e:
             logger.warning(f"[CanonicalStore] Redis DELETE failed (non-fatal): {e}")
 
-    async def save(self, slug: str, record: dict, pending: bool = False) -> None:
-        """Write to DB first (durable), then Redis only if not pending."""
+    async def save(self, slug: str, record: dict, pending: bool = True) -> None:
+        """Authoring may write drafts only; approval has its own review transaction.
+
+        Keep the pending argument for compatibility, but never honor False.
+        The database fence independently enforces pending status.
+        """
         if not content_revision_of(record):
             revision_payload = {k:record.get(k) for k in ('blocks','stages','skill_opportunities','shared_facts','shared_sources','real_world_contract')}
             record['content_revision'] = hashlib.sha256(json.dumps(revision_payload,sort_keys=True,default=str).encode()).hexdigest()[:24]
         else:
             record['content_revision'] = content_revision_of(record)
-        await self._db_write(slug, record, pending=pending)
-        if not pending:
-            await self._redis_set(slug, json.dumps(record))
-        else:
-            await self._redis_delete(slug)
-        logger.info(
-            f"[CanonicalStore] Saved canonical — {slug} ({record['topic']}) pending={pending}"
-        )
-        if pending:
-            asyncio.create_task(_notify_review_needed(record))
+        await self._db_write(slug, record, pending=True)
+        await self._redis_delete(slug)
+        logger.info("Canonical draft stored — %s", slug)
+        # Webhook review notification may expose generated personalized content
+        # and cause duplicate alerts. Admin queue is authoritative; do not send it.
 
     async def invalidate(self, slug: str) -> None:
         """Evict canonical from Redis cache (non-fatal). Next request re-fetches from DB."""
@@ -298,8 +243,8 @@ class CanonicalStore:
         Soft-delete a canonical lesson: mark pendingApproval=TRUE in DB and evict Redis.
 
         Preserves the DB row so xAPI statements retain their foreign key references.
-        The record is invisible to canonical_store.get() (which filters pendingApproval=FALSE)
-        so the next lesson request triggers a full fresh generation.
+        The record is invisible to exact-review reads until a new review authorizes it.
+        Learner requests must not trigger fresh teaching or automatic publication.
 
         Returns True if a row was archived, False if slug was not found.
         """
@@ -326,26 +271,8 @@ class CanonicalStore:
         return archived
 
     async def approve(self, slug: str, approved_by: str = "") -> bool:
-        """Mark a pending canonical as approved: clear flag in DB, then publish to Redis."""
-        from app.config import get_db_conn
-        conn = await get_db_conn()
-        try:
-            result = await conn.execute(
-                'UPDATE "CanonicalLesson" '
-                'SET "pendingApproval" = FALSE, "needsReviewReason" = NULL, '
-                '"lastApprovedAt" = NOW(), "approvedBy" = $2, "updatedAt" = NOW() '
-                'WHERE "topicSlug" = $1 AND "pendingApproval" = TRUE',
-                slug, approved_by or None,
-            )
-            if result == "UPDATE 0":
-                return False
-            record = await self._db_get_any(slug)
-            if record:
-                await self._redis_set(slug, json.dumps(record))
-            logger.info(f"[CanonicalStore] Approved canonical — {slug} by {approved_by or 'unknown'}")
-            return True
-        finally:
-            await conn.close()
+        """Reject the former mutable-slug approval contract."""
+        raise CanonicalApprovalUnavailable("Exact independently reviewed snapshot approval is required.")
 
     async def _db_get_any(self, slug: str) -> Optional[dict]:
         """Fetch canonical regardless of pendingApproval status (for internal use)."""
@@ -390,13 +317,15 @@ class CanonicalStore:
         conn = await get_db_conn()
         try:
             rows = await conn.fetch(
-                'SELECT "topicSlug", topic, track, title, "needsReviewReason", "updatedAt" '
-                'FROM "CanonicalLesson" WHERE "pendingApproval" = TRUE '
+                'SELECT "topicSlug", topic, track, title, "needsReviewReason", "updatedAt", '
+                'canonical_review_digest(canonical_review_snapshot(c)) AS digest '
+                'FROM "CanonicalLesson" c WHERE "pendingApproval" = TRUE '
                 'ORDER BY "updatedAt" DESC',
             )
             return [
                 {
                     "slug": r["topicSlug"],
+                    "digest": r["digest"],
                     "topic": r["topic"],
                     "track": r["track"],
                     "title": r["title"],
@@ -422,9 +351,8 @@ class CanonicalStore:
         try:
             rows = await conn.fetch(
                 'SELECT "topicSlug", topic, title '
-                'FROM "CanonicalLesson" '
-                'WHERE track = $1::"Track" '
-                'AND ("pendingApproval" IS FALSE OR "pendingApproval" IS NULL) '
+                'FROM "CanonicalLesson" c '
+                'WHERE c.track = $1::"Track" AND canonical_review_is_active(c) '
                 'ORDER BY "updatedAt" DESC '
                 'LIMIT $2',
                 track, limit,

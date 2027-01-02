@@ -71,12 +71,13 @@ class CanonicalStoreHoldTests(unittest.IsolatedAsyncioTestCase):
         stale = {"title": "not approved", "content_revision": "old"}
         with (
             patch.dict(os.environ, {"CURRICULUM_TEACHING_HOLD": "false"}),
-            patch.object(self.store, "_redis_get", AsyncMock(return_value=json.dumps(stale))),
-            patch.object(self.store, "_db_revision", AsyncMock(side_effect=ConnectionError())),
+            patch.object(self.store, "_redis_get", AsyncMock(return_value=json.dumps(stale))) as cache_read,
+            patch.object(self.store, "_db_get", AsyncMock(side_effect=ConnectionError())),
             patch.object(self.store, "_redis_set", AsyncMock()) as cache_write,
         ):
             with self.assertRaises(self.mod.CanonicalApprovalUnavailable):
                 await self.store.get("slug")
+            cache_read.assert_not_awaited()
             cache_write.assert_not_awaited()
 
     async def test_database_outage_not_a_cache_miss_to_regenerate(self):

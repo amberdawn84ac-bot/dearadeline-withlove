@@ -313,7 +313,26 @@ model CanonicalLesson {
   agentName           String        @default("")
   generatedAt         DateTime      @default(now())
   updatedAt           DateTime      @updatedAt
-  pendingApproval     Boolean       @default(false)
+  pendingApproval     Boolean       @default(true)
+  activeReviewId      String?
+  reviewEpoch         BigInt        @default(0)
+  publicationReviews  CanonicalPublicationReview[] @relation("CanonicalPublicationReviews")
+  activePublicationReview CanonicalPublicationReview? @relation("ActivePublicationReview", fields: [activeReviewId], references: [id], onDelete: Restrict)
+}
+
+model CanonicalPublicationReview {
+  id                String   @id
+  canonicalId       String
+  digest            String
+  snapshot          Json
+  epoch             BigInt
+  reviewedBy        String
+  reviewNote        String
+  independentReview Boolean
+  reviewedAt        DateTime @default(now()) @db.Timestamptz
+  canonical         CanonicalLesson @relation("CanonicalPublicationReviews", fields: [canonicalId], references: [id], onDelete: Restrict)
+  activeFor         CanonicalLesson[] @relation("ActivePublicationReview")
+  @@index([canonicalId], map: "CanonicalPublicationReview_canonical_idx")
 }
 
 model InviteCode {
