@@ -54,6 +54,9 @@ async def test_planning_receives_and_preserves_actual_delivery_capabilities():
         "revisit_adds": "Connect mixture comparisons to a new representation.",
     }
     draft["scenes"][0].update(type="pbl", purpose="independent_attempt")
+    draft["scenes"][1].update(purpose="explain", visual_kind="table",
+                              visual_reason="Show both amounts side by side before and after doubling.")
+    draft["scenes"][2].update(purpose="practice")
     draft["scenes"][3].update(purpose="independent_check")
     generated = AsyncMock(return_value=Blueprint(**draft))
     conn = AsyncMock()

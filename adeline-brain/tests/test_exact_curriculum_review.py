@@ -3,7 +3,6 @@
 Synthetic payloads only; no real student, keys, provider, DB or network.
 """
 import ast
-import asyncio
 import importlib.util
 import json
 import os
@@ -19,7 +18,7 @@ from app.curriculum.classroom import Blueprint, Classroom, Scene, public_bluepri
 from app.curriculum.adeline_teaching_standard import TEACHING_STANDARD_REVISION, required_criteria, review_rubric
 from app.curriculum.fraction_classroom import fraction_classroom
 from app.curriculum.exact_classroom_review import matches_reviewed_classroom, require_reviewed_classroom
-from app.curriculum.teaching_hold import exact_review_required, require_unreviewed_teaching_open, require_teaching_open
+from app.curriculum.teaching_hold import exact_review_required, require_unreviewed_teaching_open
 
 ROOT = Path(__file__).resolve().parents[1]
 
