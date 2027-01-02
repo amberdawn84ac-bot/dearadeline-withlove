@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 790" width="360" height="790" role="img" aria-labelledby="title description">
+<title id="title">Creating an office, choosing a person, and leaving office</title>
+<desc id="description">Congress establishes federal departments by law. Under Article II, the president nominates officers and the Senate provides advice and consent as required. Once appointed, principal officers advise the president. Chronological examples: Washington won elections in 1789 and 1792; announced retirement in 1796; left the office in 1797; and a later amendment imposed limits on election in 1951. This is a teaching diagram, not an exhaustive process or time-scaled timeline.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" viewBox="0 0 8 8"><path d="M0 0 L8 4 L0 8z" fill="#315b4d"/></marker></defs>
+<rect width="360" height="790" rx="14" fill="#fffdf4"/>
+<g font-family="system-ui,sans-serif" fill="#193b32">
+<text x="20" y="32" font-size="23" font-weight="700">Leadership ≠ ownership</text>
+<text x="20" y="55" font-size="14">An office and the person who fills it</text>
+<g id="create-office" data-claim="H1,H2,H3,H8">
+<rect x="18" y="72" width="324" height="104" rx="10" stroke="#315b4d" stroke-width="2" fill="#e9f1e7"/>
+<path d="M34 108 L53 94 L72 108 Z M37 109V131 M46 109V131 M61 109V131 M70 109V131 M32 134H74" fill="none" stroke="#315b4d" stroke-width="3"/>
+<text x="86" y="105" font-size="17" font-weight="700">Congress creates offices</text>
+<text x="86" y="128" font-size="14">by law (e.g., Treasury, 1789)</text>
+<text x="86" y="151" font-size="12">H2, H3, H8 — establish by law</text>
+</g>
+<path d="M180 176 V192" stroke="#315b4d" stroke-width="2" marker-end="url(#arrow)"/>
+<g id="choose-person" data-claim="H1,H4">
+<rect x="18" y="197" width="324" height="111" rx="10" stroke="#315b4d" stroke-width="2" fill="#fff0cc"/>
+<circle cx="50" cy="228" r="12" fill="none" stroke="#315b4d" stroke-width="3"/><path d="M29 261Q50 235 71 261 M62 270L70 278L85 261" fill="none" stroke="#315b4d" stroke-width="3"/>
+<text x="92" y="227" font-size="17" font-weight="700">President nominates</text>
+<text x="92" y="249" font-size="15">Senate: advice and consent</text>
+<text x="92" y="272" font-size="14">H1, H4 — appointment process</text>
+<text x="92" y="291" font-size="12">for officers covered by Article II</text>
+</g>
+<path d="M180 308 V324" stroke="#315b4d" stroke-width="2" marker-end="url(#arrow)"/>
+<g id="advice" data-claim="H1,H9">
+<rect x="18" y="328" width="324" height="75" rx="10" stroke="#315b4d" stroke-width="2" fill="#e9f1e7"/>
+<path d="M31 343H73V368H48L38 378V368H31Z M40 351H63 M40 359H57" fill="none" stroke="#315b4d" stroke-width="2"/>
+<text x="86" y="353" font-size="17" font-weight="700">Officials advise</text>
+<text x="86" y="375" font-size="14">Example: cabinet letter, 1793</text>
+<text x="86" y="391" font-size="12">H9 — request for advice</text>
+</g>
+<text x="20" y="430" font-size="19" font-weight="700">Two elections, then a choice</text>
+<text x="20" y="449" font-size="12">Chronological sequence • spacing not to scale</text>
+<path d="M37 476V708" stroke="#315b4d" stroke-width="3"/>
+<g id="timeline-elections" data-claim="H7">
+<circle cx="37" cy="477" r="6" fill="#315b4d"/><text x="55" y="483" font-size="17" font-weight="700">1789</text><text x="122" y="483" font-size="14">Washington elected</text>
+<circle cx="37" cy="518" r="6" fill="#315b4d"/><text x="55" y="524" font-size="17" font-weight="700">1792</text><text x="122" y="524" font-size="14">Second election</text>
+</g>
+<g id="timeline-departure" data-claim="H5,H7">
+<circle cx="37" cy="560" r="6" fill="#315b4d"/><text x="55" y="565" font-size="17" font-weight="700">1796</text><text x="122" y="565" font-size="14">Announces retirement</text>
+<circle cx="37" cy="602" r="6" fill="#315b4d"/><text x="55" y="607" font-size="17" font-weight="700">1797</text><text x="122" y="607" font-size="14">Leaves office</text>
+<rect x="55" y="617" width="285" height="48" rx="7" fill="#e9f1e7"/><text x="64" y="636" font-size="14" font-weight="700">Precedent:</text><text x="64" y="653" font-size="14">example others can follow</text>
+</g>
+<g id="timeline-amendment" data-claim="H6">
+<circle cx="37" cy="701" r="6" fill="#a26a16"/><text x="55" y="707" font-size="17" font-weight="700">1951</text><text x="122" y="707" font-size="14">22nd Amendment ratified</text>
+<text x="55" y="729" font-size="14" font-weight="700">Binding constitutional rule</text>
+</g>
+<path d="M20 745h320" stroke="#a1ab97"/>
+<text x="20" y="765" font-size="12">Source cards H1–H9 in the reading; conceptual</text>
+<text x="20" y="780" font-size="12">diagram, not a complete appointment flowchart.</text>
+</g></svg>

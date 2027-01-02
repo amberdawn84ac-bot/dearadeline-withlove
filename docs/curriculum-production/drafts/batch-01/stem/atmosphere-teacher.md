@@ -1,0 +1,27 @@
+# Private teacher guide — atmosphere-water-v1
+Draft, NOT independently reviewed or approved. Do not publish teacher key to students. Release atmosphere-assessment.md separately after practice, without earlier notes.
+
+## Exact curriculum alignment and scope
+SCIENC_G5_5.ESS2.1 (CREATION_SCIENCE, Grade 5, 2026 Oklahoma Academic Standards for Science p64), verified terminal identity. Model Earth-system interactions; assessment boundary two systems at once. This unit directly teaches/assesses atmosphere and hydrosphere exchange in one context. Wider target coverage needs later independent transfer to a different pair and context, not declaring all Earth systems mastered. Source https://oklahoma.gov/content/dam/ok/en/osde/documents/services/standards-learning/science-engineering/Final%202026%20OAS-S%201-26.pdf#page=64 . Separate 2020/2026 crosswalk pending.
+Reviewed dependency FLEXIBLE_SUPPORT, no hard prerequisite. SCIENC_G2_2.ESS2.1 (wind/water land change) is one FEEDS_INTO edge. Diagnose air/water/land familiarity, teach/reinforce if needed; no invented prerequisite. cs-001 is early observational practice, cs-007 geology, cs-008 matter in grade band 6–8; none is an atmosphere-specific local concept or earned here. Layer recall is enrichment.
+
+## Session guide
+Day 1 diagnostic: child describes familiar air/water, predicts outside moisture. If struggling, use familiar nonexamples, label two systems, ask for own new prediction. No mastery from a prompt.
+Day 2 use equal cups, dry exterior initially, same environment. Cold exterior may show more drops; humidity and temperatures matter so no guaranteed result. Moist air condenses onto chilled surface if cool enough. Visible water alone doesn't rule out spill; comparison/wiping improves evidence. If null, log it; inspect USGS explanatory source (https://www.usgs.gov/water-science-school/science/condensation-and-water-cycle, Common examples section) or repeat in suitable room without fabricated data. Distinguish direct observation and inference.
+Day 3 practice: evaporation liquid to water vapor, still water; cloud appearance due to condensed droplets or ice; rain requires growth/falling conditions. Reteach "cold makes water from nothing", "cloud is visible gas", "all clouds rain" via physical paper tokens that remain water, state/location changes. Recheck with new wet towel or cold window example, not day 4. 
+Norman figure caption identifies panel b, 2016-04-26 12 UTC; an instrument profile cannot establish global climate or every layer. External raw numeric data not extracted/QC verified, no quantitative labels. Primary assessment evidence is actual learner experiment log. Original linked source not republished. Weather observation optional; no unsafe weather chasing.
+Adult material and access accommodations allowed, no solving. Document support.
+## Day 4 independent assessment
+Criterion-specific 0 absent/incorrect, 1 partial, 2 independently meets:
+- C1: two systems, relevant air/surface water components, directional exchange for evaporation and condensation on cool surface. 2 all correct; 1 incomplete; 0 incorrect.
+- C2: mechanisms: surface liquid becomes vapor; sufficiently cooled vapor becomes liquid; no water creation or assertion that exact tub molecules landed on lid. 2 both processes and reasoning; 1 one correct; 0 incorrect.
+- C3: actual timed observation or honest null, correctly links evidence/limit; 2 truthful evidence and distinction; 1 weak link; 0 missing/fabricated.
+- C4: realistic model limitation and plausible tub alternative with method to check (leak inspection, controlled water level). 2 both; 1 one; 0 neither.
+Author proposal: all four criteria must meet independently, no sum offsets core misconceptions or absent evidence. Human reviewer inspects original submitted evidence, records assistance.
+Example (keep private): arrow from tub surface water to air represents evaporation; arrow from moisture in air to lid drops represents condensation. They are water transitions but not proof specific tub molecules reached lid. If actual cold cup drops appeared at minute 5, evidence supports inference; a null is not proof. Cup model does not measure vapor concentration or reproduce cloud dynamics. Test for leakage and record levels.
+## Delayed transfer
+7–10 days: dew on grass/cool ground and a damp cloth drying as new context; independent two-system model and explain reverse transfer. Later ask different system-pair model of wind moving dry soil, with safe tabletop observation/context and own evidence. No wider standard/course mastery merely because these tasks were scheduled.
+## Family readiness variations
+K–2 draw current sky and one moisture observation, compare another day. 3–5 core as ready. 6–8 design same-cup control and explain energy/gravity; G6 solar/gravity water-cycle objective not fully taught here. 9–12 inspect research caption/figure, sampling and limitations; outline what evidence is needed for climate comparisons. No HS credits or extra target identity from extension. Same process in different complexity, separate individual work.
+## Independent release requirements
+Freeze exact file hashes; independent reviewer inspect factual claims and captions, regenerate visuals, review 2-system boundary, solve novel checks without key, verify teacher key not leaked, print and test mobile 320px reflow and alt text. Use EvidenceAttempt/EvidenceEvaluation append-only existing ledger, not clicks or time. No self-approval, new runtime canonical, or production publication. Status NOT_REVIEWED.

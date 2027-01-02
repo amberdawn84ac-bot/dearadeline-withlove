@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 675" width="360" height="675" role="img" aria-labelledby="title description">
+<title id="title">Evidence-based inference from The Fox and the Grapes</title>
+<desc id="description">The fox repeatedly tries to reach grapes, then calls them sour after failing. A possible inference is he may be protecting his pride. The reasoning is that his evaluation changes after the failure. The alternative that he believed they were sour is possible but there is no reported tasting. The fable does not prove his exact thoughts.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" viewBox="0 0 8 8"><path d="M0 0 L8 4 L0 8Z" fill="#315b4d"/></marker></defs>
+<rect width="360" height="675" rx="14" fill="#fffdf4"/>
+<g font-family="system-ui,sans-serif" fill="#193b32">
+<text x="20" y="34" font-weight="700" font-size="23">Clues are not conclusions</text>
+<text x="20" y="55" font-size="14">Worked example: The Fox &amp; the Grapes</text>
+<g id="text-clues" data-claim="E1">
+<rect x="16" y="74" width="328" height="124" rx="12" fill="#e9f1e7" stroke="#315b4d" stroke-width="2"/>
+<path d="M31 101Q49 92 67 101V154Q49 145 31 154Z M67 101Q85 92 99 101V154Q85 145 67 154Z" fill="none" stroke="#315b4d" stroke-width="2"/>
+<circle cx="52" cy="123" r="5" fill="#8467aa"/><circle cx="60" cy="131" r="5" fill="#8467aa"/><circle cx="46" cy="131" r="5" fill="#8467aa"/>
+<text x="114" y="104" font-size="17" font-weight="700">1. Notice details</text>
+<text x="114" y="127" font-size="15">Repeated tries to reach fruit.</text>
+<text x="114" y="148" font-size="15">Calls grapes sour after failing.</text>
+<text x="114" y="178" font-size="13">Text details • E1</text>
+</g>
+<path d="M180 198V217" stroke="#315b4d" stroke-width="2" marker-end="url(#arrow)"/>
+<g id="inference" data-claim="E1-I">
+<rect x="16" y="222" width="328" height="106" rx="12" fill="#fff0cc" stroke="#315b4d" stroke-width="2"/>
+<path d="M35 238L48 262L69 254L85 262L98 238L95 288L67 307L38 288Z" fill="#e6a45d" stroke="#7a4f27" stroke-width="2"/><circle cx="52" cy="275" r="2.7"/><circle cx="80" cy="275" r="2.7"/><path d="M61 291L67 295L73 291" fill="none" stroke="#315b4d" stroke-width="2"/>
+<text x="114" y="249" font-size="17" font-weight="700">2. Infer an idea</text>
+<text x="114" y="274" font-size="15">Maybe he is protecting</text>
+<text x="114" y="293" font-size="15">his pride.</text>
+<text x="114" y="314" font-size="13">Interpretation, not stated fact</text>
+</g>
+<path d="M180 328V347" stroke="#315b4d" stroke-width="2" marker-end="url(#arrow)"/>
+<g id="link-reason" data-claim="E1-R">
+<rect x="16" y="352" width="328" height="105" rx="12" fill="#e9f1e7" stroke="#315b4d" stroke-width="2"/>
+<path d="M34 393C28 377 47 370 56 379L83 406C95 420 80 438 67 425L53 412 M69 398L83 412" fill="none" stroke="#315b4d" stroke-width="4" stroke-linecap="round"/>
+<text x="114" y="379" font-size="17" font-weight="700">3. Link reasoning</text>
+<text x="114" y="404" font-size="15">He changes his judgment</text>
+<text x="114" y="424" font-size="15">after his attempts fail.</text>
+<text x="114" y="444" font-size="13">Why the clue supports the idea</text>
+</g>
+<path d="M180 457V475" stroke="#315b4d" stroke-width="2" marker-end="url(#arrow)"/>
+<g id="consider-limit" data-claim="E1-L">
+<rect x="16" y="480" width="328" height="126" rx="12" fill="#f2e9f2" stroke="#315b4d" stroke-width="2"/>
+<circle cx="68" cy="525" r="27" fill="none" stroke="#315b4d" stroke-width="3"/>
+<text x="58" y="539" font-size="37" font-weight="700">?</text>
+<text x="114" y="506" font-size="17" font-weight="700">4. Test a possibility</text>
+<text x="114" y="530" font-size="15">Maybe he really thought</text>
+<text x="114" y="550" font-size="15">they were sour.</text>
+<text x="114" y="572" font-size="15">No tasting is described.</text>
+<text x="114" y="592" font-size="13">We cannot know his exact thoughts.</text>
+</g>
+<path d="M20 626H340" stroke="#a1ab97"/>
+<text x="20" y="645" font-size="12">E1: The Æsop for Children, Library of Congress.</text>
+<text x="20" y="661" font-size="12">Use the reading link; no answer for the new task here.</text>
+</g></svg>

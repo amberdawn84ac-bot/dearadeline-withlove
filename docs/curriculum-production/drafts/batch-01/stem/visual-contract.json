@@ -1,0 +1,14 @@
+{
+  "status": "DRAFT_UNREVIEWED",
+  "authoring_runtime": "offline SVG proof of concept, not a runtime integration",
+  "visuals": [
+    {"file": "atmosphere-layers.svg", "target": "SCIENC_G5_5.ESS2.1", "role":"orientation/enrichment, not target assessment", "claim_ids":["A1","A2"], "reveal":["ground and troposphere", "stratosphere", "mesosphere", "thermosphere", "exosphere"], "scale":"conceptual order only; no boundary altitude labels"},
+    {"file": "atmosphere-water-cycle.svg", "target": "SCIENC_G5_5.ESS2.1", "role":"worked conceptual model", "claim_ids":["A3","A4","A5"], "reveal":["water systems and energy","1 evaporation","2 condensation","3 possible precipitation"], "access":"on-screen text, tactile token tracing, print and own oral explanation", "assessment":"hide worked graphic; blank model plus evidence"},
+    {"file": "fraction-models.svg", "target":"MATHEM_G4_4.N.3.1", "role":"worked visual", "claim_ids":["M1"], "reveal":["same whole, halves", "repartition fourths", "aligned shade"], "render":"equal 240 units; shaded endpoint on both x=150", "assessment":"hide worked picture"},
+    {"file": "fraction-line.svg", "target":"MATHEM_G4_4.N.3.1", "role":"worked visual", "claim_ids":["M1"], "reveal":["0–1 line", "thirds ticks", "sixths ticks", "coincident marker"], "render":"x=30+240(a/b), both 2/3 and 4/6 at x=190", "assessment":"fresh independent line"}
+  ],
+  "proposed_interactions": [
+    {"target":"MATHEM_G4_4.N.3.1","name":"split every equal part","inputs":{"denominator":{"min":1,"max":12,"integer":true},"numerator":"integer 0..denominator","factor":{"min":1,"max":3,"integer":true}},"formula":"new numerator = a*k; new denominator = b*k; integer cross products unchanged","invariants":["same whole extent", "new count <= 36", "same shaded endpoint", "same number-line coordinate", "labels derived from integer state"], "example":"2/3, k=2 -> 4/6, same exact position", "reset":"1/2, factor 2", "fallback":"paper strips and physical ruler","not_evaluated":"live UI, keyboard, focus, touch, print"},
+    {"target":"SCIENC_G5_5.ESS2.1","name":"qualitative water-state narrative","inputs":["reveal step","reset"],"states":["surface liquid","air vapor","condensed liquid droplets (ice may form separately)","possible precipitation"],"invariants":["token remains water","conditional precipitation, not a predictor","no invented measured values"],"fallback":"move labeled paper water token across system cards","not_evaluated":"live UI, keyboard, focus, touch, print"}
+  ]
+}
