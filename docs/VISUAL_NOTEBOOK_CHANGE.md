@@ -43,3 +43,9 @@ review, source materials and existing activity requirements remain available.
   release remains blocked until a clean build, CI, and deployed verification.
   No paid generation or real student access occurred. No database migration or
   recovery step is needed for this presentation-only patch.
+
+Preview follow-up: Vercel built the first candidate successfully, but its
+canonical-origin middleware redirected even the public sample to production.
+The preview-only exact /sample-lesson exception preserves all production and
+protected route redirects; an isolated middleware test covers these boundaries.
+This does not permit preview sessions or real student access.

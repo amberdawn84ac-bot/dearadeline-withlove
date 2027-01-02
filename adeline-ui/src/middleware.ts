@@ -26,7 +26,9 @@ export async function middleware(request: NextRequest) {
     request.nextUrl.hostname.endsWith('.vercel.app') &&
     !pathname.startsWith('/api') &&
     !pathname.startsWith('/brain/') &&
-    !pathname.startsWith('/_next')
+    !pathname.startsWith('/_next') &&
+    // The account-free sample is the only preview page we expose for visual QA.
+    !(process.env.VERCEL_ENV === 'preview' && pathname === '/sample-lesson')
   ) {
     const canonicalUrl = request.nextUrl.clone();
     canonicalUrl.protocol = 'https:';
