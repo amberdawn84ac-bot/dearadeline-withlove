@@ -1,0 +1,34 @@
+# Owner authorized one synthetic mathematics test, no retries, no live DB.
+# Packaging-only branch. Do not merge. Checkout the verified release candidate.
+name: V7 one-shot synthetic mathematics calibration
+on:
+  push:
+    branches: [codex/v7-math-calibration-once]
+permissions:
+  contents: read
+concurrency:
+  group: v7-math-calibration-once
+  cancel-in-progress: false
+jobs:
+  calibrate:
+    if: ${{ github.event.created && github.run_attempt == 1 && github.repository == 'amberdawn84ac-bot/dearadeline-withlove' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 604613aa12320f568a65cb3cf85b10e5a0c76806
+          persist-credentials: false
+      - name: Verify exact tested application commit
+        run: test "$(git rev-parse HEAD)" = "604613aa12320f568a65cb3cf85b10e5a0c76806"
+      - name: Build disposable provider-only runner
+        run: docker build -f adeline-brain/tests/Dockerfile.live-instructional -t adeline-v7-math-test adeline-brain
+      - name: Execute the one authorized case
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          if [ -z "$OPENAI_API_KEY" ]; then
+            echo "No repository OpenAI test credential configured; no provider call made."
+            exit 2
+          fi
+          docker run --rm --restart=no -e OPENAI_API_KEY -e LIVE_TEST_CONFIRMED=1 -e LIVE_TRACK=APPLIED_MATHEMATICS adeline-v7-math-test
