@@ -19,7 +19,8 @@ class StudyHoldTests(unittest.IsolatedAsyncioTestCase):
         guard=node.body[0]
         self.assertIsInstance(guard,ast.If)
         node.body=[guard,ast.Raise(exc=ast.Call(func=ast.Name(id="ReachedDownstream",ctx=ast.Load()),args=[],keywords=[]))]
-        class ReachedDownstream(Exception): pass
+        class ReachedDownstream(Exception):
+            pass
         env={"Action":object,"Depends":lambda x:None,"get_current_user_id":lambda:None,
             "require_teaching_open":require_teaching_open,"ReachedDownstream":ReachedDownstream}
         exec(compile(ast.fix_missing_locations(ast.Module(body=[node],type_ignores=[])),"<study-hold>","exec"),env)
@@ -33,4 +34,5 @@ class StudyHoldTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(ReachedDownstream):
                     await env["update"](SimpleNamespace(action=action),"synthetic")
 
-if __name__=="__main__": unittest.main()
+if __name__=="__main__":
+    unittest.main()
