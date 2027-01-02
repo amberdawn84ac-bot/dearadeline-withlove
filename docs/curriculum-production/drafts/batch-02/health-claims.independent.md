@@ -1,0 +1,4 @@
+# Independent check — what would count as evidence?
+DRAFT, release only after instruction. Fictional records, not real advice:
+A community flyer claims an unnamed routine helps every participant. It lists no original source. A vendor's flyer says a pretend object improves student wellness, based on an anonymous endorsement. A fictional service advertises that everyone who visits benefits, and reports 8 of 10 selected repeat visitors said they were satisfied; no nonreturning visitors were included.
+For each of the three, identify the precise claim, current evidence, one limitation and a meaningful independent check. Explain how a source's interest might matter without proving it is wrong. What can the record show? What cannot be concluded? State a safe next step when evidence is insufficient. Do not discuss your health, use products or recommend treatment. Use original text or voice/diagram with equivalent evidence.

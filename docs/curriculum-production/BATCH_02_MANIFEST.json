@@ -1,0 +1,25 @@
+{
+  "approved_revision": null,
+  "artifacts": {
+    "blank-field-journal.md": "7d67b75635f6825315345aa0d1f64a74fc2eaa94fce187659bcaf02d61128f8f",
+    "build_visuals.py": "570591e5d80ed1e79827c510d637fe19897a7a34b449e99f915d5012d0168865",
+    "government-scarcity.independent.md": "c59191c7325474175517fcf454e5ae0a91ded7347a192fcefe23d2998ce1aa17",
+    "government-scarcity.student.md": "ca7ec656d94ebc388d9da61a05ebf14c71b7385704230874705d658985705174",
+    "government-scarcity.svg": "ecb01b58d3521aa37b99379b510356de4fe542d61898473b8939afed83ae11e3",
+    "government-scarcity.teacher.md": "513406f4798e7bc6a37d3d4d08996deef1e1a64c5db2823944d826223a9bf8af",
+    "health-claims.independent.md": "b6a73eeb0369557fdfca3fcfe33a49b6d30d3c642884532b68bdb51b514c2303",
+    "health-claims.student.md": "9374a24b8210418eee36faf45d9cc6486b514b909ec88f113e03f874c9c74ae3",
+    "health-claims.svg": "27449adb76206ed16fa69ab9fdcdcf893127c8178e0efaebb34be8d9ada38016",
+    "health-claims.teacher.md": "981915fc8dd4c486c5bcd6963ee02f65b6672808f911ee1099978c440696a24c",
+    "homestead-water.independent.md": "3aa702cf3f949e8b71feab22d66f44f9390343e74e63174e620ffc7e0537e778",
+    "homestead-water.student.md": "8a855fe0acb4d6a7b41308a468471a4ac134c9839651ec77313af5b766fe8f2d",
+    "homestead-water.svg": "5bae9813ec6c4eaf2dd16b64c7bbbe389141eb4ecf1ddd91ef74a6c1b248f1f2",
+    "homestead-water.teacher.md": "543d11469471849f7f1ffe0162d3bda06f37ff6c349c5bf0891e77894b2377d5",
+    "justice-patterns.independent.md": "a323c7dd0f963beb03f1e926d81f0c0abdc036c1f0ecb68387047b9580e71d9c",
+    "justice-patterns.student.md": "74cabef1defbc6455b93a790553e8a88c6567389d5b15d2f3ef68edb50fd4912",
+    "justice-patterns.svg": "5957411dfc82b30b29e0b0db0a9b5bbe0aed8b543316572174841367777877bd",
+    "justice-patterns.teacher.md": "36f921c70b0585f4760971cc753dd73d22c2e573f019b33a1c557cc662163854"
+  },
+  "release_status": "HOLD",
+  "review_status": "INITIAL_INDEPENDENT_REVIEW_REPAIRS_NOT_FULLY_RETESTED"
+}
