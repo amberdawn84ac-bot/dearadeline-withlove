@@ -32,10 +32,11 @@ async def test_live_failure_replaced_by_verified_visual_and_no_provider(native):
     assert elements["equivalent-point"].values == [0, .5, 1]
     assert elements["equivalent-point"].labels[1] == "1/2 = 2/4"
     assert [(a.kind, a.target_id) for a in actual.actions[:3]] == [
-        ("reveal", "equal-half"), ("reveal", "equal-fourths"), ("reveal", "equivalent-point")
+        ("focus", "equal-half"), ("reveal", "equal-fourths"), ("reveal", "equivalent-point")
     ]
     assert "BOTH halves" in actual.actions[1].text
     assert "each of its three parts" in actual.worked_example
+    assert "three fourths and six eighths" in actual.learner_task
     assert "same positive" in actual.key_points[-1]
     assert "prove" in actual.family_roles["high_school"]
     assert (actual.interaction.kind if actual.interaction else None) == ("fraction_compare" if native else None)
@@ -56,3 +57,17 @@ def test_keeps_previous_contract_and_unrelated_curriculum():
     assert verified_fraction_explanation({**stage, "request": other, "curriculum_targets": []}) is None
     assert verified_fraction_explanation({**stage, "visual_contract": VISUAL_CONTRACT_REVISION,
                                           "requested_scene": _scene_context(context, "practice")["requested_scene"]}) is None
+
+
+@pytest.mark.asyncio
+async def test_reviewer_cannot_force_unverified_prose_or_fake_a_repair():
+    from fastapi import HTTPException
+    context, _ = _case()
+    stage = _scene_context(context, "explain")
+    scene = Scene.model_validate(verified_fraction_explanation(stage))
+    stage.update(scene_being_revised=scene.model_dump(), quality_repair_fields=["content"])
+    with patch("openai.AsyncOpenAI", side_effect=AssertionError("must not reach provider")) as provider:
+        with pytest.raises(HTTPException) as error:
+            await api.generate_json("Repair the scene.", Scene, stage, single_attempt=True)
+        assert error.value.status_code == 502
+        provider.assert_not_called()

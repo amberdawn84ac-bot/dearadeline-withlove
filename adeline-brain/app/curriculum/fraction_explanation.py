@@ -26,7 +26,8 @@ def verified_fraction_explanation(context):
                 "target_id": target, "text": words}
 
     actions = [
-        reveal("equal-half", "Start with one whole strip divided into two equal parts. One part is shaded: 1/2."),
+        {"role_id": teacher, "kind": "focus", "focus": "visual", "target_id": "equal-half",
+         "text": "Start with one whole strip divided into two equal parts. One part is shaded: 1/2."},
         reveal("equal-fourths", "On an identical strip, subdivide BOTH halves into two equal parts each. Now there are four equal parts, two shaded: 2/4. The shaded length has not changed."),
         reveal("equivalent-point", "Both fractions reach the same point, halfway from zero to one. Different names, same number."),
         {"role_id": teacher, "kind": "speak", "focus": "content",
@@ -37,7 +38,7 @@ def verified_fraction_explanation(context):
                         "text": "Predict what will happen if you change the second strip from two fourths to three fourths. Run the comparison and explain what changed."})
     else:
         actions.append({"role_id": teacher, "kind": "pause", "focus": "task",
-                        "text": "Now sketch equal-length strips to show the same idea with thirds and sixths."})
+                        "text": "Now sketch equal-length strips to test the same idea with three fourths and six eighths."})
     interaction = ({"kind": "fraction_compare",
                     "prediction_prompt": "Predict whether the shaded amounts are still equal when you change the second strip from two fourths to three fourths.",
                     "observation_prompt": "Compare the two shaded lengths and explain how the numerical result agrees with the picture. Restore two fourths and check again."}
@@ -70,14 +71,14 @@ def verified_fraction_explanation(context):
                            "Divide each of its three parts into two equal smaller parts on the second rectangle "
                            "and keep the original shaded region. There are now six equal parts, two shaded. "
                            "The equal area shows 1/3 = 2/6. Numerator and denominator were each multiplied by two."),
-        "learner_task": ("Sketch two identical strips showing one third and two sixths, mark their shared endpoint, "
+        "learner_task": ("Sketch two identical strips showing three fourths and six eighths, mark their shared endpoint, "
                          "and explain why subdivision preserves the value."
                          + (" Use the interactive comparison to test what happens when only the shaded count changes." if native else "")),
         "success_criteria": ["Use identical wholes and equal parts within each whole.",
                              "Explain the unchanged shaded amount and same multiplication factor."],
         "family_roles": {
-            "elementary": "Draw or fold two equal-length strips into thirds and sixths. Shade equal lengths and point to their common endpoint.",
-            "middle": "Label thirds and sixths on equal strips; write the multiplication of both numerator and denominator and explain why the value stays unchanged.",
+            "elementary": "Draw or fold two equal-length strips into fourths and eighths. Shade equal lengths and point to their common endpoint.",
+            "middle": "Label fourths and eighths on equal strips; write the multiplication of both numerator and denominator and explain why the value stays unchanged.",
             "high_school": "Using a/b with a positive denominator, prove that multiplying numerator and denominator by the same positive integer preserves the quotient. Explain why equal fraction values need not mean equal physical amounts if wholes differ.",
         },
         "interaction": interaction,
