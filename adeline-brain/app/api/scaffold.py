@@ -54,6 +54,9 @@ async def scaffold_response(body: ScaffoldRequest, student_id: str = Depends(get
       BORED      → Elevation Response with higher-order challenge
       IN_ZPD     → Socratic Response to keep the student moving
     """
+    from app.curriculum.teaching_hold import require_teaching_open
+
+    require_teaching_open()
     logger.info(
         f"[/lesson/scaffold] student={student_id} "
         f"topic='{body.topic}' track={body.track.value}"
@@ -180,6 +183,9 @@ async def ask_context(body: AskContextRequest, current_user_id: str = Depends(ge
     Returns a brief explanation (2-3 sentences) plus a follow-up question
     to check understanding or invite deeper thinking.
     """
+    from app.curriculum.teaching_hold import require_teaching_open
+
+    require_teaching_open()
     logger.info(
         f"[/lesson/ask-context] student={body.student_id} "
         f"topic='{body.lesson_topic}' snippet_len={len(body.snippet)}"

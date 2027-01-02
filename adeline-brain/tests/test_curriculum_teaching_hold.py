@@ -162,6 +162,15 @@ class HoldCoverageTests(unittest.TestCase):
             self.assertEqual(first_action(tree[name]), "require_teaching_open()", name)
         planned = ast.unparse(functions("app/api/curriculum.py")["plan_family_unit"])
         self.assertLess(planned.index("require_teaching_open()"), planned.index("conn = await get_db_conn()"))
+        for path, names in {
+            "scaffold": ("scaffold_response", "ask_context"),
+            "genui": ("genui_callback", "genui_telemetry", "genui_remediate"),
+            "conversation": ("conversation_stream",),
+        }.items():
+            routes = functions(f"app/api/{path}.py")
+            for name in names:
+                body = routes[name].body
+                self.assertEqual(ast.unparse(body[2]), "require_teaching_open()", name)
         tree = functions("app/services/weekly_planning.py")
         self.assertEqual(first_action(tree["prepare"]), "require_teaching_open()")
         self.assertTrue(first_action(tree["scheduled_weekly_packs"]).startswith("if teaching_held():"))
