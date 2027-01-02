@@ -69,6 +69,7 @@ from app.services.rate_limit import enforce_rate_limit
 from app.tools.graph_query import tool_get_zpd_candidates, ZPDCandidate
 from app.agents.curriculum_planner import personalized_curriculum_planner
 from app.algorithms.sequence_policy import build_sequence_contract
+from app.curriculum.teaching_hold import teaching_held
 from app.curriculum.planning_catalog import (
     TRACK_AGENT_MAP as TRACK_AGENT_MAP,
     TRACK_EMOJI as TRACK_EMOJI,
@@ -741,6 +742,20 @@ async def _attach_evidence_practice(plan: LearningPlanResponse, lessons: list[In
 
 
 async def _attach_individual_lessons(plan: LearningPlanResponse, *, refresh_family: bool = False) -> LearningPlanResponse:
+    if teaching_held():
+        # Cached Today plans can carry old assignment text. Keep the route,
+        # objective IDs and academic snapshot, but don't turn any saved
+        # lesson into active teaching. This is a read projection only.
+        def unavailable(suggestion):
+            return suggestion.model_copy(update={"canonical_ready": False})
+
+        return plan.model_copy(update={
+            "individual_lessons": [],
+            "suggestions": [unavailable(s) for s in plan.suggestions],
+            "individual_skills": [unavailable(s) for s in plan.individual_skills],
+            "family_investigations": [unavailable(s) for s in plan.family_investigations],
+            "family_investigation": unavailable(plan.family_investigation) if plan.family_investigation else None,
+        })
     if refresh_family:
         grade = plan.placement.working_grade if plan.placement else "8"
         candidates = plan.individual_skills or plan.suggestions

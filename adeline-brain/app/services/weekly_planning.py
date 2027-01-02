@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from app.api import unit_maps as maps
 from app.connections.family_unit_store import family_unit_store
+from app.curriculum.teaching_hold import require_teaching_open, teaching_held
 
 logger = logging.getLogger(__name__)
 
@@ -167,6 +168,7 @@ def bind_sources(guide, supplied, *, require_primary=False):
 
 
 async def prepare(owner, request):
+    require_teaching_open()
     from app.curriculum.truth_policy import (
         cherokee_land_inquiry, participant_comparison, comparison_instruction,
         reviewed_archive_primary_ids,
@@ -298,6 +300,8 @@ async def scheduled_weekly_packs():
 
     # Hold a session advisory lock across an invocation so multiple workers cannot
     # independently spend provider credits preparing the same batch.
+    if teaching_held():
+        return  # No scheduled generation or writes during cutover.
     async with maps.database() as conn:
         if not await conn.fetchval("SELECT pg_try_advisory_lock(91420825)"):
             return

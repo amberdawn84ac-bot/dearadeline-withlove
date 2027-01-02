@@ -6,7 +6,7 @@ Two-layer storage:
   2. PostgreSQL CanonicalLesson table — source of truth, survives Redis eviction
 
 Lookup: validate Redis revision against Postgres metadata, then use cached content.
-A revision mismatch reloads durable content; database failure allows cache fallback.
+A revision mismatch reloads durable content; database failure withholds cached teaching.
 Write:  DB first → then Redis. Pending canonicals skip Redis until approved.
 """
 import asyncio
@@ -17,6 +17,7 @@ import os
 from typing import Optional
 
 from app.connections.redis_client import redis_client
+from app.curriculum.teaching_hold import teaching_held
 
 logger = logging.getLogger(__name__)
 REDIS_PREFIX = "canonical:"
@@ -61,6 +62,10 @@ def canonical_slug(topic: str, track: str) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()[:32]
 
 
+class CanonicalApprovalUnavailable(RuntimeError):
+    """Authoritative publication status is unavailable; never treat it as a draft miss."""
+
+
 class CanonicalStore:
     async def ready_slugs(self, slugs: list[str] | tuple[str, ...]) -> set[str]:
         """Return approved canonicals the planner is allowed to open.
@@ -69,6 +74,8 @@ class CanonicalStore:
         family contract counts as ready when the database has no row yet, so a
         household is not sent into a second authoring pass for that topic.
         """
+        if teaching_held():
+            return set()
         requested = list(dict.fromkeys(slug for slug in slugs if slug))
         if not requested:
             return set()
@@ -89,7 +96,8 @@ class CanonicalStore:
             finally:
                 await conn.close()
         except Exception as exc:
-            logger.warning("[CanonicalStore] Ready-slug lookup failed; using repository canonicals: %s", exc)
+            logger.warning("[CanonicalStore] Ready-slug lookup failed; withholding teaching: %s", type(exc).__name__)
+            return set()
 
         missing = [slug for slug in requested if slug not in ready]
         if missing:
@@ -213,6 +221,8 @@ class CanonicalStore:
         A hand-authored repository lesson replaces either cache when its
         content revision has moved. Otherwise a stored approved copy wins.
         """
+        if teaching_held():
+            raise CanonicalApprovalUnavailable("Teaching is held for review.")
         raw = await self._redis_get(slug)
         record = None
         if raw:
@@ -232,7 +242,11 @@ class CanonicalStore:
             else:
                 record = await self._db_get(slug)
         except Exception as exc:
-            logger.warning("[CanonicalStore] DB unavailable; using cached or repository content: %s", exc)
+            # A DB outage is not a cache miss. A stale cache can contain a
+            # retired revision; treating it as approved or missing is unsafe
+            # (a caller may regenerate a missing lesson at metered cost).
+            logger.warning("[CanonicalStore] Approval lookup unavailable: %s", type(exc).__name__)
+            raise CanonicalApprovalUnavailable("Cannot verify canonical publication status.") from exc
 
         from app.curriculum.builtin_canonicals import builtin_canonical
         repository = builtin_canonical(slug)
@@ -266,6 +280,8 @@ class CanonicalStore:
         await self._db_write(slug, record, pending=pending)
         if not pending:
             await self._redis_set(slug, json.dumps(record))
+        else:
+            await self._redis_delete(slug)
         logger.info(
             f"[CanonicalStore] Saved canonical — {slug} ({record['topic']}) pending={pending}"
         )
@@ -399,6 +415,8 @@ class CanonicalStore:
         Used for ZPD auto-selection when no explicit topic is provided.
         Returns list of dicts with topicSlug, topic, title.
         """
+        if teaching_held():
+            return []
         from app.config import get_db_conn
         conn = await get_db_conn()
         try:

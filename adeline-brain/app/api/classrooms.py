@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field, ValidationError
 
 from app.agents.persona import ADELINE_CLASSROOM_PERSONA
+from app.curriculum.teaching_hold import require_teaching_open, teaching_held
 from app.curriculum.truth_policy import (
     TRUTH_POLICY_REVISION, authoring_truth_policy, comparison_instruction,
     cherokee_land_inquiry, participant_comparison, reviewed_archive_primary_ids,
@@ -218,6 +219,7 @@ def classroom_position(doc):
 
 
 def public_state(record):
+    require_teaching_open()
     doc = document_from(record)
     if not doc:
         raise HTTPException(404, "No new exploration has been planned yet.")
@@ -274,6 +276,7 @@ def public_state(record):
 
 
 async def generate_json(policy, schema, context):
+    require_teaching_open()
     if schema is Scene:
         try:
             context = fraction_delivery_context(context)
@@ -683,6 +686,8 @@ async def build_heartbeat(student_id, item_id):
 
 
 async def build_document(student_id, item_id):
+    if teaching_held():
+        return  # Do not start a provider call or change a saved classroom during the hold.
     record = await student_experience_store.get(student_id, plan_key(item_id))
     initial = document_from(record)
     if not initial:
@@ -875,6 +880,7 @@ async def build_document(student_id, item_id):
 async def get_classroom(
     student_id: str, plan_item_id: str, response: Response = None, _user=Depends(verify_student_access)
 ):
+    require_teaching_open()
     if response is not None:
         response.headers["Cache-Control"] = "private, no-store"
     return public_state(
@@ -889,6 +895,7 @@ async def prepare_classroom(
     body: ClassroomRequest,
     _user=Depends(verify_student_access),
 ):
+    require_teaching_open()
     from app.services.rate_limit import enforce_rate_limit
 
     await enforce_rate_limit("classroom-build", student_id, limit=8)
@@ -1170,6 +1177,7 @@ async def save_classroom_draft(
     student_id: str, plan_item_id: str, body: ClassroomDraftBody, response: Response,
     _user=Depends(verify_learner_author),
 ):
+    require_teaching_open()
     response.headers["Cache-Control"] = "private, no-store"
     conn = await get_db_conn()
     try:
@@ -1254,6 +1262,7 @@ async def save_classroom_position(
     response: Response,
     _user=Depends(verify_learner_author),
 ):
+    require_teaching_open()
     response.headers["Cache-Control"] = "private, no-store"
     conn = await get_db_conn()
     try:
@@ -1307,6 +1316,7 @@ async def save_response(
     body: Submission,
     _user=Depends(verify_learner_author),
 ):
+    require_teaching_open()
     conn = await get_db_conn()
     try:
         async with conn.transaction():
@@ -1497,6 +1507,8 @@ async def save_response(
 
 @router.get("/{student_id}")
 async def list_classrooms(student_id: str, _user=Depends(verify_student_access)):
+    if teaching_held():
+        return []  # Saved-work history remains separately available.
     conn = await get_db_conn()
     try:
         rows = await conn.fetch(
@@ -1591,6 +1603,7 @@ async def converse(
     body: CoachRequest,
     _user=Depends(verify_learner_author),
 ):
+    require_teaching_open()
     from app.services.rate_limit import enforce_rate_limit
 
     await enforce_rate_limit("classroom-conversation", student_id, limit=20)
@@ -1706,6 +1719,7 @@ async def scene_materials(
     body: MaterialRequest,
     _user=Depends(verify_student_access),
 ):
+    require_teaching_open()
     from app.curriculum.scene_materials import (
         MATERIAL_POLICY,
         MaterialDraft,
@@ -1780,6 +1794,7 @@ async def assess_response(
     body: AssessmentRequest,
     _user=Depends(verify_student_access),
 ):
+    require_teaching_open()
     from app.services.classroom_assessment import assess_saved_work
     from app.services.rate_limit import enforce_rate_limit
 
