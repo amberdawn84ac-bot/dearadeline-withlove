@@ -486,3 +486,47 @@ it('retries an unsent question with its recovered key after a provider failure',
   expect(mocks.saveDraft).not.toHaveBeenCalled();
 });
 
+
+const visualTracks = ['CREATION_SCIENCE','HEALTH_NATUROPATHY','HOMESTEADING','GOVERNMENT_ECONOMICS','JUSTICE_CHANGEMAKING','DISCIPLESHIP','TRUTH_HISTORY','ENGLISH_LITERATURE','APPLIED_MATHEMATICS','CREATIVE_ECONOMY'] as const;
+it.each(visualTracks)('uses the same notebook and independent work gate for %s', track => {
+  mocks.submit.mockClear();
+  const illustrated: ClassroomScene = { ...scene, type: 'slide', question: null, response_required: true,
+    key_points: ['Observation and inference differ.'],
+    visual: { reading: 'Follow the order shown.', elements: [{ id:'process', type:'process', text:'Investigation', alt:'Two ordered steps.', labels:['Observe','Explain'] }] },
+  };
+  const pages: ClassroomState = { ...state, classroom: { ...state.classroom!,
+    blueprint: { ...state.classroom!.blueprint, integrated_tracks:[track] },
+    scenes:[illustrated,state.classroom!.scenes[1]],
+  } };
+  const print = vi.spyOn(window,'print').mockImplementation(()=>{});
+  render(<ClassroomPlayer state={pages} studentId="child" itemId="unit" grade="8" />);
+  expect(screen.getByRole('button',{name:'Visual notebook'})).toHaveAttribute('aria-pressed','true');
+  expect(screen.getByRole('region',{name:'Notebook key ideas'})).toHaveTextContent('Observation and inference differ.');
+  expect(screen.getByText('Observe')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Your response'),{target:{value:'My independent work'}});
+  fireEvent.click(screen.getByRole('button',{name:'Reading'}));
+  expect(screen.getByText(illustrated.content)).toBeVisible();
+  expect(screen.getByLabelText('Your response')).toHaveValue('My independent work');
+  fireEvent.click(screen.getByRole('button',{name:'Guided teaching'}));
+  expect(screen.getByText(illustrated.content)).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:'Print notes'}));
+  expect(print).toHaveBeenCalledTimes(1);
+  expect(screen.getByLabelText('Your response').closest('[data-notebook-print]')).toBeNull();
+  expect(screen.getByRole('button',{name:'Next'})).toBeDisabled();
+  expect(mocks.submit).not.toHaveBeenCalled();
+  print.mockRestore();
+});
+
+it('does not reveal staged material by changing modes or offer a premature print', () => {
+  const illustrated: ClassroomScene = {...scene,type:'slide',question:null,actions:[{role_id:'adeline',kind:'reveal',target_id:'hidden',text:'Now reveal the model.'}], visual:{reading:'Interpret the model.',elements:[{id:'hidden',type:'fraction_area',text:'Hidden model',alt:'Half',values:[1,2]}]}};
+  const pages = {...state,classroom:{...state.classroom!,scenes:[illustrated]}};
+  render(<ClassroomPlayer state={pages} studentId="child" itemId="unit" grade="8" />);
+  for(const mode of ['Reading','Guided teaching','Visual notebook']){
+    fireEvent.click(screen.getByRole('button',{name:mode}));
+    expect(screen.queryByText('Hidden model')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button',{name:'Print notes'})).not.toBeInTheDocument();
+  }
+  fireEvent.click(screen.getByRole('button',{name:'Show the teaching steps'}));
+  expect(screen.getByText('Hidden model')).toBeVisible();
+  expect(screen.getByRole('button',{name:'Print notes'})).toBeVisible();
+});

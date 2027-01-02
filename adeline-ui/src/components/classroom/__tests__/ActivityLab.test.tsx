@@ -146,3 +146,14 @@ it('adjusts fraction partitions atomically, compares exact amounts and restores 
   expect(screen.getByLabelText('Shaded parts in B')).toHaveValue('3');
   expect(screen.getByLabelText('Your observations')).toHaveValue('B is now a whole.');
 });
+
+it('illustrates air compression only after prediction, retaining the same particle count', () => {
+  const lab: ClassroomScene = {...scene, interaction:{...scene.interaction!,kind:'air_volume'}};
+  const saved = {text:prediction, activity:{stage:'prediction' as const,prediction,inputs:{},trials:[]}};
+  const {container} = render(<ActivityLab scene={lab} saved={saved} saving={false} onSave={vi.fn()} onDirty={vi.fn()}/>);
+  expect(container.querySelectorAll('[data-air-particle]')).toHaveLength(24);
+  fireEvent.change(screen.getByLabelText('Volume'),{target:{value:'20'}});
+  expect(screen.getByRole('img',{name:/same number of particles in 20 mL/})).toBeVisible();
+  expect(container.querySelectorAll('[data-air-particle]')).toHaveLength(24);
+  expect(screen.getByText('Pressure').parentElement).toHaveTextContent('253.31 kPa');
+});

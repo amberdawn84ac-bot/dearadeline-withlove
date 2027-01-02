@@ -87,9 +87,9 @@ function FractionArea({element}:{element: VisualElement}) {
         <div className="border-b-2 border-current">{n}</div><div>{d}</div>
       </div>
       <div>
-        <div role="img" aria-label={n+' of '+d+' equal parts shaded'} className="grid h-20 overflow-hidden rounded-lg border-2 border-[#183d32]" style={{gridTemplateColumns:'repeat('+d+', minmax(0, 1fr))'}}>
-          {Array.from({length:d},(_,i)=><span aria-hidden="true" key={i} data-shaded={i<n} className={'border-r border-[#183d32] last:border-r-0 '+(i<n?'bg-[#37654b]':'bg-[#fff9ec]')}/>)}
-        </div>
+        <svg role="img" aria-label={n+' of '+d+' equal parts shaded'} viewBox="0 0 360 76" className="w-full">
+          {Array.from({length:d},(_,i)=><rect aria-hidden="true" key={i} data-shaded={i<n} x={3+i*354/d} y="3" width={354/d} height="70" fill={i<n?'#37654b':'#fff9ec'} stroke="#183d32" strokeWidth="1.5"/>)}
+        </svg>
         <p className="mt-2 text-sm text-center">{n} of {d} equal parts of one whole</p>
       </div>
     </div>
@@ -117,22 +117,40 @@ function OrderedVisual({element}:{element: VisualElement}) {
     <p className="mt-3 text-sm leading-6">{element.alt}</p>
   </>;
 }
-export default function SceneVisual({ visual, activeId, hiddenIds = [] }: { visual: Visual; activeId?: string | null; hiddenIds?: string[] }) {
-  return <section aria-label="Visual explanation" className="space-y-4">
+function LayerSketch({element}: {element: VisualElement}) {
+  const labels = element.labels ?? [];
+  const palette = ['#dce9ee', '#c3dcd5', '#e7d7aa', '#acbca9'];
+  return <>
+    <figcaption className="mb-3 font-serif text-xl font-semibold">{element.text || 'Cross-section'}</figcaption>
+    <ol aria-label="Layers from top to bottom" className="space-y-1">
+      {labels.map((label,i) => <li key={i} className="grid grid-cols-[minmax(64px,1fr)_minmax(0,2fr)] items-center gap-3">
+        <svg viewBox="0 0 100 64" className="h-16 w-full" aria-hidden="true">
+          <path d="M3 2Q50 -2 97 2L97 62Q50 66 3 62Z" fill={palette[i % palette.length]} stroke="#36584e" strokeWidth="1.5"/>
+          <path d="M13 19Q50 9 87 19M13 39Q50 29 87 39" fill="none" stroke="#36584e" strokeOpacity=".3" strokeLinecap="round"/>
+          <circle cx="50" cy="32" r="11" fill="#fffdf7" stroke="#36584e"/>
+          <text x="50" y="36" textAnchor="middle" fontSize="11" fill="#183d32">{i+1}</text>
+        </svg>
+        <span className="min-w-0 break-words border-b border-dashed border-[#b8b59f] py-2">{label}</span>
+      </li>)}
+    </ol>
+    <p className="mt-2 text-xs">Schematic · layer thickness not to scale.</p>
+    {element.alt && <p className="mt-2 text-sm leading-6">{element.alt}</p>}
+  </>;
+}
+
+export default function SceneVisual({ visual, activeId, hiddenIds = [], notebook = true }: { visual: Visual; activeId?: string | null; hiddenIds?: string[]; notebook?: boolean }) {
+  return <section aria-label="Visual explanation" className={notebook ? 'space-y-4 rounded-2xl border border-[#d4c5a7] bg-[#f9f3e4] p-3 sm:p-5' : 'space-y-4'}>
     <div className="grid min-w-0 gap-4">
       {visual.elements.filter(element => !hiddenIds.includes(element.id)).map(element => {
         const marked = activeId === element.id;
-        const frame = `min-w-0 rounded-2xl border border-[#d9cfbc] bg-white p-4 ${marked ? 'ring-2 ring-[#bba978] ring-offset-2' : ''}`;
+        const frame = `min-w-0 rounded-2xl border border-[#d9cfbc] p-4 ${notebook ? 'bg-[#fffdf7] shadow-sm' : 'bg-white'} ${marked ? 'ring-2 ring-[#bba978] ring-offset-2' : ''}`;
         const figure=(content:ReactNode)=><figure key={element.id} id={`visual-${element.id}`} className={frame}>{content}</figure>;
         if (element.type === 'number_line') return figure(<NumberLine element={element}/>);
         if (element.type === 'fraction_area') return figure(<FractionArea element={element}/>);
         if (element.type === 'process' || element.type === 'timeline') return figure(<OrderedVisual element={element}/>);
         if (element.type === 'chart' && element.labels && element.values) return figure(<SignedChart element={element}/>);
         if (element.type === 'layer_stack' && element.labels) {
-          return figure(<><figcaption className="mb-3 font-serif text-xl font-semibold">{element.text || 'Cross-section'}</figcaption>
-            <ol className="overflow-hidden rounded-xl border border-[#50757a]" aria-label="Layers from top to bottom">
-              {element.labels.map((label, index) => <li key={index} className={`min-h-14 border-b border-[#50757a] p-3 last:border-0 ${index % 2 ? 'bg-[#215e70] text-white' : 'bg-[#d3edf1] text-[#183d32]'}`}>{label}</li>)}
-            </ol></>);
+          return figure(<LayerSketch element={element}/>);
         }
         if (element.type === 'table' && element.headers && element.rows) {
           return <div key={element.id} id={`visual-${element.id}`} className={`${frame} overflow-x-auto`} tabIndex={0} role="region" aria-label={element.text || 'Data table'}>

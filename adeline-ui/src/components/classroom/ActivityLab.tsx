@@ -111,6 +111,16 @@ function AirView({ volume, change }: { volume: number; change: (n: number) => vo
   return <div className="space-y-4">
     <p>A sealed syringe holds the same amount of air. Temperature stays the same, and nothing leaks. Move the plunger.</p>
     <Slider label="Volume" value={volume} min={20} max={100} unit="mL" change={change} />
+    <svg viewBox="0 0 460 156" role="img" aria-label={`Sealed syringe schematic: same number of particles in ${volume} mL`} className="w-full rounded-xl bg-[#fffdf7]">
+      <path d="M24 64H42V92H24ZM42 47V109H244V47Z" fill="none" stroke="#183d32" strokeWidth="2"/>
+      <rect x="44" y="49" width={volume*2} height="58" fill="#dce9ee"/>
+      {Array.from({length:24},(_,i)=><circle key={i} data-air-particle cx={46+((i*17)%23)/23*(volume*2-5)} cy={54+((i*13)%48)} r="2" fill="#36584e"/>)}
+      <rect x={44+volume*2} y="45" width="5" height="66" fill="#a27e32" stroke="#183d32"/>
+      <path d={`M${49+volume*2} 78h205M${254+volume*2} 59V97`} stroke="#183d32" strokeWidth="4" strokeLinecap="round"/>
+      <text x="42" y="30" fontSize="12" fill="#183d32">Fixed amount of air</text>
+      <text x="42" y="138" fontSize="12" fill="#183d32">Volume: {volume} mL</text>
+    </svg>
+    <p className="text-sm">The dots represent the same amount of gas in every trial, not the literal number or size of molecules.</p>
     <div className="grid gap-3 sm:grid-cols-2" aria-live="polite">
       <output className="rounded-xl bg-white p-4 text-3xl">{number(model.pressure)} kPa<span className="block text-sm">Pressure</span></output>
       <p className="rounded-xl bg-white p-4 text-3xl">{number(model.product)}<span className="block text-sm">Pressure × volume</span></p>
