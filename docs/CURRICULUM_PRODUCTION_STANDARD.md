@@ -51,7 +51,7 @@ Handoff finding ledger: revision, indicator/claim ID, exact location, evidence U
 2. Choose a limited flagship unit using existing target IDs (atmosphere is a candidate). Architect and assessor define outcome+evidence, then researcher verifies packet.
 3. Teacher and designer co-author one canonical lesson/unit, family lanes, source/visual assets and separate keys. No bulk generation before sample passes.
 4. Independent reviewer checks the exact artifact, documents rejection and retests. Owner/qualified teacher approves content; no automated approval.
-5. Save approved canonical revisions through existing authoring/persistence system, not a parallel store. Keep draft and prior revision recovery and learner history. No destructive student-record migration.
+5. Save approved canonical revisions through existing authoring/persistence system, not a parallel store. The owner directs removal of old lessons from the active teaching library; follow the [clean cutover requirement](curriculum-production/LEGACY_LESSON_RETIREMENT.md). Keep draft and prior revision recovery and learner history. No destructive student-record migration.
 6. Run separate exact-revision software/UX/security/credit/recovery gates and instrument a consented learner pilot with independent baseline, immediate and delayed transfer. Report actual findings, not outcomes implied by CI, policy, attractive art or simulated learners.
 7. Expand all ten tracks in coverage-driven batches, tracking version, assigned owner, artifact/evidence/verification, remaining gap and credit mapping. No new metered provider calls without bounded owner approval. Approval of this charter does not release any curriculum or production changes.
 
