@@ -10,7 +10,7 @@ from hashlib import sha256
 from itertools import combinations
 import re
 
-from app.curriculum.classroom import CLASSROOM_AUTHORING_REVISION
+from app.curriculum.classroom import CLASSROOM_AUTHORING_REVISION, VISUAL_CONTRACT_REVISION
 from app.curriculum.classroom_quality import (
     _equivalent_fraction_inquiry,
     _fraction_operands,
@@ -88,7 +88,7 @@ def _visible(scene, sources=()):
 
 def _active(context):
     return (context.get("authoring_revision") == CLASSROOM_AUTHORING_REVISION
-            and context.get("visual_contract") == FRACTION_EVIDENCE_REVISION)
+            and context.get("visual_contract") in {FRACTION_EVIDENCE_REVISION, VISUAL_CONTRACT_REVISION})
 
 
 def fraction_lesson(context):

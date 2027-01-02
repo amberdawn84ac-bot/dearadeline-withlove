@@ -4,7 +4,7 @@ import re
 
 from app.curriculum.classroom import Blueprint, Scene
 
-VISUAL_KINDS = {"image", "chart", "table", "layer_stack", "number_line", "fraction_area", "process", "timeline"}
+VISUAL_KINDS = {"image", "chart", "table", "layer_stack", "number_line", "fraction_area", "process", "timeline", "concept_map", "annotated_image"}
 VISUAL_MODELS = {"proportional", "rectangle_area", "mixture_fraction", "water_heating",
                  "energy_ramp", "dc_circuit", "fraction_compare", "mass_balance", "diagram", "molecule_builder", "air_volume", "graph_compare", "matter_properties"}
 
@@ -27,7 +27,7 @@ def portfolio_requested(context: dict) -> bool:
 
 def validate_teaching_plan(blueprint: Blueprint, capabilities: dict, *, require_rubrics=False,
                            require_portfolio=False, require_visual_plan=False, track=None,
-                           strict_fraction_contract=True) -> None:
+                           strict_fraction_contract=True, require_all_track_visual=False) -> None:
     if blueprint.teaching_design is None:
         raise ValueError("Give the lesson an explicit teaching design.")
     if require_rubrics and (
@@ -86,10 +86,10 @@ def validate_teaching_plan(blueprint: Blueprint, capabilities: dict, *, require_
                 brief.type != "interactive" or brief.mechanism not in VISUAL_MODELS
             ):
                 errors.append(f"{brief.id}: native_activity requires a supported visual model or diagram.")
-        if track in {"APPLIED_MATHEMATICS", "CREATION_SCIENCE"} and not any(
+        if (require_all_track_visual or track in {"APPLIED_MATHEMATICS", "CREATION_SCIENCE"}) and not any(
             brief.visual_kind in VISUAL_KINDS | {"native_activity"} for brief in explanations
         ):
-            errors.append("Math and science instruction needs at least one actual visual explanation or visual model.")
+            errors.append("Every track needs at least one actual visual explanation or visual model." if require_all_track_visual else "Math and science instruction needs at least one actual visual explanation or visual model.")
     if errors:
         raise ValueError("\n".join(errors))
 
@@ -278,6 +278,10 @@ def validate_teaching_scene(
     scene: Scene, brief: dict, previous: list[dict], sources: list[dict], *,
     strict_fraction_contract: bool = True,
 ) -> None:
+    if independent_evidence_scene(brief) and scene.visual and any(
+        element.type in {"concept_map", "annotated_image"} for element in scene.visual.elements
+    ):
+        raise ValueError("Independent evidence must not include a completed concept map or labeled illustration key. Provide fresh unlabeled inputs instead.")
     if independent_evidence_scene(brief) and scene.worked_example is not None:
         raise ValueError(
             "Independent evidence cannot include a worked_example. Set it to null. "
@@ -327,7 +331,7 @@ def validate_teaching_scene(
                 f"{element.id}: table renders headers and rows, not labels or values; "
                 "put all required input data in matching rows, with explicit headers, and leave labels and values empty."
             )
-    if any(element.type == "image" and element.url not in approved_images for element in elements):
+    if any(element.type in {"image", "annotated_image"} and element.url not in approved_images for element in elements):
         raise ValueError(
             "Use the exact image_url of a supplied, cited image. Otherwise replace it with a native visual or a worked example."
         )
@@ -340,7 +344,7 @@ def validate_teaching_scene(
         planned = brief.get("visual_kind")
         if planned in VISUAL_KINDS and not any(element.type == planned for element in elements):
             raise ValueError(f"Render the planned {planned} representation; prose or an unrelated visual is not a substitute.")
-        if planned == "timeline" and not cited:
+        if any(element.type == "timeline" for element in elements) and not (cited & source_ids):
             raise ValueError("Use a supplied cited source for the timeline's dates.")
         if planned == "native_activity" and (
             not scene.interaction and not scene.simulation

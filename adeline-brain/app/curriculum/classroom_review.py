@@ -217,12 +217,13 @@ def scene_evidence_text(scene: dict) -> list[str]:
         # arrays are still available in the full scene payload for detecting a
         # missing input, but are not quotable as if a learner saw those fields.
         collect(element.get("text"))
-        if kind in {"image", "chart", "number_line", "fraction_area", "process", "timeline"}:
+        if kind in {"image", "chart", "number_line", "fraction_area", "process", "timeline", "concept_map", "annotated_image", "layer_stack"}:
             collect(element.get("alt"))
         if kind in {"chart", "number_line", "layer_stack", "process", "timeline"}:
             collect(element.get("labels"))
         if kind == "table":
             collect(element.get("headers"))
+        if kind in {"table", "concept_map", "annotated_image"}:
             collect(element.get("rows"))
     interaction = scene.get("interaction") or {}
     for name in ("prediction_prompt", "observation_prompt"):

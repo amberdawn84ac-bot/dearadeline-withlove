@@ -10,4 +10,6 @@ allowBuilds:
 overrides:
   '@xmldom/xmldom': '0.8.15'
   'source-map-js': '1.2.2'
-  'postcss-selector-parser': '7.1.6'
+  'postcss-selector-parser': '7.2.1'
+  'cross-spawn@^7.0.0': '7.1.2'
+  'semver@^7.0.0': '7.8.6'

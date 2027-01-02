@@ -333,7 +333,7 @@ function ClassroomPlayerSession({ state, studentId, itemId, grade, initialDrafts
   }
   // Modes only change presentation. The same scene, draft, task, source and
   // required-attempt gates remain mounted; changing views never submits work.
-  const visualNotes = mode !== 'reading' && scene.type !== 'quiz' && !hiddenVisualIds.length && !!scene.visual?.elements.some(element => ['image','chart','table','layer_stack','number_line','fraction_area','process','timeline'].includes(element.type));
+  const visualNotes = mode !== 'reading' && scene.type !== 'quiz' && !hiddenVisualIds.length && !!scene.visual?.elements.some(element => ['image','chart','table','layer_stack','number_line','fraction_area','process','timeline','concept_map','annotated_image'].includes(element.type));
   const notebookIdeas = mode !== 'reading' && scene.type !== 'quiz' && !hiddenVisualIds.length && scene.key_points.length > 0;
   const reading = <p className={`whitespace-pre-line leading-8 ${scene.type === 'slide' ? 'text-lg' : ''} ${focus === 'content' ? 'rounded-xl ring-2 ring-[#bba978] ring-offset-4' : ''}`}>{scene.content}</p>;
   const figure = scene.visual && <div className={focus === 'visual' ? 'rounded-2xl ring-2 ring-[#bba978] ring-offset-4' : ''}><SceneVisual key={scene.id} visual={scene.visual} activeId={highlightId} hiddenIds={hiddenVisualIds} notebook={mode !== 'reading'} /></div>;
@@ -407,7 +407,7 @@ function ClassroomPlayerSession({ state, studentId, itemId, grade, initialDrafts
           {materialErrors[scene.id] && <div role="alert"><p>{materialErrors[scene.id]}</p><button onClick={() => void loadMaterials(scene.id)} className="mt-2 rounded-lg border px-4 py-2">Try loading materials again</button></div>}
           {pageMaterials.map(material => <article key={material.id} className="space-y-3 rounded-2xl border border-[#d9cfbc] bg-white p-5">
             <h4 className="font-semibold">{material.title}</h4>
-            {material.kind === 'image' && !scene.visual?.elements.some(element => element.type === 'image' && element.url === material.image_url) && <LessonImage key={material.image_url} src={material.image_url} alt={material.title} />}
+            {material.kind === 'image' && !scene.visual?.elements.some(element => (element.type === 'image' || element.type === 'annotated_image') && element.url === material.image_url) && <LessonImage key={material.image_url} src={material.image_url} alt={material.title} />}
             {material.evidence_scope === 'link_metadata' && <p className="text-xs font-semibold">Source description · open the original to examine its evidence.</p>}
             {material.evidence_scope === 'image_description' && <p className="text-xs font-semibold">Image description · inspect the image and its attribution.</p>}
             {[material.creator_or_issuer, material.source_date, material.holding_institution, material.source_identifier].filter(Boolean).length > 0 && <p className="text-xs leading-5">{[material.creator_or_issuer, material.source_date, material.holding_institution, material.source_identifier].filter(Boolean).join(" · ")}</p>}

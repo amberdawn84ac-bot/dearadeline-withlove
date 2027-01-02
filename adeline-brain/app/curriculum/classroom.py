@@ -14,12 +14,12 @@ from app.schemas.api_models import Track
 CLASSROOM_VERSION = "openmaic-classroom-v1"
 CLASSROOM_AUTHORING_REVISION = "rich-lessons-v2"
 RUBRIC_CONTRACT_REVISION = "autonomous-rubrics-v1"
-VISUAL_CONTRACT_REVISION = "visual-first-v6"
+VISUAL_CONTRACT_REVISION = "visual-first-v7"
 TARGET_BINDING_REVISION = "scene-target-bindings-v1"
 
 TeachingRepresentation = Literal[
     "image", "chart", "table", "layer_stack", "number_line", "fraction_area",
-    "process", "timeline", "native_activity", "worked_example",
+    "process", "timeline", "concept_map", "annotated_image", "native_activity", "worked_example",
 ]
 
 
@@ -189,7 +189,7 @@ class VisualElement(BaseModel):
     model_config = ConfigDict(allow_inf_nan=False)
     id: str = Field(min_length=1, max_length=40)
     type: Literal["text", "image", "shape", "line", "table", "formula", "chart", "layer_stack",
-                  "number_line", "fraction_area", "process", "timeline"]
+                  "number_line", "fraction_area", "process", "timeline", "concept_map", "annotated_image"]
     text: str = ""
     alt: str = ""
     url: str | None = None
@@ -202,7 +202,7 @@ class VisualElement(BaseModel):
     def readable(self):
         if self.url and not self.url.startswith("https://"):
             raise ValueError("Visual images must use an https URL")
-        if self.type == "image" and not self.alt.strip():
+        if self.type in {"image", "annotated_image"} and not self.alt.strip():
             raise ValueError("An image needs alternative text")
         if self.type in {"text", "formula", "shape", "line"} and not self.text.strip():
             raise ValueError("This visual element needs readable text")
@@ -218,11 +218,11 @@ class VisualElement(BaseModel):
         ):
             raise ValueError("A table needs headers and matching rows")
         if self.type == "layer_stack" and (
-            not 2 <= len(self.labels) <= 4
+            not 2 <= len(self.labels) <= 8
             or len({label.strip().casefold() for label in self.labels}) != len(self.labels)
             or any(not label.strip() for label in self.labels)
         ):
-            raise ValueError("A cross-section needs two to four distinct layers, in top-to-bottom order")
+            raise ValueError("A cross-section needs two to eight distinct layers, in top-to-bottom order")
         if self.type in {"number_line", "fraction_area", "process", "timeline"}:
             if not self.text.strip() or not self.alt.strip() or len(self.alt) > 600:
                 raise ValueError("Native teaching representations need a title and a concise text alternative.")
@@ -244,6 +244,24 @@ class VisualElement(BaseModel):
             or len({label.strip().casefold() for label in self.labels}) != len(self.labels)
         ):
             raise ValueError("A process needs 2–6 distinct ordered stage labels and no numeric values.")
+        if self.type in {"concept_map", "annotated_image"}:
+            width = 3 if self.type == "concept_map" else 2
+            if (
+                not self.text.strip() or len(self.text) > 160
+                or not self.alt.strip() or len(self.alt) > 600
+                or self.labels or self.values or self.headers
+                or not 2 <= len(self.rows) <= 6
+                or any(len(row) != width or any(not cell.strip() or len(cell) > 240 for cell in row)
+                       for row in self.rows)
+                or len({row[1 if width == 3 else 0].strip().casefold() for row in self.rows}) != len(self.rows)
+                or (self.type == "concept_map" and self.url is not None)
+                or (self.type == "annotated_image" and not self.url)
+            ):
+                raise ValueError(
+                    "A concept map needs a central title and 2–6 distinct [relation, concept, explanation] rows; "
+                    "an annotated image needs a cited URL and 2–6 distinct [feature, observation] rows. "
+                    "Both need a text alternative and empty labels, values and headers."
+                )
         if self.type == "timeline" and (
             not 2 <= len(self.labels) == len(self.values) <= 8
             or any(not label.strip() for label in self.labels)
@@ -696,10 +714,10 @@ Do not put answer keys in visual text, notes, or narration.
 PLAN_POLICY += """
 For new visual-first plans, choose one visual_kind on every explain brief and a
 short visual_reason naming the relationship this representation makes visible.
-For math and science, at least one explain scene must teach through a native
-visual or code-owned activity, not solely a worked textual example. Other
-subjects may choose a worked example when that is genuinely the better way to
-teach. Explain before independent transfer, not by revealing the answer.
+Every new track plan must teach at least one explain scene through a meaningful
+native visual, actual cited image, or code-owned visual activity, not solely a
+worked textual example. A worked example remains useful when the text itself is
+the object of study. Explain before independent transfer, not by revealing the answer.
 Use number_line for positions, order, differences or fractions; fraction_area
 for equal partitions of one whole; process for ordered causal/procedural steps;
 timeline for source-grounded chronological events; chart/table for quantitative
@@ -710,6 +728,10 @@ For teaching equivalent fractions, prefer fraction_area with two differently
 partitioned strips of one equal-sized whole that show the same fraction value;
 a number_line or native fraction_compare are also meaningful. Do not plan an
 auto-scaled chart as the equivalent-fraction partition model.
+Use concept_map to show explicit relationships, not a list of unrelated terms.
+Use annotated_image only with an actual supplied cited image: use an observation
+key, not guessed anatomical or geographic marker positions. A concept map is
+a schematic, not a photograph, anatomical plate, or geographic map.
 No arbitrary decorative graphics. Do not force a simulation onto a topic.
 Each independent_attempt, independent_check and evidence-producing application
 must plan a concrete situation: named case or supplied source/data/materials,
@@ -779,3 +801,19 @@ equivalent numbers from equal physical amounts.
 """
 
 
+
+SCENE_POLICY += """
+For illustrated authoring, concept_map uses text as its central concept, alt as
+the concise accessible summary, and rows of exactly [directional relation,
+related concept, explanatory detail]. Supply 2–6 distinct concepts. Read each
+arrow as central concept → relation → related concept; do not imply a causal
+relation unless warranted. annotated_image uses one exact supplied image_url,
+a matching cited source_id, text as the caption, alt, and 2–6 rows of exactly
+[feature named by the source, observation prompt]. These are an observation key, not spatial labels:
+if only metadata is supplied, ask the learner to inspect the original image, and never assert unseen details.
+Do not claim a feature was inspected unless supported by supplied evidence.
+For both leave labels, values and headers empty; concept_map must leave url null.
+Use a native layer stack for 2–8 actual ordered layers. In independent evidence
+scenes never display a solved relationship or pre-labeled answer: use fresh
+unsolved inputs only. No invented labels, images, source facts or quotations.
+"""

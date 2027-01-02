@@ -150,13 +150,15 @@ def test_new_table_scene_rejects_data_in_fields_the_renderer_does_not_show():
 @pytest.mark.asyncio
 async def test_visual_cache_revision_isolated_but_saved_attempt_locks_survive():
     request = api.ClassroomRequest(topic="Synthetic fractions", track=Track.APPLIED_MATHEMATICS, level="6")
-    assert VISUAL_CONTRACT_REVISION == "visual-first-v6"
+    assert VISUAL_CONTRACT_REVISION == "visual-first-v7"
     assert CLASSROOM_AUTHORING_REVISION == "rich-lessons-v2"
     with patch.object(api, "VISUAL_CONTRACT_REVISION", "visual-first-v4"):
         legacy_slug = api.classroom_slug(request, "student")
     with patch.object(api, "VISUAL_CONTRACT_REVISION", "visual-first-v5"):
         v5_slug = api.classroom_slug(request, "student")
-    assert len({legacy_slug, v5_slug, api.classroom_slug(request, "student")}) == 3
+    with patch.object(api, "VISUAL_CONTRACT_REVISION", "visual-first-v6"):
+        v6_slug = api.classroom_slug(request, "student")
+    assert len({legacy_slug, v5_slug, v6_slug, api.classroom_slug(request, "student")}) == 4
     lesson = fraction_classroom()
     # Existing private experience keeps its prior opaque slug/request and
     # authoring revision. Do not reconstruct or replace it from a new cache.
@@ -430,3 +432,37 @@ def test_new_authoring_invokes_fraction_repeat_guard_before_accepting_scene():
         validate_teaching_scene(Scene(**scene), brief,
                                 [{"worked_example": "1/3 and 2/6 are equivalent."}], [])
 
+
+
+@pytest.mark.parametrize("kind,rows", [
+    ("concept_map", [["contains", "A", "Explanation"], ["contains", " a ", "Other explanation"]]),
+    ("concept_map", [["contains", "A"], ["contains", "B"]]),
+    ("annotated_image", [["A", "Observation"], ["B", ""]]),
+])
+def test_illustrated_elements_reject_ambiguous_or_missing_labels(kind, rows):
+    with pytest.raises(ValidationError):
+        VisualElement(id="visual", type=kind, text="A clear subject", alt="A useful alternative.",
+                      rows=rows, url="https://example.org/plate.png" if kind == "annotated_image" else None)
+
+
+def test_completed_map_and_image_plate_require_safe_scene_and_provenance():
+    from app.curriculum.estuary_classroom import estuary_classroom
+    lesson = estuary_classroom()
+    scene = next(s for s in lesson.scenes if s.id == next(b.id for b in lesson.blueprint.scenes if b.purpose == "explain"))
+    brief = next(b for b in lesson.blueprint.scenes if b.purpose == "explain").model_dump()
+    data = scene.model_dump()
+    data["actions"] = [{"role_id": "adeline", "text": "Inspect the relationship."}]
+    data["source_uses"] = []
+    data["visual"] = {"reading": "Inspect the relationship.", "elements": [
+        {"id": "map", "type": "concept_map", "text": "Estuary", "alt": "Two water types.",
+         "rows": [["contains", "Fresh water", "Flows from rivers."], ["contains", "Salt water", "Arrives from the sea."]]},
+    ]}
+    validate_teaching_scene(Scene(**data), {**brief, "visual_kind": "concept_map"}, [], [])
+    with pytest.raises(ValueError, match="Independent"):
+        validate_teaching_scene(Scene(**data), {**brief, "purpose": "independent_check"}, [], [])
+    data["visual"]["elements"][0] = {
+        "id": "plate", "type": "annotated_image", "text": "Estuarine water", "alt": "A photograph of a river meeting the sea.",
+        "url": "https://example.org/estuary.png", "rows": [["River", "Flows toward sea."], ["Sea", "Receives the river."]],
+    }
+    with pytest.raises(ValueError, match="exact image_url"):
+        validate_teaching_scene(Scene(**data), {**brief, "visual_kind": "annotated_image"}, [], [])

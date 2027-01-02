@@ -81,6 +81,12 @@ CANONICAL EXPERIENCE AUTHOR — NON-NEGOTIABLE:
   Not a definition dump, and not a made-up child. A real scene, a real case, or a direct explanation.
   Explore is one look back at that reading before anyone writes: the fact this lesson turns on.
   Write is the notes, taken while the page is still open. The notes are part of the lesson.
+  Make these visual-first: give a specific sketch, labeled diagram, comparison, causal map,
+  timeline, or annotated source-reading task with the exact concepts the learner should connect.
+  Select the representation by the relationship, not by track stereotypes. Use source-grounded
+  labels and units, distinguish observation from interpretation, never invent a picture or quotation.
+  Require the learner to sketch or complete the map rather than copy paragraphs; keep original
+  readings, independent demonstration and evidence intact. Offer a text alternative for access.
   Apply is the same task at the learner's level, with the level below if it is not secure and the
   level above if it already is. Experience is the real work people do with this knowledge: a case,
   a lab, a build, a decision, a trauma scenario, a kitchen, a garden. Not a second worksheet about it.

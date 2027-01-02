@@ -138,6 +138,44 @@ function LayerSketch({element}: {element: VisualElement}) {
   </>;
 }
 
+function ConceptMap({element}:{element: VisualElement}) {
+  const rows = (element.rows ?? []).filter(row => row.length === 3);
+  const [selected,setSelected] = useState<number | null>(null);
+  return <>
+    <figcaption className="mx-auto max-w-md rounded-2xl border-2 border-[#315747] bg-[#e4eee0] p-4 text-center font-serif text-2xl font-semibold break-words">{element.text}</figcaption>
+    <ul className="mt-1 grid grid-cols-1 gap-4 sm:grid-cols-2" aria-label="Relationships from the central concept">
+      {rows.map(([relation,concept,detail],i) => <li key={i} className="min-w-0">
+        <div className="flex flex-col items-center text-center">
+          <svg viewBox="0 0 60 26" aria-hidden="true" className="h-7 w-16"><path d="M30 1Q26 11 30 23m-7-7 7 7 7-7" fill="none" stroke="#a27e32" strokeLinecap="round" strokeWidth="2"/></svg>
+          <span className="break-words px-2 text-sm font-semibold text-[#725723]">{relation}</span>
+        </div>
+        <button type="button" aria-pressed={selected===i} onClick={()=>setSelected(selected===i?null:i)}
+          className={`mt-2 w-full min-w-0 rounded-xl border p-3 text-left focus-visible:ring-2 focus-visible:ring-[#315747] ${selected===i?'border-[#315747] bg-[#e4eee0] ring-2 ring-[#315747]':'border-[#d9cfbc] bg-[#fff9ec]'}`}>
+          <span className="block break-words font-serif text-lg font-semibold">{concept}</span>
+          <span className="mt-1 block break-words text-sm leading-6">{detail}</span>
+        </button>
+        <span className="sr-only">{element.text} {relation} {concept}</span>
+      </li>)}
+    </ul>
+    <p className="mt-4 text-sm leading-6">{element.alt}</p>
+  </>;
+}
+
+function AnnotatedImage({element}:{element: VisualElement}) {
+  const rows = (element.rows??[]).filter(row=>row.length===2);
+  return <>
+    <figcaption className="mb-3 font-serif text-xl font-semibold">{element.text}</figcaption>
+    <LessonImage key={element.url} src={element.url} alt={element.alt || 'Sourced lesson illustration'}/>
+    <h4 className="mt-4 font-semibold">Observation key</h4>
+    <p className="mt-1 text-sm leading-6">Study prompts: compare these with the original source. The image has not been independently checked for each label.</p>
+    <dl className="mt-2 grid gap-2 sm:grid-cols-2">
+      {rows.map(([feature,observation],i)=><div key={i} className="min-w-0 rounded-xl border border-[#d9cfbc] bg-[#f9f3e4] p-3">
+        <dt className="break-words font-semibold">{feature}</dt><dd className="mt-1 break-words text-sm leading-6">{observation}</dd>
+      </div>)}
+    </dl>
+  </>;
+}
+
 export default function SceneVisual({ visual, activeId, hiddenIds = [], notebook = true }: { visual: Visual; activeId?: string | null; hiddenIds?: string[]; notebook?: boolean }) {
   return <section aria-label="Visual explanation" className={notebook ? 'space-y-4 rounded-2xl border border-[#d4c5a7] bg-[#f9f3e4] p-3 sm:p-5' : 'space-y-4'}>
     <div className="grid min-w-0 gap-4">
@@ -145,6 +183,8 @@ export default function SceneVisual({ visual, activeId, hiddenIds = [], notebook
         const marked = activeId === element.id;
         const frame = `min-w-0 rounded-2xl border border-[#d9cfbc] p-4 ${notebook ? 'bg-[#fffdf7] shadow-sm' : 'bg-white'} ${marked ? 'ring-2 ring-[#bba978] ring-offset-2' : ''}`;
         const figure=(content:ReactNode)=><figure key={element.id} id={`visual-${element.id}`} className={frame}>{content}</figure>;
+        if (element.type === 'concept_map') return figure(<ConceptMap element={element}/>);
+        if (element.type === 'annotated_image') return figure(<AnnotatedImage element={element}/>);
         if (element.type === 'number_line') return figure(<NumberLine element={element}/>);
         if (element.type === 'fraction_area') return figure(<FractionArea element={element}/>);
         if (element.type === 'process' || element.type === 'timeline') return figure(<OrderedVisual element={element}/>);

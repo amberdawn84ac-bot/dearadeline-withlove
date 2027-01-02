@@ -428,7 +428,7 @@ async def generate_json(policy, schema, context):
                 "\nUse the scene brief and its evidence field to name exactly what the learner will make, "
                 "measure or explain. Each family role must produce distinct work suited to the band. "
                 "In explain scenes teach with a meaningful visual or a worked_example that walks through "
-                "the reasoning with concrete details. A visual may use layer_stack with 2–4 labels "
+                "the reasoning with concrete details. A visual may use layer_stack with 2–8 labels "
                 "in top-to-bottom order. A reveal action targets an existing visual element. "
                 "Let learners predict before a reveal. Practice and application projects need concrete steps. "
                 "Independent tasks must use a new case. For each source actually used, give its exact "
