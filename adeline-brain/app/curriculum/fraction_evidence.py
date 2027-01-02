@@ -21,6 +21,8 @@ from app.curriculum.classroom_quality import (
 
 
 FRACTION_EVIDENCE_REVISION = "visual-first-v6"
+FRACTION_CHECK_PORTFOLIO_TITLE = "Equivalent Fractions Comparison Document"
+FRACTION_APPLY_PORTFOLIO_TITLE = "Equivalent Fractions Application Document"
 
 # Leave ordinary teaching examples and default native fraction comparisons
 # available to the model. Other proper fractions are candidates for assessment.
@@ -65,13 +67,22 @@ def _operands(value):
     return result
 
 
-def _visible(scene):
+def _visible(scene, sources=()):
     visible = _visible_fraction_fields(scene)
     # Practice feedback and the activity itself can expose a later answer.
     # Include the full rendered activity and question feedback, not only
     # initial question prompts. No student responses are used.
-    for key in ("question", "interaction", "simulation", "sorting", "portfolio_title"):
+    for key in ("question", "interaction", "simulation", "sorting", "portfolio_title", "source_uses"):
         visible[key] = scene.get(key)
+    # The player also renders exact catalog metadata for a source attached to
+    # the scene, not just the provider's supports/excerpt fields. Inspect only
+    # these supplied records; linked originals are not fetched or presumed read.
+    attached = {use.get("source_id") for use in scene.get("source_uses", [])}
+    visible["attached_source_metadata"] = [
+        {key: source.get(key) for key in ("title", "content", "description",
+                                         "source_claim_boundary", "reviewed_excerpt")}
+        for source in sources if source.get("id") in attached
+    ]
     return visible
 
 
@@ -100,9 +111,24 @@ def fraction_lesson(context):
 
 
 def _reserved_stage(brief):
-    return brief.get("purpose") in {"independent_attempt", "independent_check"} or (
-        independent_evidence_scene(brief) and _equivalent_fraction_inquiry(brief)
-    )
+    # The caller already established this narrow lesson objective. Do not let
+    # a generic application title evade reservation when it binds evidence.
+    return independent_evidence_scene(brief)
+
+
+def neutral_fraction_portfolio_title(brief):
+    """An optional planned title must be neutral and identical in the scene."""
+    title = brief.get("portfolio_title")
+    if title is None:
+        return None
+    expected = {
+        "independent_check": FRACTION_CHECK_PORTFOLIO_TITLE,
+        "apply": FRACTION_APPLY_PORTFOLIO_TITLE,
+    }.get(brief.get("purpose"))
+    if expected is None or title != expected:
+        raise ValueError("Reserved fraction evidence requires the neutral portfolio title "
+                         "for its stage; do not encode an answer or a hint in the title.")
+    return expected
 
 
 def _equivalent(a, b):
@@ -168,6 +194,7 @@ def validate_fraction_plan(plan, context):
         if brief["type"] != "pbl" or brief.get("mechanism") or brief.get("visual_kind"):
             raise ValueError("Equivalent-fraction evidence needs a written PBL response with no "
                              "pre-solved visual or activity; learners create their own representation.")
+        neutral_fraction_portfolio_title(brief)
         if _operands({key: brief.get(key) for key in ("title", "objective", "brief", "evidence",
                                                       "portfolio_title")}):
             raise ValueError("Do not choose numbers for a reserved independent fraction stage. "
@@ -208,7 +235,7 @@ def _scaffold(context, pairs):
         },
         "question": None, "simulation": None, "sorting": None, "interaction": None,
         "visual": None, "worked_example": None, "source_uses": [],
-        "portfolio_title": brief.get("portfolio_title"),
+        "portfolio_title": neutral_fraction_portfolio_title(brief),
         "materials": ["Paper or notes app", "Pencil if drawing on paper"],
         "steps": ["Read both comparisons in the task below.",
                   "Solve each separately using a representation or arithmetic.",
@@ -267,6 +294,7 @@ def validate_fraction_scene(scene, context):
     if not reservations:
         return
     draft = scene.model_dump()
+    sources = context.get("supplied_resources", [])
     fixed = allocated_scene(context)
     if fixed is not None:
         if scene.type != "pbl":
@@ -277,9 +305,9 @@ def validate_fraction_scene(scene, context):
                                  "Return the exact supplied unsolved task and neutral directions.")
         owned = {operand for pair in reservations[scene.id] for operand in pair}
         for earlier in context.get("previous_scenes", []):
-            if _operands(_visible(earlier)) & owned:
+            if _operands(_visible(earlier, sources)) & owned:
                 raise ValueError("Reserved independent fraction inputs were already exposed in an earlier scene.")
-    elif _operands(_visible(draft)) & _reserved_operands(reservations):
+    elif _operands(_visible(draft, sources)) & _reserved_operands(reservations):
         raise ValueError("This scene exposes a reserved independent fraction operand. "
                          "Use a different teaching or practice example.")
 

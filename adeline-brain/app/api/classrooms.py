@@ -49,7 +49,10 @@ from app.curriculum.classroom_quality import (
 from app.curriculum.classroom_review import (
     ClassroomQualityPending, QualityReview, review_and_repair, scene_evidence_catalog,
 )
-from app.curriculum.fraction_evidence import fraction_delivery_context, fraction_lesson
+from app.curriculum.fraction_evidence import (
+    allocated_scene, fraction_delivery_context, fraction_lesson,
+    FRACTION_CHECK_PORTFOLIO_TITLE, FRACTION_APPLY_PORTFOLIO_TITLE,
+)
 from app.curriculum.classroom_authoring_contract import (
     AUTHORING_SCENE_GROUPS as AUTHORING_SCENE_GROUPS,
     INTERACTION_AUTHORING_FIELDS as INTERACTION_AUTHORING_FIELDS,
@@ -271,12 +274,28 @@ def public_state(record):
 
 
 async def generate_json(policy, schema, context):
+    if schema is Scene:
+        try:
+            context = fraction_delivery_context(context)
+            fixed = allocated_scene(context)
+            if fixed is not None:
+                brief = context["requested_scene"]
+                # The entire learner-visible assessment is already authored by
+                # the server. Do not spend a provider request asking it to echo
+                # fixed JSON; run exactly the same draft/repair gates instead.
+                payload = json.dumps({"id": brief["id"], "type": brief["type"], **fixed})
+                return validate_draft(schema, payload, context)
+        except ValueError as exc:
+            # Preserve the same fail-closed outward error as provider validation.
+            # Do not include task operands or learner-visible content in logs.
+            logger.warning("Reserved fraction scene validation failed")
+            raise HTTPException(
+                502, "Adeline could not finish a valid exploration. Please try again; saved scenes are safe."
+            ) from exc
+
     import openai
 
     from app.services.classroom_assessment import Review, RubricReview, learner_evidence_catalog
-
-    if schema is Scene:
-        context = fraction_delivery_context(context)
 
     global _provider_retry_at, _fallback_retry_at, _groq_retry_at
     key = GEMINI_API_KEY or GOOGLE_API_KEY
@@ -307,9 +326,11 @@ async def generate_json(policy, schema, context):
             "given pairs of fractions of equal-sized wholes and explaining both decisions. "
             "The server reserves concrete fresh inputs and neutral directions, so do not specify "
             "any actual fractional operands in these brief titles, objectives, descriptions, "
-            "evidence or portfolio titles. The same rule applies to a subsequent equivalent-"
-            "fraction evidence-producing application. Visuals and worked examples belong in "
-            "ordinary explanation or practice, not the reserved independent stages."
+            "evidence or portfolio titles. The same rule applies to every evidence-producing "
+            "application in this lesson, even if its brief title is generic. If a portfolio "
+            f"title is planned, use exactly {FRACTION_CHECK_PORTFOLIO_TITLE!r} for the check or "
+            f"{FRACTION_APPLY_PORTFOLIO_TITLE!r} for application. Visuals and worked examples "
+            "belong in ordinary explanation or practice, not the reserved independent stages."
         )
     # A map/outline has no source-binding fields; it plans inquiry, not citations.
     # The blueprint plans the source activity, and only the practice scene is

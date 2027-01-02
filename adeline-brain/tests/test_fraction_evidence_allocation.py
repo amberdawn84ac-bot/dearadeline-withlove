@@ -20,6 +20,7 @@ from app.curriculum.classroom_quality import _fraction_operands
 from app.curriculum.fraction_evidence import (
     allocated_scene, fraction_delivery_context, fraction_reservations,
     validate_fraction_plan, validate_fraction_scene,
+    FRACTION_CHECK_PORTFOLIO_TITLE, FRACTION_APPLY_PORTFOLIO_TITLE,
 )
 from app.curriculum.runtime_capabilities import authoring_capabilities
 
@@ -174,8 +175,113 @@ def test_v5_expanded_validation_is_still_active_for_in_progress_scenes():
         validate_draft(Scene, json.dumps(fixture["sample_scenes"][0]), old)
 
 
+
+def test_generic_bound_application_gets_its_own_fresh_case():
+    context, _ = _case()
+    apply = next(b for b in context["blueprint"]["scenes"] if b["purpose"] == "apply")
+    apply.update(title="Show your reasoning", objective="Explain the mathematical result.",
+                 brief="Produce a concrete independent explanation of the comparison.",
+                 evidence="A written independent explanation of the comparison.",
+                 review_targets=["synthetic-smoke-target"],
+                 portfolio_title=FRACTION_APPLY_PORTFOLIO_TITLE)
+    plan = Blueprint.model_validate(context["blueprint"])
+    validate_fraction_plan(plan, context)
+    reservations = fraction_reservations(context)
+    assert apply["id"] in reservations
+    assert len(reservations) == 3
+    stage = _scene_context(context, "apply")
+    scene = _draft(stage)
+    assert scene.portfolio_title == FRACTION_APPLY_PORTFOLIO_TITLE
+    assert validate_draft(Scene, scene.model_dump_json(), stage)
+    own = _fraction_operands(scene.learner_task)
+    assert own.isdisjoint({operand for scene_id, pairs in reservations.items()
+                          if scene_id != apply["id"] for pair in pairs for operand in pair})
+
+
+def test_portfolio_title_must_be_neutral_and_match_plan_and_scene():
+    context, _ = _case()
+    stage = _scene_context(context, "independent_check")
+    scene = _draft(stage)
+    assert scene.portfolio_title == FRACTION_CHECK_PORTFOLIO_TITLE
+    schema = authoring_contract(Blueprint, context)
+    titles = schema["$defs"]["IndependentCheckSceneBrief"]["properties"]["portfolio_title"]["anyOf"]
+    assert {"type": "string", "enum": [FRACTION_CHECK_PORTFOLIO_TITLE]} in titles
+    # No numeric operands are present: a pure prose hint used to bypass validation.
+    leak = "Pair A is equivalent and Pair B is not"
+    stage["requested_scene"]["portfolio_title"] = leak
+    with pytest.raises(ValueError, match="neutral portfolio title"):
+        validate_fraction_plan(Blueprint.model_validate(context["blueprint"]), context)
+    with pytest.raises(ValueError, match="neutral portfolio title"):
+        allocated_scene(stage)
+    stage["requested_scene"]["portfolio_title"] = None
+    assert allocated_scene(stage)["portfolio_title"] is None
+
+
+def test_rendered_source_use_metadata_cannot_expose_reserved_operand():
+    context, fixture = _case()
+    stage = _scene_context(context, "independent_check")
+    n, d = next(iter(_fraction_operands(_draft(stage).learner_task)))
+    earlier = _scene_context(context, "explain")
+    raw = deepcopy(fixture["sample_scenes"][0])
+    raw["source_uses"] = [{"source_id": "synthetic-source",
+                           "supports": f"See the source record for the fraction {n}/{d}.",
+                           "evidence_purpose": "inspect_source", "metadata_excerpt": None}]
+    with pytest.raises(ValueError, match="reserved independent fraction operand"):
+        validate_fraction_scene(Scene.model_validate(raw), earlier)
+    with pytest.raises(ValueError, match="already exposed"):
+        validate_fraction_scene(_draft(stage), {**stage, "previous_scenes": [raw]})
+    # The catalog title/content is independently displayed by the player;
+    # neutral supports text must not hide exposure through that source card.
+    raw["source_uses"][0]["supports"] = "Inspect the supplied educational record."
+    sources = [{"id": "synthetic-source", "title": f"An example of {n}/{d}",
+                "content": "Illustrative metadata, not a fetched original."}]
+    with pytest.raises(ValueError, match="reserved independent fraction operand"):
+        validate_fraction_scene(Scene.model_validate(raw), {**earlier, "supplied_resources": sources})
+    with pytest.raises(ValueError, match="already exposed"):
+        validate_fraction_scene(_draft(stage), {**stage, "previous_scenes": [raw],
+                                                "supplied_resources": sources})
+
+
 @pytest.mark.asyncio
-async def test_actual_generation_boundary_supplies_authoritative_case_to_mock_provider(monkeypatch):
+async def test_actual_generation_boundary_returns_server_scene_without_provider(monkeypatch):
+    from unittest.mock import patch
+    from app.api import classrooms as api
+
+    for key in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY", "GROQ_API_KEY"):
+        monkeypatch.setattr(api, key, "")
+    context, _ = _case()
+    stage = _scene_context(context, "independent_check")
+    draft = _draft(stage)
+    with patch("openai.AsyncOpenAI", side_effect=AssertionError("must not reach a provider")) as provider:
+        result = await api.generate_json("Author the requested scene.", Scene, stage)
+    assert result == draft
+    provider.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_actual_generation_invalid_reserved_input_fails_closed_without_provider(monkeypatch):
+    from fastapi import HTTPException
+    from unittest.mock import patch
+    from app.api import classrooms as api
+
+    for key in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY", "GROQ_API_KEY"):
+        monkeypatch.setattr(api, key, "")
+    context, fixture = _case()
+    stage = _scene_context(context, "independent_check")
+    n, d = next(iter(_fraction_operands(_draft(stage).learner_task)))
+    earlier = deepcopy(fixture["sample_scenes"][0])
+    earlier["content"] += f" Prior worked example: {n}/{d}."
+    stage["previous_scenes"] = [earlier]
+    with patch("openai.AsyncOpenAI", side_effect=AssertionError("must not reach a provider")) as provider:
+        with pytest.raises(HTTPException) as error:
+            await api.generate_json("Author the requested scene.", Scene, stage)
+    assert error.value.status_code == 502
+    assert "saved scenes are safe" in error.value.detail
+    provider.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_actual_generation_ordinary_explanation_still_calls_mock_provider(monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock, MagicMock, patch
     from app.api import classrooms as api
@@ -186,9 +292,26 @@ async def test_actual_generation_boundary_supplies_authoritative_case_to_mock_pr
         "_groq_retry_at": 0,
     }.items():
         monkeypatch.setattr(api, key, value)
-    context, _ = _case()
-    stage = _scene_context(context, "independent_check")
-    draft = _draft(stage)
+    context, fixture = _case()
+    stage = _scene_context(context, "explain")
+    raw = deepcopy(fixture["sample_scenes"][0])
+    raw.update(
+        title="Compare equal-sized wholes",
+        content="A fraction describes equal-sized parts of a whole. Divide each half into two equal smaller pieces; the shaded amount does not change.",
+        key_points=["Use two equal-sized wholes.", "Both models shade the same part of a whole."],
+        actions=[{"role_id": next(r["id"] for r in context["blueprint"]["roster"] if r["role"] == "teacher"),
+                  "text": "Compare the aligned shaded amounts in the two strips."}],
+        learner_task="Describe why two differently partitioned equal-sized wholes can show the same amount.",
+        success_criteria=["Explain why the amount shaded is unchanged."],
+        family_roles={"elementary":"Draw the two strips and point to the shaded parts.",
+                      "middle":"Describe how subdividing the parts preserves the shaded area.",
+                      "high_school":"Explain how multiplying numerator and denominator by the same nonzero integer preserves the quotient."},
+        visual={"reading":"The equal-sized strips show the same shaded amount.",
+                "elements":[{"id":"half","type":"fraction_area","text":"One half","alt":"One of two equal parts shaded.","values":[1,2]},
+                            {"id":"fourths","type":"fraction_area","text":"Two fourths","alt":"Two of four equal parts shaded.","values":[2,4]}]},
+        worked_example="One third equals two sixths. Split each of three equal pieces into two equal parts; the shaded area is unchanged.",
+    )
+    draft = Scene.model_validate(raw)
     response = SimpleNamespace(choices=[SimpleNamespace(
         message=SimpleNamespace(content=draft.model_dump_json()), finish_reason="stop",
     )], usage=None)
@@ -201,6 +324,6 @@ async def test_actual_generation_boundary_supplies_authoritative_case_to_mock_pr
         result = await api.generate_json("Author the requested scene.", Scene, stage)
     assert result == draft
     assert client.chat.completions.create.await_count == 1
-    sent = client.chat.completions.create.await_args.kwargs
-    assert json.loads(sent["messages"][1]["content"])["server_owned_fraction_stage"] == allocated_scene(stage)
-    assert sent["response_format"]["json_schema"]["schema"]["properties"]["learner_task"]["enum"] == [draft.learner_task]
+    sent = json.loads(client.chat.completions.create.await_args.kwargs["messages"][1]["content"])
+    assert sent["reserved_fraction_operands"]
+    assert "server_owned_fraction_stage" not in sent

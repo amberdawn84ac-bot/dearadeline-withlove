@@ -12,6 +12,7 @@ from app.curriculum.classroom_quality import (
 from app.curriculum.fraction_evidence import (
     constrain_fraction_scene_schema, fraction_delivery_rules, fraction_lesson,
     validate_fraction_plan, validate_fraction_scene,
+    FRACTION_CHECK_PORTFOLIO_TITLE, FRACTION_APPLY_PORTFOLIO_TITLE,
 )
 from app.curriculum.classroom_review import (
     QualityReview, checked_review_ids, resolve_quality_review, scene_evidence_catalog,
@@ -330,6 +331,12 @@ def authoring_contract(schema, context):
                     targets["maxItems"] = 0
             if "pbl" not in types or not set(purposes).intersection({"independent_check", "apply"}):
                 variant["properties"]["portfolio_title"] = {"type": "null"}
+            elif fraction_lesson(context):
+                title = (FRACTION_CHECK_PORTFOLIO_TITLE if "independent_check" in purposes
+                         else FRACTION_APPLY_PORTFOLIO_TITLE)
+                variant["properties"]["portfolio_title"] = {"anyOf": [
+                    {"type": "string", "enum": [title]}, {"type": "null"},
+                ]}
             definitions[name] = variant
             return {"$ref": "#/$defs/" + name}
 
