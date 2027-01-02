@@ -670,3 +670,32 @@ def test_v7_plan_rejects_unavailable_images_and_completed_independent_maps():
     check["visual_kind"] = "concept_map"
     with pytest.raises(ValueError, match="independent evidence"):
         api.validate_draft(Blueprint, json.dumps(plan), with_image)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["invalid_draft", "unsupported_schema"])
+async def test_single_attempt_calibration_never_retries_or_falls_back(monkeypatch, failure):
+    from fastapi import HTTPException
+    for name, value in {
+        "GEMINI_API_KEY": "test", "GOOGLE_API_KEY": "", "OPENAI_API_KEY": "fallback",
+        "GROQ_API_KEY": "", "_provider_retry_at": 0, "_fallback_retry_at": 0,
+        "_groq_retry_at": 0,
+    }.items():
+        monkeypatch.setattr(api, name, value)
+    bad = valid_plan()
+    bad["scenes"][0]["evidence"] = None
+    error = openai.BadRequestError(
+        "response_format schema unsupported",
+        response=httpx.Response(400, request=httpx.Request("POST", "https://provider.test")),
+        body={"error": {"message": "schema unsupported"}},
+    )
+    client = MagicMock()
+    client.chat.completions.create = AsyncMock(side_effect=[error if failure == "unsupported_schema" else response(bad)])
+    manager = MagicMock()
+    manager.__aenter__ = AsyncMock(return_value=client)
+    manager.__aexit__ = AsyncMock(return_value=False)
+    with patch("openai.AsyncOpenAI", return_value=manager) as provider:
+        with pytest.raises(HTTPException):
+            await api.generate_json("Teach the topic.", Blueprint, context(), single_attempt=True)
+        assert provider.call_count == 1
+    assert client.chat.completions.create.await_count == 1

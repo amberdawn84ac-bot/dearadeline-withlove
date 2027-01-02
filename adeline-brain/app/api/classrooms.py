@@ -273,7 +273,7 @@ def public_state(record):
     return result
 
 
-async def generate_json(policy, schema, context):
+async def generate_json(policy, schema, context, *, single_attempt=False):
     if schema is Scene:
         try:
             context = fraction_delivery_context(context)
@@ -456,7 +456,7 @@ async def generate_json(policy, schema, context):
                 providers.append(candidate)
         if GROQ_API_KEY and _groq_retry_at <= time.time():
             providers.append(("groq", GROQ_API_KEY, GROQ_BASE_URL, GROQ_MODEL))
-        for provider, api_key, base_url, model in providers:
+        for provider, api_key, base_url, model in (providers[:1] if single_attempt else providers):
             provider_messages = list(messages)
             response_format = authoring_response_format(provider, schema, context)
             async with openai.AsyncOpenAI(
@@ -464,7 +464,7 @@ async def generate_json(policy, schema, context):
             ) as client:
                 attempt = 0
                 requests = 0
-                while requests < 3:
+                while requests < (1 if single_attempt else 3):
                     retry_at = {
                         "gemini": _provider_retry_at,
                         "openai": _fallback_retry_at,
