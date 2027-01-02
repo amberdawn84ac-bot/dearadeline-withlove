@@ -150,11 +150,13 @@ def test_new_table_scene_rejects_data_in_fields_the_renderer_does_not_show():
 @pytest.mark.asyncio
 async def test_visual_cache_revision_isolated_but_saved_attempt_locks_survive():
     request = api.ClassroomRequest(topic="Synthetic fractions", track=Track.APPLIED_MATHEMATICS, level="6")
-    assert VISUAL_CONTRACT_REVISION == "visual-first-v5"
+    assert VISUAL_CONTRACT_REVISION == "visual-first-v6"
     assert CLASSROOM_AUTHORING_REVISION == "rich-lessons-v2"
     with patch.object(api, "VISUAL_CONTRACT_REVISION", "visual-first-v4"):
         legacy_slug = api.classroom_slug(request, "student")
-    assert legacy_slug != api.classroom_slug(request, "student")
+    with patch.object(api, "VISUAL_CONTRACT_REVISION", "visual-first-v5"):
+        v5_slug = api.classroom_slug(request, "student")
+    assert len({legacy_slug, v5_slug, api.classroom_slug(request, "student")}) == 3
     lesson = fraction_classroom()
     # Existing private experience keeps its prior opaque slug/request and
     # authoring revision. Do not reconstruct or replace it from a new cache.
